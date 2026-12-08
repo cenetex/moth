@@ -35,20 +35,18 @@
       aria-label="Moth orbit prototype. Press space or tap to leap to the next star."
     ></canvas>
     <script>
-      // Prototype: constellations circle a vast black hole and spiral in. Light all five before they are taken.
+      // Prototype: a fixed field of stars round a small black hole. The hole grows as it eats them.
       const cv = document.getElementById("c"),
         g = cv.getContext("2d");
       const FONT = 'system-ui,-apple-system,"Segoe UI",sans-serif';
       const TAU = Math.PI * 2,
         HPI = Math.PI / 2,
         STEP = 1 / 60,
-        GM = 8e7,
         CATCH = 14,
-        HZ0 = 600,
-        RIMH = 470,
-        SKIM = 110,
-        NEAR = 200,
-        FAR = 380;
+        HZ0 = 30,
+        SKIM = 60,
+        NEAR = 120,
+        FAR = 430;
       const CON = [
         "Lyra",
         "Orion",
@@ -103,17 +101,19 @@
 
       let state = "ready",
         stars = [],
+        cons = {},
+        conN = 0,
+        conDone = 0,
+        shellR = 0,
         p = {},
         cam = { x: 0, y: 0 },
         score = 0,
         combo = 0,
         lights = 0,
-        conId = 0,
-        lost = 0,
         hz = HZ0,
-        frontTh = 0,
         bounce = 0,
         time = 0,
+        runT = 0,
         deadT = 0,
         shake = 0,
         danger = 0,
@@ -131,55 +131,59 @@
         y: Math.random(),
         z: rand(0.25, 1),
       }));
-      const speed = () => Math.min(120 + conId * 5, 190);
-      // Stars shrink as they near the hole, so the inner ones are harder to hit and worth more.
-      const place = (s) => {
-        s.r = s.r0 * (0.45 + 0.55 * clamp01((s.rad - hz) / 300));
-        s.x = Math.cos(s.th) * s.rad;
-        s.y = Math.sin(s.th) * s.rad;
-      };
+      const speed = () => Math.min(120 + lights * 1.2, 190);
+      // Pull toward the hole. It is weak while the hole is small and grows with it.
+      const pull = (d) => 420 * Math.min(1, (hz / d) * Math.sqrt(hz / d));
+      // Stars shrink as the horizon nears, so the inner ones are harder to hit and worth more.
+      const sizeOf = (s) => s.r0 * (0.45 + 0.55 * clamp01((s.d - hz) / 160));
       // Score multiplier by height over the horizon: skimming the singularity, or far out.
       const multOf = (s) =>
-        s.rad - hz < SKIM ? 3 : s.rad - hz < NEAR || s.rad - hz > FAR ? 2 : 1;
+        s.d - hz < SKIM ? 3 : s.d - hz < NEAR || s.d - hz > FAR ? 2 : 1;
 
-      // Each new constellation appears further round the hole, so the moth circles it.
-      function spawnCon() {
-        for (let k = 0; k < 5; k++) {
-          const r = rand(24, 30),
-            s = {
-              con: conId,
-              k,
-              r0: r,
-              th: frontTh + 0.15 + k * 0.13 + rand(-0.03, 0.03),
-              rad: hz + rand(190, 410),
-              r,
-              o: r,
-              ot: r,
-              seen: false,
-              done: false,
-              pulse: 0,
-              born: 0,
-            };
-          place(s);
-          stars.push(s);
+      // Stars sit in rings round the hole, cut into constellations of five. They never move.
+      function addShell() {
+        shellR += shellR ? 125 : 120;
+        const n = Math.max(5, Math.round((TAU * shellR) / 140 / 5) * 5),
+          off = rand(0, TAU);
+        for (let i = 0; i < n; i++) {
+          if (i % 5 === 0)
+            cons[conN++] = { n: 5, lit: 0, lost: 0, done: false };
+          const th = off + ((i + rand(-0.25, 0.25)) * TAU) / n,
+            d = shellR + rand(-38, 38),
+            r = rand(24, 30);
+          stars.push({
+            con: conN - 1,
+            k: i % 5,
+            th,
+            d,
+            x: Math.cos(th) * d,
+            y: Math.sin(th) * d,
+            r0: r,
+            r,
+            o: r,
+            ot: r,
+            seen: false,
+            pulse: 0,
+          });
         }
       }
       function reset() {
         stars = [];
-        conId = 0;
+        cons = {};
+        conN = 0;
+        conDone = 0;
+        shellR = 0;
         hz = HZ0;
-        frontTh = -HPI - 0.15;
-        spawnCon();
+        while (shellR < hz + 1000) addShell();
         const s = stars[0];
         s.seen = true;
-        s.rad = hz + 300;
-        place(s);
+        cons[0].lit = 1;
         score = 0;
         combo = 0;
         lights = 0;
-        lost = 0;
         bounce = 0;
         deadT = 0;
+        runT = 0;
         danger = 0;
         parts = [];
         pops = [];
@@ -189,15 +193,16 @@
           from: null,
           left: false,
           rad: s.r,
-          ang: -HPI,
+          ang: s.th,
           dir: 1,
           x: s.x,
-          y: s.y - s.r,
+          y: s.y,
           vx: 0,
           vy: 0,
           fly: 0,
+          con: 0,
         };
-        cam = { x: p.x, y: p.y };
+        cam = { x: s.x * 0.5, y: s.y * 0.5 };
       }
       function burst(x, y, n, col, v) {
         for (let i = 0; i < n; i++) {
@@ -226,32 +231,9 @@
         p.fly = 0;
         beep(240 + speed() * 0.4, 0.06, "triangle", 0.06);
       }
-      // The current constellation is over when every star still in the sky is lit.
-      function checkCon() {
-        const cur = stars.filter((s) => s.con === conId);
-        if (cur.some((s) => !s.seen)) return;
-        if (!lost) {
-          const gain = 5 + conId;
-          score += gain;
-          hz = Math.max(HZ0 - 40, hz - 20);
-          bounce = 1;
-          pop(
-            p.x,
-            p.y - 60,
-            CON[conId % CON.length].toUpperCase() + " COMPLETE +" + gain,
-            "#9fd0ff",
-          );
-          beep(523, 0.25, "triangle", 0.09);
-          beep(659, 0.35, "triangle", 0.08);
-          beep(784, 0.5, "sine", 0.08);
-        }
-        cur.forEach((s) => (s.done = true));
-        lost = 0;
-        conId++;
-        spawnCon();
-      }
       function land(n, cr, dx, dy) {
         p.node = n;
+        p.con = n.con;
         p.ang = Math.atan2(dy, dx);
         p.dir = cr >= 0 ? 1 : -1;
         p.rad = Math.sqrt(dx * dx + dy * dy);
@@ -269,10 +251,8 @@
         score += gain;
         pop(
           n.x,
-          n.y,
-          (mult > 1
-            ? (n.rad - hz > FAR ? "FAR ×" : "SKIM ×") + mult + " "
-            : "") +
+          n.y - n.r - 14,
+          (mult > 1 ? (n.d - hz > FAR ? "FAR ×" : "SKIM ×") + mult + " " : "") +
             (perfect ? (deep ? "DEEP +" : "CENTRE +") : "+") +
             gain,
           mult > 2
@@ -286,7 +266,25 @@
         burst(n.x, n.y, perfect ? 22 : 10, "#ffd76a", 200);
         beep(440 + Math.min(combo, 12) * 40, 0.16, "sine", 0.1);
         shake = perfect ? 5 : 2;
-        checkCon();
+        const c = cons[n.con];
+        if (++c.lit === c.n && !c.lost) {
+          // A whole constellation lit before the hole took any of it.
+          c.done = true;
+          conDone++;
+          const bonus = 5 + conDone;
+          score += bonus;
+          hz = Math.max(HZ0 - 4, hz - 10);
+          bounce = 1;
+          pop(
+            n.x,
+            n.y - n.r - 44,
+            CON[n.con % CON.length].toUpperCase() + " COMPLETE +" + bonus,
+            "#9fd0ff",
+          );
+          beep(523, 0.25, "triangle", 0.09);
+          beep(659, 0.35, "triangle", 0.08);
+          beep(784, 0.5, "sine", 0.08);
+        }
       }
       function die(reason) {
         state = "dead";
@@ -328,7 +326,6 @@
         }
       });
 
-      const spin = (s) => 0.035 * Math.pow(900 / s.rad, 1.5);
       function update(dt) {
         time += dt;
         shake *= Math.pow(0.002, dt);
@@ -342,42 +339,31 @@
         pops = pops.filter((q) => q.t < 1);
         if (state === "dead") deadT += dt;
         if (state !== "play") {
-          // On the title the sky still turns, but nothing falls.
-          for (const s of stars) {
-            s.born = Math.min(1, s.born + dt * 2);
-            s.th += spin(s) * dt;
-            place(s);
-          }
           if (state === "ready" && p.node) {
             p.ang += p.dir * (speed() / p.rad) * dt;
             p.x = p.node.x + Math.cos(p.ang) * p.rad;
             p.y = p.node.y + Math.sin(p.ang) * p.rad;
-            cam.x = p.node.x;
-            cam.y = p.node.y;
           }
           return;
         }
-        const fall = (9 + conId * 1.5) * (1 + (hz - HZ0) * 0.002);
-        let front = -1e9;
+        runT += dt;
+        // The hole grows on its own, and a little more with every star it eats.
+        hz += (5 + Math.min(runT, 120) * 0.15) * dt;
+        while (shellR < hz + 1000) addShell();
         for (const s of stars) {
-          s.born = Math.min(1, s.born + dt * 2);
-          s.th += spin(s) * dt;
-          s.rad -= fall * (s.done ? 2.5 : 1) * dt;
-          place(s);
+          s.r = sizeOf(s);
           s.o += (Math.min(s.ot, s.r) - s.o) * Math.min(1, dt * 8);
           s.pulse = Math.max(0, s.pulse - dt * 2.5);
-          if (s.con === conId) front = Math.max(front, s.th);
         }
-        frontTh = front > -1e8 ? front : frontTh + 0.035 * dt;
-        for (const s of stars.filter((s) => s.rad < hz + s.r * 0.4)) {
+        for (const s of stars.filter((s) => s.d < hz + s.r * 0.4)) {
           stars.splice(stars.indexOf(s), 1);
+          hz += 50 / hz;
           burst(s.x, s.y, 16, s.seen ? "#ffb347" : "#9fb0ff", 120);
           beep(90, 0.3, "triangle", 0.09);
           if (!s.seen) {
-            lost++;
-            hz += 10;
-            combo = 0;
-            pop(s.x, s.y, "STAR LOST", "#ff9a9a");
+            cons[s.con].lost++;
+            if (Math.abs(s.x - p.x) < 260 && Math.abs(s.y - p.y) < 360)
+              pop(s.x, s.y - 20, "STAR LOST", "#ff9a9a");
           }
           if (p.node === s) {
             p.from = null;
@@ -385,7 +371,6 @@
             p.vx = p.vy = 0;
             p.fly = 0;
           }
-          if (s.con === conId) checkCon();
         }
         if (p.node) {
           p.rad +=
@@ -395,12 +380,10 @@
           p.y = p.node.y + Math.sin(p.ang) * p.rad;
         } else {
           p.fly += dt;
-          const d2 = p.x * p.x + p.y * p.y,
-            d = Math.sqrt(d2),
-            // Past the rim the dark pushes back, so a miss swings round instead of ending the run at once.
-            push = (GM / d2 + (d > hz + RIMH ? (d - hz - RIMH) * 80 : 0)) * dt;
-          p.vx -= (p.x / d) * push;
-          p.vy -= (p.y / d) * push;
+          const d = Math.sqrt(p.x * p.x + p.y * p.y) || 1,
+            a = pull(d) * dt;
+          p.vx -= (p.x / d) * a;
+          p.vy -= (p.y / d) * a;
           p.x += p.vx * dt;
           p.y += p.vy * dt;
           const v = Math.sqrt(p.vx * p.vx + p.vy * p.vy) || 1;
@@ -418,7 +401,7 @@
             }
           }
         }
-        const d = Math.sqrt(p.x * p.x + p.y * p.y);
+        const d = Math.sqrt(p.x * p.x + p.y * p.y) || 1;
         if (!p.node && d < hz + 4) {
           if (!bounce) return die("The singularity took you");
           // A bounce charge: the singularity throws the moth back out.
@@ -433,13 +416,13 @@
           p.fly = 0;
           p.from = null;
           shake = 10;
-          pop(p.x, p.y, "BOUNCE", "#8affc1");
+          pop(p.x, p.y - 24, "BOUNCE", "#8affc1");
           burst(p.x, p.y, 30, "#8affc1", 300);
           beep(330, 0.3, "triangle", 0.14);
           beep(660, 0.35, "sine", 0.1);
         }
         if (!p.node && p.fly > 4) return die("Lost in the dark");
-        danger = clamp01(1 - (d - hz - 40) / 170);
+        danger = clamp01(1 - (d - hz - 30) / 150);
         hb -= dt;
         if (danger > 0.45 && hb <= 0) {
           hb = 0.9 - danger * 0.45;
@@ -460,9 +443,8 @@
           vx = -Math.sin(p.ang) * p.dir * v,
           vy = Math.cos(p.ang) * p.dir * v;
         for (let i = 0; i < 26; i++) {
-          const d2 = x * x + y * y,
-            d = Math.sqrt(d2),
-            a = (GM / d2 + (d > hz + RIMH ? (d - hz - RIMH) * 80 : 0)) * STEP;
+          const d = Math.sqrt(x * x + y * y) || 1,
+            a = pull(d) * STEP;
           vx -= (x / d) * a;
           vy -= (y / d) * a;
           x += vx * STEP;
@@ -516,31 +498,34 @@
       function draw() {
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
         const cx = W / 2,
-          ay = H * 0.55,
+          cy = H / 2,
           u = Math.max(0.8, Math.min(S, 1.6)),
           camR = Math.sqrt(cam.x * cam.x + cam.y * cam.y) || 1,
           camTh = Math.atan2(cam.y, cam.x),
-          rot = -(camTh + HPI),
-          cr = Math.cos(rot),
-          sr = Math.sin(rot),
-          // The camera keeps the hole below, so world text is placed by hand to stay upright.
-          toScreen = (x, y) => [
-            cx + ((x - cam.x) * cr - (y - cam.y) * sr) * S,
-            ay + ((x - cam.x) * sr + (y - cam.y) * cr) * S,
-          ],
-          win = Math.min(1.2, (Math.max(W, H) / S / hz) * 0.9);
+          vw = W / S / 2 + 60,
+          vh = H / S / 2 + 60,
+          // How much of the horizon can be on screen, as an angle either side of the camera.
+          win = Math.min(Math.PI, ((Math.max(W, H) / S) * 0.9) / hz),
+          hk = Math.min(1, hz / 220);
         g.fillStyle = "#05030d";
         g.fillRect(0, 0, W, H);
-        const neb = g.createLinearGradient(0, 0, 0, H);
-        neb.addColorStop(0, "rgba(16,12,44,.6)");
-        neb.addColorStop(0.6, "rgba(38,16,78,.5)");
-        neb.addColorStop(1, "rgba(90,30,140,.55)");
+        const neb = g.createRadialGradient(
+          cx - cam.x * S,
+          cy - cam.y * S,
+          hz * S,
+          cx - cam.x * S,
+          cy - cam.y * S,
+          (hz + 700) * S,
+        );
+        neb.addColorStop(0, "rgba(110,40,170,.6)");
+        neb.addColorStop(0.35, "rgba(40,18,84,.5)");
+        neb.addColorStop(1, "rgba(12,10,36,.5)");
         g.fillStyle = neb;
         g.fillRect(0, 0, W, H);
         g.fillStyle = "#fff";
         for (const st of sky) {
-          const x = (((st.x * W - camTh * 520 * st.z * S) % W) + W) % W,
-            y = (((st.y * H + (camR - hz) * 0.25 * st.z * S) % H) + H) % H;
+          const x = (((st.x * W - cam.x * 0.3 * st.z * S) % W) + W) % W,
+            y = (((st.y * H - cam.y * 0.3 * st.z * S) % H) + H) % H;
           g.globalAlpha =
             0.2 + 0.5 * st.z * (0.6 + 0.4 * Math.sin(time * 2 + st.x * 40));
           g.fillRect(x, y, 1 + st.z, 1 + st.z);
@@ -550,24 +535,27 @@
         g.save();
         g.translate(
           cx + (RM ? 0 : rand(-shake, shake)),
-          ay + (RM ? 0 : rand(-shake, shake)),
+          cy + (RM ? 0 : rand(-shake, shake)),
         );
         g.scale(S, S);
-        g.rotate(rot);
         g.translate(-cam.x, -cam.y);
 
         // Accretion glow: bands of light racing round just above the horizon.
         g.globalCompositeOperation = "lighter";
-        for (let i = 0; i < 26; i++) {
-          const k = 1 - i / 26;
-          g.strokeStyle = `hsla(${24 + i * 9},90%,${42 + 26 * k}%,${0.05 + 0.26 * k * k})`;
-          g.lineWidth = 7;
-          g.setLineDash([50 + i * 9, 70 + i * 13]);
+        for (let i = 0; i < 22; i++) {
+          const k = 1 - i / 22,
+            gap = 2.5 + 5 * hk;
+          g.strokeStyle = `hsla(${24 + i * 10},90%,${42 + 26 * k}%,${0.05 + 0.26 * k * k})`;
+          g.lineWidth = gap * 0.95;
+          g.setLineDash([
+            (50 + i * 9) * (0.3 + 0.7 * hk),
+            (70 + i * 13) * (0.3 + 0.7 * hk),
+          ]);
           g.lineDashOffset = RM
             ? i * 37
-            : -time * (260 / (1 + i * 0.12)) + i * 37;
+            : -time * (260 / (1 + i * 0.12)) * (0.3 + 0.7 * hk) + i * 37;
           g.beginPath();
-          g.arc(0, 0, hz + 6 + i * 7.5, camTh - win, camTh + win);
+          g.arc(0, 0, hz + 4 + i * gap, camTh - win, camTh + win);
           g.stroke();
         }
         g.setLineDash([]);
@@ -579,27 +567,30 @@
         g.arc(0, 0, hz, 0, TAU);
         g.fill();
         g.lineCap = "round";
-        const j0 = Math.round((camTh - win) / 0.016),
-          j1 = Math.round((camTh + win) / 0.016);
+        const N = Math.pow(2, Math.round(Math.log2((TAU * hz) / 11))),
+          da = TAU / N,
+          j0 = Math.ceil((camTh - win) / da),
+          j1 = Math.floor((camTh + win) / da);
         for (let j = j0; j <= j1; j++) {
-          const a = j * 0.016,
+          const a = j * da,
             n1 =
               Math.sin(j * 12.9898 + time * 0.7) *
               Math.sin(j * 4.13 - time * 0.31),
             L =
-              (34 +
-                70 * Math.abs(n1) +
-                90 * danger * (0.5 + 0.5 * Math.sin(j * 1.7 + time * 2))) *
+              (10 +
+                24 * hk +
+                (20 + 50 * hk) * Math.abs(n1) +
+                90 * hk * danger * (0.5 + 0.5 * Math.sin(j * 1.7 + time * 2))) *
               (RM ? 0.7 : 1),
-            sway = RM ? 0 : Math.sin(time * 1.3 + j * 0.9) * 0.012,
+            sway = RM ? 0 : (Math.sin(time * 1.3 + j * 0.9) * 7) / hz,
             c0 = Math.cos(a),
             s0 = Math.sin(a),
             c1 = Math.cos(a + sway),
             s1 = Math.sin(a + sway);
           g.strokeStyle = "rgba(4,0,10,.78)";
-          g.lineWidth = 2.5 + 5 * Math.abs(n1);
+          g.lineWidth = 2 + 4.5 * Math.abs(n1);
           g.beginPath();
-          g.moveTo(c0 * (hz - 4), s0 * (hz - 4));
+          g.moveTo(c0 * (hz - 3), s0 * (hz - 3));
           g.quadraticCurveTo(
             c0 * (hz + L * 0.5),
             s0 * (hz + L * 0.5),
@@ -618,14 +609,12 @@
         g.stroke();
         g.shadowBlur = 0;
 
-        // Rim and multiplier bands.
+        // Multiplier bands.
         g.lineWidth = 1;
         g.setLineDash([2, 9]);
         const bands = [
           [hz + SKIM, "255,154,213", "×3"],
           [hz + NEAR, "138,255,193", "×2"],
-          [hz + FAR, "138,255,193", "×2"],
-          [hz + RIMH, "190,200,255", ""],
         ];
         for (const [r, col] of bands) {
           g.strokeStyle = `rgba(${col},.3)`;
@@ -635,24 +624,37 @@
         }
         g.setLineDash([]);
 
-        // Constellation lines.
-        const cons = {};
-        for (const s of stars) (cons[s.con] = cons[s.con] || []).push(s);
-        for (const id in cons) {
-          const list = cons[id].sort((a, b) => a.k - b.k);
+        // Constellation lines between neighbours of the same figure.
+        const vis = stars.filter(
+            (n) =>
+              Math.abs(n.x - cam.x) < vw + 200 &&
+              Math.abs(n.y - cam.y) < vh + 200,
+          ),
+          byCon = {};
+        for (const s of vis) (byCon[s.con] = byCon[s.con] || []).push(s);
+        for (const id in byCon) {
+          const list = byCon[id].sort((a, b) => a.k - b.k),
+            c = cons[id];
           for (let j = 1; j < list.length; j++) {
             const a = list[j - 1],
-              b = list[j],
-              lit = a.seen && b.seen,
+              b = list[j];
+            if (b.k !== a.k + 1) continue;
+            const lit = a.seen && b.seen,
               dx = b.x - a.x,
               dy = b.y - a.y,
               d = Math.sqrt(dx * dx + dy * dy) || 1,
               ra = (a.seen ? a.o : a.r) + 6,
               rb = (b.seen ? b.o : b.r) + 6;
             if (d < ra + rb) continue;
-            g.strokeStyle = a.done ? "#9fd0ff" : lit ? "#ffd98a" : "#cfd6ff";
-            g.globalAlpha = (a.done ? 0.6 : lit ? 0.6 : 0.24) * a.born;
-            g.lineWidth = 1.4;
+            g.strokeStyle = c.done
+              ? "#9fd0ff"
+              : lit
+                ? "#ffd98a"
+                : c.lost
+                  ? "#ff9a9a"
+                  : "#cfd6ff";
+            g.globalAlpha = c.done ? 0.7 : lit ? 0.6 : c.lost ? 0.12 : 0.24;
+            g.lineWidth = c.done ? 2 : 1.4;
             if (!lit) g.setLineDash([3, 7]);
             g.beginPath();
             g.moveTo(a.x + (dx / d) * ra, a.y + (dy / d) * ra);
@@ -663,22 +665,22 @@
         }
         g.globalAlpha = 1;
 
-        for (const n of stars) {
+        for (const n of vis) {
           const lit = n.seen,
+            done = cons[n.con].done,
             R = (lit ? n.o : n.r) * (1 + n.pulse * 0.18),
-            // Tides: a star stretches toward the hole as it nears.
-            near = clamp01(1 - (n.rad - hz) / 150),
-            target = !lit && n.con === conId;
+            // Tides: a star stretches toward the hole as the horizon nears.
+            near = clamp01(1 - (n.d - hz) / 110);
           g.save();
           g.translate(n.x, n.y);
           g.rotate(n.th);
-          g.scale((1 + near * 0.6) * n.born, (1 - near * 0.3) * n.born);
+          g.scale(1 + near * 0.6, 1 - near * 0.3);
           const G = n.r * (lit ? 2.2 : 1.6),
             gl = g.createRadialGradient(0, 0, 0, 0, 0, G);
           gl.addColorStop(
             0,
             lit
-              ? n.done
+              ? done
                 ? "rgba(159,208,255,.5)"
                 : "rgba(255,196,90,.6)"
               : "rgba(150,165,255,.2)",
@@ -698,12 +700,10 @@
             g.globalAlpha = 1;
           }
           g.strokeStyle = lit
-            ? n.done
+            ? done
               ? "#9fd0ff"
               : "#ffc65a"
-            : target
-              ? "rgba(232,238,255,.95)"
-              : "rgba(190,200,255,.5)";
+            : "rgba(214,222,255,.85)";
           g.globalAlpha = 0.16;
           g.lineWidth = 8;
           g.beginPath();
@@ -789,38 +789,40 @@
         }
         g.globalCompositeOperation = "source-over";
         g.lineCap = "butt";
-        g.globalAlpha = 1;
-        g.restore();
-
-        for (const [r, col, label] of bands) {
-          if (!label) continue;
-          const a = camTh - 150 / r,
-            q = toScreen(Math.cos(a) * r, Math.sin(a) * r);
-          text(label, q[0], q[1] - 5 * u, 11 * u, `rgba(${col},.75)`, 700);
-        }
         g.shadowColor = "rgba(5,2,12,.9)";
         g.shadowBlur = 6;
         for (const q of pops) {
-          const s = toScreen(q.x, q.y);
           g.globalAlpha = 1 - q.t;
           text(
             q.text,
-            s[0],
-            s[1] - (40 + (1 - Math.pow(1 - q.t, 3)) * 30) * u,
-            17 * u,
+            q.x,
+            q.y - (1 - Math.pow(1 - q.t, 3)) * 30,
+            17,
             q.col,
             800,
           );
         }
         g.shadowBlur = 0;
         g.globalAlpha = 1;
+        for (const [r, col, label] of bands) {
+          const a = camTh + 0.35 * Math.min(1, 300 / r);
+          text(
+            label,
+            Math.cos(a) * r,
+            Math.sin(a) * r,
+            11,
+            `rgba(${col},.75)`,
+            700,
+          );
+        }
+        g.restore();
 
         const vg = g.createRadialGradient(
           cx,
-          H * 0.5,
+          cy,
           Math.min(W, H) * 0.35,
           cx,
-          H * 0.5,
+          cy,
           Math.max(W, H) * 0.75,
         );
         vg.addColorStop(0, "rgba(4,2,12,0)");
@@ -828,10 +830,7 @@
         g.fillStyle = vg;
         g.fillRect(0, 0, W, H);
         if (danger > 0 && state === "play") {
-          const dg = g.createLinearGradient(0, H * 0.4, 0, H);
-          dg.addColorStop(0, "rgba(150,40,200,0)");
-          dg.addColorStop(1, `rgba(150,40,200,${danger * 0.45})`);
-          g.fillStyle = dg;
+          g.fillStyle = `rgba(150,40,200,${danger * 0.16})`;
           g.fillRect(0, 0, W, H);
         }
 
@@ -839,19 +838,20 @@
           text(score, cx, 62 * u, 50 * u, "#fff", 800);
           if (combo > 0)
             text("centre ×" + combo, cx, 84 * u, 14 * u, "#ffe08a", 700);
+          const c = cons[p.con];
           spaced("0.16em");
           text(
-            CON[conId % CON.length].toUpperCase(),
+            CON[p.con % CON.length].toUpperCase(),
             16 * u,
             30 * u,
             11 * u,
-            "#9fd0ff",
+            c.lost ? "#ff9a9a" : "#9fd0ff",
             700,
             "left",
           );
           spaced("0px");
           for (let k = 0; k < 5; k++) {
-            const s = stars.find((m) => m.con === conId && m.k === k);
+            const s = stars.find((m) => m.con === p.con && m.k === k);
             g.beginPath();
             g.arc(21 * u + k * 13 * u, 44 * u, 4 * u, 0, TAU);
             if (s && s.seen) {
@@ -877,18 +877,25 @@
               600,
               "right",
             );
-          // Where the next unlit star is, when it is off screen.
-          const nx = stars
-            .filter((m) => m.con === conId && !m.seen)
-            .map((m) => toScreen(m.x, m.y));
-          for (const q of nx) {
-            if (q[0] > 14 && q[0] < W - 14 && q[1] > 14 && q[1] < H - 14)
-              continue;
-            const ex = Math.max(18, Math.min(W - 18, q[0])),
-              ey = Math.max(100 * u, Math.min(H - 18, q[1]));
-            g.fillStyle = "rgba(232,238,255,.8)";
+          // When the hole is off screen, a mark on the edge shows where it waits.
+          const edge = camR - hz;
+          if (edge > Math.min(vw, vh) - 40) {
+            const ux = -cam.x / camR,
+              uy = -cam.y / camR,
+              k = Math.min(
+                (W / 2 - 22) / Math.abs(ux || 1e-6),
+                (H / 2 - 22) / Math.abs(uy || 1e-6),
+              ),
+              ex = cx + ux * k,
+              ey = Math.max(104 * u, cy + uy * k),
+              pl = 0.6 + 0.4 * Math.sin(time * 4);
+            g.fillStyle = `rgba(200,120,255,${0.5 + 0.4 * pl})`;
             g.beginPath();
-            g.arc(ex, ey, 4, 0, TAU);
+            g.arc(ex, ey, 6 + 2 * pl, 0, TAU);
+            g.fill();
+            g.fillStyle = "#000";
+            g.beginPath();
+            g.arc(ex, ey, 3.5, 0, TAU);
             g.fill();
           }
         }
@@ -896,13 +903,13 @@
           g.shadowColor = "#ff9a3c";
           g.shadowBlur = 24 * u;
           spaced("0.22em");
-          text("MOTH", cx + 7 * u, H * 0.16, 56 * u, "#ffe9a0", 800);
+          text("MOTH", cx + 7 * u, H * 0.14, 56 * u, "#ffe9a0", 800);
           g.shadowBlur = 0;
           spaced("0.3em");
           text(
             "ORBIT PROTOTYPE",
             cx + 3 * u,
-            H * 0.16 + 24 * u,
+            H * 0.14 + 24 * u,
             11 * u,
             "#9fd0ff",
             700,
@@ -911,29 +918,29 @@
           text(
             "Tap to leap from star to star",
             cx,
-            H * 0.3,
+            H * 0.82,
             16 * u,
             "rgba(255,255,255,.92)",
             500,
           );
           text(
-            "Light all five before the black hole takes them",
+            "The black hole grows as it eats the stars",
             cx,
-            H * 0.3 + 22 * u,
+            H * 0.82 + 22 * u,
             13 * u,
             "#9fd0ff",
             500,
           );
           text(
-            "Skim the horizon or fly far out for more",
+            "Light a whole constellation first · skim the horizon for more",
             cx,
-            H * 0.3 + 42 * u,
+            H * 0.82 + 42 * u,
             12 * u,
             "rgba(255,255,255,.6)",
             500,
           );
           g.globalAlpha = RM ? 0.85 : 0.6 + 0.3 * Math.sin(time * 4);
-          text("TAP TO BEGIN", cx, H * 0.3 + 72 * u, 13 * u, "#ffe9a0", 700);
+          text("TAP TO BEGIN", cx, H * 0.82 + 70 * u, 13 * u, "#ffe9a0", 700);
           g.globalAlpha = 1;
         }
         if (state === "dead") {
@@ -949,7 +956,7 @@
           );
           text(why, cx, H * 0.3 + 34 * u, 15 * u, "rgba(255,255,255,.75)", 500);
           text(
-            `${lights} lights · ${conId} constellations · best ${best}`,
+            `${lights} lights · ${conDone} constellations · best ${best}`,
             cx,
             H * 0.3 + 58 * u,
             13 * u,
