@@ -812,63 +812,6 @@
         }
         return pts.slice(2);
       }
-      // Where a bounce would throw the moth: the way to the first thing in its path, and away from it.
-      function bouncePath() {
-        const v = speed() * 2.5;
-        let x = p.x,
-          y = p.y,
-          vx = p.node ? -dsin(p.ang) * p.dir * v : p.vx,
-          vy = p.node ? dcos(p.ang) * p.dir * v : p.vy,
-          hit = -1;
-        const pts = [],
-          skip = p.node || (p.left ? null : p.from);
-        for (let i = 0, t = p.node ? 0 : p.fly; i < 90; i++) {
-          if (hit < 0) {
-            t += STEP;
-            if (t > FLY) return null;
-          } else if (i > hit + 22) break;
-          for (const h of holes) {
-            const hx = h.x - x,
-              hy = h.y - y,
-              d2 = hx * hx + hy * hy;
-            if (d2 < 78400) {
-              const k = ((GM / Math.max(d2, 900)) * STEP) / Math.sqrt(d2);
-              vx += hx * k;
-              vy += hy * k;
-            }
-          }
-          x += vx * STEP;
-          y += vy * STEP;
-          pts.push([x, y]);
-          if (hit >= 0) continue;
-          let o = null;
-          if (far(x, y) < hz + 6) o = { x: 0, y: 0 };
-          else
-            o =
-              holes.find((h) => far(h.x - x, h.y - y) < h.r) ||
-              nodes.find(
-                (n) =>
-                  !n.gone &&
-                  n !== skip &&
-                  far(n.x - x, n.y - y) <=
-                    n.r + (n.con ? Math.min(CATCH, 9) : CATCH),
-              );
-          if (!o) continue;
-          hit = i;
-          const d = far(x - o.x, y - o.y) || 1,
-            ux = (x - o.x) / d,
-            uy = (y - o.y) / d,
-            k = vx * ux + vy * uy;
-          if (o.x === 0 && o.y === 0) {
-            vx = ux * v;
-            vy = uy * v;
-          } else if (k < 0) {
-            vx -= 2 * k * ux;
-            vy -= 2 * k * uy;
-          }
-        }
-        return hit < 0 ? null : { pts, hit };
-      }
       let zone = 0,
         banner = 0,
         hueCur = 232,
@@ -1112,7 +1055,6 @@
         p.vy = dcos(p.ang) * p.dir * v;
         p.from = p.node;
         p.node = null;
-        p.ric = false;
         p.comet = comet ? 2 : 0;
         comet = 0;
         p.fly = 0;
@@ -1130,7 +1072,7 @@
           x: n.x,
           y: n.y,
           up: n.r + 40,
-          text: POWER[kind][0] + (kind === "bounce" ? " · TAP IN FLIGHT" : ""),
+          text: POWER[kind][0],
           t: 0,
           col: POWER[kind][1],
         });
@@ -1296,10 +1238,9 @@
         p.left = false;
         p.fly = 0;
       }
-      // Spend a bounce: off the surface whose normal is (ux, uy).
+      // Spend a bounce: off a black hole, along (ux, uy) from its centre.
       function bounceOff(ux, uy, v) {
         bounces--;
-        p.ric = false;
         const k = p.vx * ux + p.vy * uy;
         if (k < 0) {
           p.vx -= 2 * k * ux;
@@ -1365,7 +1306,6 @@
           startStep = stepN;
         }
         if (p.node) launch();
-        else if (bounces && state === "play") p.ric = true;
         else buf = 0.12;
       }
       function wake() {
@@ -1534,15 +1474,11 @@
             }
             if (dx * dx + dy * dy <= (n.r + cat) * (n.r + cat)) {
               const cr = (dx * p.vy - dy * p.vx) / v;
-              // A comet flies through stars; a bounce glances off them. Either way they light.
+              // A comet flies through stars, lighting them.
               if (p.comet) {
                 if (n.seen || (n.con && !need(n.con).includes(n.k))) continue;
                 p.comet--;
                 brush(n, cr, dx, dy);
-              } else if (p.ric && bounces) {
-                const d = Math.sqrt(dx * dx + dy * dy) || 1;
-                brush(n, cr, dx, dy);
-                bounceOff(dx / d, dy / d, speed() * 2.5);
               } else land(n, Math.abs(cr) < n.r * 0.35, cr, dx, dy);
               break;
             }
@@ -2184,27 +2120,6 @@ void main(){
             }
             g.globalAlpha = 1;
           }
-          const bp = bounces && !p.comet && !comet && bouncePath();
-          if (bp) {
-            g.fillStyle = g.strokeStyle = POWER.bounce[1];
-            for (let i = 1; i < bp.pts.length; i += 2) {
-              const out = i > bp.hit,
-                [x, y] = bp.pts[i];
-              g.globalAlpha =
-                (out ? 0.9 * (1 - (i - bp.hit) / 24) : 0.25) *
-                (p.node ? 0.6 : 1);
-              g.beginPath();
-              g.arc(x, y, out ? 2.6 : 1.4, 0, TAU);
-              g.fill();
-            }
-            const [x, y] = bp.pts[bp.hit];
-            g.globalAlpha = p.ric ? 1 : 0.5;
-            g.lineWidth = p.ric ? 2.5 : 1.5;
-            g.beginPath();
-            g.arc(x, y, 7, 0, TAU);
-            g.stroke();
-            g.globalAlpha = 1;
-          }
           const hot = p.comet
             ? POWER.comet[1]
             : combo >= 5
@@ -2248,7 +2163,7 @@ void main(){
           g.globalAlpha = 1;
           if (bounces) {
             g.strokeStyle = POWER.bounce[1];
-            g.lineWidth = p.ric ? 3 : 1.5;
+            g.lineWidth = 1.5;
             for (let i = 0; i < bounces; i++) {
               g.beginPath();
               g.arc(p.x, p.y, 19 + i * 5 + Math.sin(time * 6), 0, TAU);
