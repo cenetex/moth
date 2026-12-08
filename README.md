@@ -1,0 +1,51 @@
+# Moth
+
+A moth, a black hole, and one button.
+
+[![Moth](docs/cover.jpg)](https://moth-lanterns.fly.dev/)
+
+**Play free in your browser:** [moth-lanterns.fly.dev](https://moth-lanterns.fly.dev/) or [Blazium](https://ratimics.blazium.games/moth)
+
+## How to play
+
+Tap, click or press space to leap from star to star.
+
+- Land dead centre to grow your combo.
+- Fly close to the black hole and stars are worth two or three times as much.
+- Fall in and you bounce out, but each bounce costs more points than the last.
+- Light the twelve signs of the zodiac, star by star.
+
+Everyone gets the same sky each day. You can race the ghosts of the best flights.
+
+![Playing Moth](docs/play.jpg)
+
+## Run it
+
+You need [Node.js](https://nodejs.org) 24. There is nothing to install.
+
+```bash
+npm start
+```
+
+Then open <http://localhost:8080>.
+
+| Command | What it does |
+| --- | --- |
+| `npm start` | Runs the game and the leaderboard |
+| `npm run check` | Plays test runs and checks their scores |
+| `npm run blazium` | Builds the Phaser version in `dist/blazium/phaser` |
+
+## How it works
+
+- [index.html](index.html) is the whole game: rules, drawing and sound, with no libraries.
+- [server.js](server.js) serves the game and keeps the daily leaderboard.
+- [blazium](blazium) wraps the game in Phaser for Blazium.
+
+The server does not trust scores. The game sends a list of taps, and the server plays the run again with the same code to work out the score. So the game must give the same result on every device.
+
+If you change the rules, raise `SIM` in `index.html`. That starts a new leaderboard, because old taps no longer fit the new rules.
+
+## Release
+
+- **Web:** run `fly deploy`.
+- **Blazium:** push a tag such as `v1.0.4`. GitHub checks, builds and uploads it. Then, on Blazium, promote it to Stable and choose it in the browser player.
