@@ -229,6 +229,10 @@
         matchMedia("(prefers-reduced-motion: reduce)").matches
       );
 
+      // The view's turn: spring rate, top speed (radians a second), and the far sky's share.
+      const TURN = 5,
+        TURNMAX = 1.5,
+        FARTURN = 0.25;
       const rand = (a, b) => a + Math.random() * (b - a);
       const speed = () => Math.min(110 + hops * 3, 220);
 
@@ -298,6 +302,13 @@
         camX = 0,
         camRot = 0,
         rotTo = 0,
+        rotV = 0,
+        fr = 0,
+        frV = 0,
+        frX = 0,
+        frY = 0,
+        bgX = 0,
+        bgY = 0,
         sign = null,
         signN = 0,
         signAt = 3,
@@ -984,7 +995,7 @@
         combo = 0;
         hops = 0;
         camX = 0;
-        camRot = rotTo = 0;
+        camRot = rotTo = rotV = fr = frV = 0;
         camY = s0.y + 5;
         deadT = 0;
         parts = [];
@@ -1260,6 +1271,14 @@
         }
       });
 
+      function turnView(dt) {
+        // A damped spring: slow in, slow out, no overshoot, and a new target never jerks it.
+        const lag = (2 * TURNMAX) / TURN,
+          pull = Math.max(-lag, Math.min(lag, rotTo - camRot));
+        rotV += (TURN * TURN * pull - 2 * TURN * rotV) * dt;
+        camRot += rotV * dt;
+      }
+
       function update(dt) {
         CATCH = Math.max(10, 20 - hops * 0.25) + (wide > 0 ? 22 : 0);
         time += dt;
@@ -1439,21 +1458,35 @@
         const on = p.node || p,
           od = far(on.x, on.y) || 1,
           ck = Math.min(1, dt * 5);
-        // The view turns to keep the hole below, but only on landing or falling, never while circling.
-        const face = sign && on.con === sign ? { x: sign.cx, y: sign.cy } : on;
-        if (p.node || p.fly > FLY) rotTo = -Math.atan2(face.y, face.x) - HPI;
-        let turn = (rotTo - camRot) % TAU;
-        if (turn > Math.PI) turn -= TAU;
-        if (turn < -Math.PI) turn += TAU;
-        camRot += turn * Math.min(1, dt * 4);
-        // On a sign, the whole figure is framed.
-        const fr = sign && on.con === sign ? 0.85 : 0;
-        camX +=
-          ((on.x - (on.x / od) * 5) * (1 - fr) + (fr && sign.cx * fr) - camX) *
-          ck;
-        camY +=
-          ((on.y - (on.y / od) * 5) * (1 - fr) + (fr && sign.cy * fr) - camY) *
-          ck;
+        // The view turns to keep the hole below. It starts in flight, when there is nothing to aim,
+        // and holds still while circling, inside a sign, and on a close pass of the hole.
+        const inSign =
+            sign && (p.node || p.fly > FLY ? on : p.from || p).con === sign,
+          face = inSign ? { x: sign.cx, y: sign.cy } : on;
+        if (p.node || (!inSign && od > hz + 120)) {
+          let off = (-Math.atan2(face.y, face.x) - HPI - rotTo) % TAU;
+          if (off > Math.PI) off -= TAU;
+          if (off < -Math.PI) off += TAU;
+          // Small differences are left alone.
+          if (Math.abs(off) > 0.1) rotTo += off;
+        }
+        turnView(dt);
+        // On a sign, the whole figure is eased into frame.
+        const framed = sign && on.con === sign;
+        if (framed) {
+          frX = sign.cx;
+          frY = sign.cy;
+        }
+        frV += (TURN * TURN * ((framed ? 0.85 : 0) - fr) - 2 * TURN * frV) * dt;
+        fr += frV * dt;
+        const mx = ((on.x - (on.x / od) * 5) * (1 - fr) + frX * fr - camX) * ck,
+          my = ((on.y - (on.y / od) * 5) * (1 - fr) + frY * fr - camY) * ck,
+          // The far sky turns only a little, so the eye has something steady.
+          bt = camRot * (1 - FARTURN);
+        camX += mx;
+        camY += my;
+        bgX += mx * Math.cos(bt) - my * Math.sin(bt);
+        bgY += mx * Math.sin(bt) + my * Math.cos(bt);
         if (state !== "play") return;
         // The hole eats what reaches it. Each star adds the same small area, so it grows very slowly.
         eatT -= dt;
@@ -1740,11 +1773,15 @@ void main(){
         gl.uniform1f(u.uS, S * GLS);
         gl.uniform1f(u.uOX, (W / 2 + shX) * GLS);
         gl.uniform1f(u.uCy, (H * 0.52 + shY) * GLS);
-        gl.uniform1f(u.uScroll, (camY * 0.3) % 8192);
+        gl.uniform1f(u.uScroll, (bgY * 0.3) % 8192);
         gl.uniform1f(u.uHue, hueCur / 360);
-        gl.uniform1f(u.uScrollX, (camX * 0.3) % 8192);
+        gl.uniform1f(u.uScrollX, (bgX * 0.3) % 8192);
         gl.uniform3f(u.uC, vx(0, 0), vy(0, 0), hz);
-        gl.uniform2f(u.uR, rc, rs);
+        gl.uniform2f(
+          u.uR,
+          Math.cos(camRot * FARTURN),
+          Math.sin(camRot * FARTURN),
+        );
         gl.uniform1f(u.uDanger, danger);
         gl.uniform4fv(u.uA, A);
         gl.uniform4fv(u.uB, B);
@@ -1774,7 +1811,7 @@ void main(){
           g.fillRect(0, 0, W, H);
           g.fillStyle = "#fff";
           for (const st of stars) {
-            const y = (((st.y * H - camY * S * 0.25 * st.z) % H) + H) % H;
+            const y = (((st.y * H - bgY * S * 0.25 * st.z) % H) + H) % H;
             g.globalAlpha =
               0.15 + 0.5 * st.z * (0.6 + 0.4 * Math.sin(time * 2 + st.x * 40));
             g.fillRect(st.x * W, y, 1.5 * st.z + 0.5, 1.5 * st.z + 0.5);
@@ -2760,8 +2797,11 @@ void main(){
         let d = Math.min(0.1, (t - last) / 1000 || 0);
         last = t;
         scrT += d;
-        if (freeze > 0) freeze -= d;
-        else {
+        if (freeze > 0) {
+          freeze -= d;
+          // A deep hit stops the moth, but the turn glides on.
+          turnView(Math.min(d, 0.05));
+        } else {
           acc += d;
           while (acc >= STEP) {
             step();
