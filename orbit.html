@@ -2,17 +2,22 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <title>Moth: Open sky prototype</title>
+    <meta
+      name="claude:search"
+      content="Moth is a one-button arcade game on a single page. A moth circles a star; tap or press space to leap along its path to the next star while a black hole below drags the constellations in. Light every star of a constellation before it is taken. Landing dead centre builds a combo and makes the star burn hotter. Higher up there are dying embers, drifting stars, binary twins, pulsars and black holes that bend your flight. The sky is drawn by a shader with nebulae and gravitational lensing. Everyone gets the same stars each day and can race the top scores."
+    />
+    <meta name="moth:api" content="" />
     <meta
       name="viewport"
-      content="width=device-width,initial-scale=1,viewport-fit=cover"
+      content="width=device-width,initial-scale=1,user-scalable=no"
     />
-    <title>Moth: Orbit prototype</title>
     <style>
       html,
       body {
         margin: 0;
         height: 100%;
-        background: #05030d;
+        background: #0b0d1a;
         overflow: hidden;
         touch-action: none;
         -webkit-user-select: none;
@@ -25,29 +30,277 @@
         cursor: pointer;
         outline: none;
       }
+      canvas {
+        position: fixed;
+        inset: 0;
+      }
+      #gl {
+        cursor: default;
+      }
     </style>
   </head>
   <body>
+    <canvas id="gl" aria-hidden="true"></canvas>
     <canvas
       id="c"
       tabindex="0"
       role="img"
-      aria-label="Moth orbit prototype. Press space or tap to leap to the next star."
+      aria-label="Moth. Press space or tap to leap to the next light."
     ></canvas>
     <script>
-      // Prototype: a fixed field of stars round a small black hole. The hole grows as it eats them.
       const cv = document.getElementById("c"),
         g = cv.getContext("2d");
       const FONT = 'system-ui,-apple-system,"Segoe UI",sans-serif';
-      const TAU = Math.PI * 2,
-        HPI = Math.PI / 2,
-        STEP = 1 / 60,
-        CATCH = 17,
-        HZ0 = 30,
-        SKIM = 60,
-        NEAR = 120,
-        FAR = 960,
-        RIM = 1150;
+      const TAU = Math.PI * 2;
+      const HPI = Math.PI / 2,
+        STEP = 1 / 60;
+      // Trig built from + - * / only, so every browser and the score server compute the same run.
+      function dsin(x) {
+        x -= TAU * Math.floor(x / TAU + 0.5);
+        if (x > HPI) x = Math.PI - x;
+        else if (x < -HPI) x = -Math.PI - x;
+        const q = x * x;
+        return (
+          x *
+          (1 +
+            q *
+              (-1 / 6 +
+                q *
+                  (1 / 120 +
+                    q *
+                      (-1 / 5040 +
+                        q *
+                          (1 / 362880 +
+                            q * (-1 / 39916800 + q / 6227020800))))))
+        );
+      }
+      const dcos = (x) => dsin(x + HPI);
+      function datan2(y, x) {
+        const ax = Math.abs(x),
+          ay = Math.abs(y);
+        if (ax === 0 && ay === 0) return 0;
+        let a = Math.min(ax, ay) / Math.max(ax, ay),
+          off = 0;
+        if (a > 0.4142135623730951) {
+          off = Math.PI / 4;
+          a = (a - 1) / (a + 1);
+        }
+        const q = a * a;
+        let r =
+          off +
+          a *
+            (1 +
+              q *
+                (-1 / 3 +
+                  q *
+                    (1 / 5 +
+                      q *
+                        (-1 / 7 +
+                          q *
+                            (1 / 9 + q * (-1 / 11 + q * (1 / 13 - q / 15)))))));
+        if (ay > ax) r = HPI - r;
+        if (x < 0) r = Math.PI - r;
+        return y < 0 ? -r : r;
+      }
+      const NOTES = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+      let W, H, S, OX, dpr;
+      let nodes,
+        p,
+        score,
+        combo,
+        tide,
+        camY,
+        state,
+        deadT,
+        parts,
+        pops,
+        trail,
+        shake,
+        time = 0,
+        newBest = false,
+        hops;
+      let buf = 0,
+        freeze = 0,
+        scoreK = 0,
+        danger = 0,
+        hb = 0,
+        trailT = 0,
+        why = "";
+      let best = 0,
+        bestHops = 0,
+        daily = true,
+        rnd = Math.random,
+        log = [],
+        maxCombo = 0;
+      let DAY = new Date().toISOString().slice(0, 10);
+      const store = (k, v) => {
+        try {
+          if (v === undefined) return localStorage.getItem(k);
+          localStorage.setItem(k, v);
+        } catch (e) {}
+        return null;
+      };
+      const keys = () =>
+        daily
+          ? ["moth.open.daily." + DAY, "moth.open.dailyHops." + DAY]
+          : ["moth.best", "moth.bestHops"];
+      function loadBest() {
+        const k = keys();
+        best = +store(k[0]) || 0;
+        bestHops = +store(k[1]) || 0;
+      }
+      loadBest();
+      function seeded(str) {
+        let a = 2166136261;
+        for (let i = 0; i < str.length; i++)
+          a = Math.imul(a ^ str.charCodeAt(i), 16777619);
+        return () => {
+          a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+      let CATCH = 20;
+      // Daily board. Off unless the page names a score server in its moth:api meta tag.
+      const API = (
+        (document.querySelector('meta[name="moth:api"]') || {}).content || ""
+      ).replace(/\/$/, "");
+      let pid = store("moth.pid");
+      if (!pid) {
+        const A =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+          b = new Uint8Array(24);
+        try {
+          crypto.getRandomValues(b);
+        } catch (e) {
+          for (let i = 0; i < 24; i++) b[i] = Math.random() * 256;
+        }
+        pid = Array.from(b, (x) => A[x % A.length]).join("");
+        store("moth.pid", pid);
+      }
+      let board = null,
+        boardMsg = "",
+        myName = store("moth.name") || "";
+      function gotBoard(b) {
+        board = b;
+        serverGhosts = Array.isArray(b.ghosts) ? b.ghosts : [];
+        if (b.name) {
+          myName = b.name;
+          store("moth.name", myName);
+        }
+        setRivals();
+        if (state === "ready") reset();
+      }
+      function loadBoard() {
+        board = null;
+        boardMsg = "";
+        if (!API || !daily) return;
+        fetch(API + "/board?day=" + DAY + "&v=" + SIM)
+          .then((r) => r.json())
+          .then(gotBoard)
+          .catch(() => {});
+      }
+      function submitRun() {
+        if (!API || !daily || !score) return;
+        boardMsg = "Sending your flight…";
+        fetch(API + "/score", {
+          method: "POST",
+          headers: { "content-type": "text/plain" },
+          body: JSON.stringify({ day: DAY, id: pid, taps, v: SIM }),
+        })
+          .then((r) => r.json())
+          .then((b) => {
+            if (b.error === "version") {
+              boardMsg = "New version out: reload to post scores";
+              return;
+            }
+            if (b.error) throw 0;
+            gotBoard(b);
+            boardMsg = b.rank ? `You are #${b.rank} of ${b.total} today` : "";
+          })
+          .catch(() => {
+            boardMsg = "Board not reachable";
+          });
+      }
+      const rr = (a, b) => a + rnd() * (b - a);
+      const RM = !!(
+        window.matchMedia &&
+        matchMedia("(prefers-reduced-motion: reduce)").matches
+      );
+
+      const rand = (a, b) => a + Math.random() * (b - a);
+      const speed = () => Math.min(110 + hops * 3, 220);
+
+      const glc = document.getElementById("gl");
+      let GLS = 1,
+        gx = null;
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        W = innerWidth;
+        H = innerHeight;
+        cv.width = W * dpr;
+        cv.height = H * dpr;
+        GLS = Math.min(dpr, 1.25);
+        glc.width = Math.round(W * GLS);
+        glc.height = Math.round(H * GLS);
+        S = Math.min(W / 400, H / 640);
+        OX = (W - 400 * S) / 2;
+      }
+      addEventListener("resize", resize);
+      resize();
+
+      const stars = Array.from({ length: 70 }, () => ({
+        x: Math.random(),
+        y: Math.random(),
+        z: rand(0.2, 1),
+      }));
+
+      let ac;
+      function beep(f, d = 0.14, type = "sine", vol = 0.12) {
+        if (!ac || ghosting) return;
+        try {
+          const o = ac.createOscillator(),
+            ga = ac.createGain(),
+            t = ac.currentTime;
+          o.type = type;
+          o.frequency.value = f * rand(0.99, 1.01);
+          ga.gain.setValueAtTime(0.0001, t);
+          ga.gain.linearRampToValueAtTime(vol, t + 0.005);
+          ga.gain.exponentialRampToValueAtTime(0.001, t + d);
+          o.connect(ga);
+          ga.connect(ac.destination);
+          o.start(t);
+          o.stop(t + d);
+        } catch (e) {}
+      }
+
+      const ZONES = [
+        ["", 232, 0],
+        ["EMBER", 12, -3],
+        ["DRIFT", 190, 2],
+        ["TWINS", 282, 5],
+        ["PULSAR", 205, 7],
+        ["HORIZON", 262, -5],
+        ["DEEP SKY", 150, 9],
+      ];
+      const zoneOf = (i) => Math.min(6, Math.max(0, Math.floor((i - 1) / 10)));
+      const GM = 3.5e6;
+      // The open sky. The black hole sits at the origin and every star falls toward it.
+      const LEASH = 225,
+        EAT = 40,
+        SPACE = 230,
+        FLY = 1.5;
+      let hz = 44,
+        front = 0,
+        idN = 0,
+        push = 0,
+        camX = 0,
+        sign = null,
+        signN = 0,
+        signAt = 3,
+        signsDone = 0,
+        eatT = 0;
       // The zodiac. p: stars, from the real figures, north up. o: the order to light them. e: which stars join. f: filled parts.
       const ZODIAC = [
         {
@@ -323,222 +576,403 @@
           f: [],
         },
       ];
-      const RM = !!(
-        window.matchMedia &&
-        matchMedia("(prefers-reduced-motion: reduce)").matches
-      );
-      const rand = (a, b) => a + Math.random() * (b - a);
-      const clamp01 = (t) => (t < 0 ? 0 : t > 1 ? 1 : t);
-      let W, H, S, dpr;
-      function resize() {
-        dpr = Math.min(2, window.devicePixelRatio || 1);
-        W = innerWidth;
-        H = innerHeight;
-        cv.width = W * dpr;
-        cv.height = H * dpr;
-        S = Math.min(W / 400, H / 640);
+      const suck = (n) => [n.x, n.y, 1, 1];
+      const far = (x, y) => Math.sqrt(x * x + y * y);
+      // The stars of a sign that may be lit now: either end to begin, then one at a time along it.
+      function need(c) {
+        const o = c.z.o;
+        if (c.done || c.lost) return [];
+        return c.lit
+          ? [c.dir > 0 ? o[c.lit] : o[c.n - 1 - c.lit]]
+          : [o[0], o[c.n - 1]];
       }
-      addEventListener("resize", resize);
-      resize();
-
-      let ac = null;
-      function beep(f, d = 0.14, type = "sine", vol = 0.1) {
-        try {
-          ac = ac || new (window.AudioContext || window.webkitAudioContext)();
-          const o = ac.createOscillator(),
-            v = ac.createGain();
-          o.type = type;
-          o.frequency.value = f;
-          v.gain.setValueAtTime(vol, ac.currentTime);
-          v.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + d);
-          o.connect(v).connect(ac.destination);
-          o.start();
-          o.stop(ac.currentTime + d);
-        } catch (e) {}
+      // Stars shrink as they near the hole.
+      const shrink = (d) =>
+        0.5 + 0.5 * Math.max(0, Math.min(1, (d - hz) / 130));
+      const POWER = {
+        bounce: ["BOUNCE", "#8affc1"],
+        wide: ["WIDE CATCH", "#7fd4ff"],
+        slow: ["SLOW TIME", "#c9a6ff"],
+      };
+      let picks = [],
+        bounces = 0,
+        wide = 0,
+        slow = 0,
+        wallHit = 0,
+        gift = -12;
+      let holes = [],
+        shX = 0,
+        shY = 0;
+      function mkNode(x, y, r, o) {
+        const n = Object.assign(
+          {
+            i: idN++,
+            x,
+            y,
+            bx: x,
+            by: y,
+            d: far(x, y),
+            base: r,
+            r,
+            seen: false,
+            pulse: 0,
+            gold: false,
+            type: "plain",
+            fade: 1,
+            con: null,
+            k: 0,
+          },
+          o,
+        );
+        n.o = n.ot = n.r;
+        nodes.push(n);
+        return n;
       }
-
-      let state = "ready",
-        stars = [],
-        cons = {},
-        conN = 0,
-        conDone = 0,
-        shellR = 0,
-        shellN = 0,
-        zod = 0,
-        p = {},
-        cam = { x: 0, y: 0 },
-        score = 0,
-        combo = 0,
-        lights = 0,
-        hz = HZ0,
-        bounce = 0,
-        time = 0,
-        runT = 0,
-        deadT = 0,
-        shake = 0,
-        danger = 0,
-        hb = 0,
-        why = "",
-        parts = [],
-        pops = [],
-        trail = [],
-        best = 0;
-      try {
-        best = +localStorage.getItem("moth.orbit.best") || 0;
-      } catch (e) {}
-      const sky = Array.from({ length: 150 }, () => ({
-        x: Math.random(),
-        y: Math.random(),
-        z: rand(0.25, 1),
-      }));
-      const speed = () => Math.min(120 + lights * 1.2, 190);
-      // Past the rim the sky bends back, so a miss swings home.
-      // Pull toward the hole. It is weak while the hole is small and grows with it.
-      const pull = (d) =>
-        420 * Math.min(1, (hz / d) * Math.sqrt(hz / d)) +
-        Math.max(0, d - RIM) * 8;
-      // Stars shrink as the horizon nears, so the inner ones are harder to hit and worth more.
-      const sizeOf = (s) => s.r0 * (0.45 + 0.55 * clamp01((s.d - hz) / 160));
-      // Score multiplier by height over the horizon: skimming the singularity, or far out.
-      const multOf = (s) =>
-        s.d - hz < SKIM ? 3 : s.d - hz < NEAR || s.d > FAR ? 2 : 1;
-
-      // The zodiac circles the hole: four signs close in and eight round them.
-      function segD(x, y, a, b) {
-        const dx = b.x - a.x,
-          dy = b.y - a.y,
-          t = clamp01(((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy));
-        return Math.hypot(x - a.x - dx * t, y - a.y - dy * t);
-      }
-      function addStar(x, y, con, k, r) {
-        const s = {
-          con,
-          k,
-          x,
-          y,
-          th: Math.atan2(y, x),
-          d: Math.hypot(x, y),
-          r0: r,
-          r,
-          o: r,
-          ot: r,
-          seen: false,
-          pulse: 0,
-        };
-        stars.push(s);
-        return s;
-      }
+      const clearOf = (x, y, q) =>
+        !nodes.some((m) => far(m.bx - x, m.by - y) < q);
+      // One ring of stars, added far outside the view.
       function addShell() {
-        const ring = shellN++,
-          n = ring ? 8 : 4,
-          R = ring ? 870 : 370,
-          made = [];
-        for (let i = 0; i < n; i++) {
-          const a = ((i + 0.5) * TAU) / n,
-            cx = Math.cos(a) * R,
-            cy = Math.sin(a) * R,
-            z = ZODIAC[(zod + conN) % 12],
-            c = {
-              z,
-              cx,
-              cy,
-              n: z.p.length,
-              lit: 0,
-              lost: 0,
-              done: false,
-              glow: 0,
-            };
-          c.pts = z.p.map((q, k) =>
-            addStar(cx + q[0], cy + q[1], conN, k, rand(23, 27)),
-          );
-          cons[conN++] = c;
-          made.push(c);
-        }
-        // Loose stars fill the gaps between the signs, clear of the figures.
-        const r0 = shellR,
-          r1 = R + 250;
-        shellR = r1;
-        const tries = ((r1 * r1 - r0 * r0) * Math.PI) / 2200;
-        for (let t = 0; t < tries; t++) {
-          const a = rand(0, TAU),
-            d = Math.sqrt(rand(Math.max(105, r0) ** 2, r1 * r1)),
-            x = Math.cos(a) * d,
-            y = Math.sin(a) * d;
-          if (
-            stars.some(
-              (s) =>
-                Math.abs(s.x - x) < 116 &&
-                Math.abs(s.y - y) < 116 &&
-                Math.hypot(s.x - x, s.y - y) < 116,
-            )
-          )
+        const step = 110,
+          lanes = Math.max(
+            6,
+            Math.round((TAU * (hz + 380) * step) / (SPACE * SPACE)),
+          ),
+          off = rr(0, TAU),
+          z = zoneOf(hops + 4),
+          d = Math.min(hops + 4, 40) / 40,
+          kinds = ["fade", "drift", "twin", "pulsar"];
+        front += step;
+        for (let k = 0; k < lanes; k++) {
+          const th = off + ((k + rr(-0.3, 0.3)) * TAU) / lanes,
+            R = front + rr(-35, 35),
+            x = dcos(th) * R,
+            y = dsin(th) * R,
+            r = 46 - 18 * d + rr(-3, 3),
+            roll = rnd(),
+            gold = rnd() < 0.05 && hops > 3,
+            ph = rr(0, TAU);
+          if (!clearOf(x, y, 120)) continue;
+          const type =
+            z === 0 || z === 5 || roll > 0.6
+              ? "plain"
+              : z < 5
+                ? kinds[z - 1]
+                : kinds[Math.min(3, Math.floor((roll / 0.6) * 4))];
+          if ((z === 5 && roll < 0.2) || (z > 5 && roll > 0.93)) {
+            holes.push({ x, y, r: 15 });
             continue;
-          if (
-            made.some(
-              (c) =>
-                Math.abs(c.cx - x) < 300 &&
-                Math.abs(c.cy - y) < 300 &&
-                c.z.e.some((e) => segD(x, y, c.pts[e[0]], c.pts[e[1]]) < 66),
-            )
-          )
-            continue;
-          addStar(x, y, -1, 0, rand(19, 23));
+          }
+          if (type === "twin") {
+            mkNode(x, y, r * 0.8, { type, ph, tw: 48 });
+            mkNode(x, y, r * 0.8, { type, ph: ph + Math.PI, tw: 48 });
+          } else if (type === "drift")
+            mkNode(x, y, r, {
+              type,
+              ph,
+              amp: rr(25, 45),
+              sp: rr(0.9, 1.5),
+              gold,
+            });
+          else if (type === "pulsar") mkNode(x, y, r, { type, ph, gold });
+          else mkNode(x, y, r, { type, gold });
         }
       }
-      // For each star eaten, a loose one drifts in at the rim, so there is always sky to fly to.
-      function refill() {
-        for (let t = 0; t < 30; t++) {
-          const a = rand(0, TAU),
-            d = RIM - rand(0, 60),
-            x = Math.cos(a) * d,
-            y = Math.sin(a) * d;
-          if (stars.some((s) => Math.hypot(s.x - x, s.y - y) < 116)) continue;
-          addStar(x, y, -1, 0, rand(19, 23));
-          return;
-        }
-      }
-      function reset() {
-        stars = [];
-        cons = {};
-        conN = 0;
-        conDone = 0;
-        shellR = 0;
-        shellN = 0;
-        zod = Math.floor(rand(0, 12));
-        hz = HZ0;
-        addShell();
-        addShell();
-        const s = stars
-          .filter((m) => m.d > 100 && m.con < 0)
-          .sort((a, b) => a.d - b.d)[0];
-        s.seen = true;
-        score = 0;
-        combo = 0;
-        lights = 0;
-        bounce = 0;
-        deadT = 0;
-        runT = 0;
-        danger = 0;
-        parts = [];
-        pops = [];
-        trail = [];
-        p = {
-          node: s,
-          from: null,
-          left: false,
-          rad: s.r,
-          ang: s.th,
+      // A zodiac sign drifts in ahead of the moth. It falls as one piece, so it keeps its shape.
+      function addSign() {
+        const pd = far(p.x, p.y),
+          th = datan2(p.y, p.x) + rr(-0.35, 0.35),
+          R = pd + 620,
+          cx = dcos(th) * R,
+          cy = dsin(th) * R,
+          z = ZODIAC[(signAt0 + signN++) % 12],
+          pts = z.p.map((q) => [cx + q[0] * 1.2, cy + q[1] * 1.2]);
+        nodes = nodes.filter(
+          (m) =>
+            m === p.node ||
+            m.seen ||
+            !pts.some((q) => far(m.bx - q[0], m.by - q[1]) < 125),
+        );
+        sign = {
+          z,
+          cx,
+          cy,
+          n: z.p.length,
+          lit: 0,
+          lost: 0,
           dir: 1,
-          x: s.x,
-          y: s.y,
+          done: false,
+          glow: 0,
+        };
+        const rad = Math.max(27, 36 - hops * 0.2);
+        sign.pts = pts.map((q, k) => mkNode(q[0], q[1], rad, { con: sign, k }));
+      }
+      let signAt0 = 0;
+      // Move every star toward the hole by the same small step. A sign moves as one.
+      function fall(q) {
+        let sx = 0,
+          sy = 0;
+        if (sign) {
+          const d = far(sign.cx, sign.cy) || 1;
+          sx = (-sign.cx / d) * q;
+          sy = (-sign.cy / d) * q;
+          if (d > q + 1) {
+            sign.cx += sx;
+            sign.cy += sy;
+          }
+        }
+        front -= q;
+        const drop = (o, kx, ky) => {
+          const d = far(o[kx], o[ky]) || 1;
+          o[kx] -= (o[kx] / d) * q;
+          o[ky] -= (o[ky] / d) * q;
+        };
+        for (const n of nodes) {
+          const ox = n.bx,
+            oy = n.by;
+          if (sign && n.con === sign) {
+            n.bx += sx;
+            n.by += sy;
+          } else drop(n, "bx", "by");
+          n.x += n.bx - ox;
+          n.y += n.by - oy;
+        }
+        for (const h of holes) drop(h, "x", "y");
+        // In flight the moth is carried too, so a leap stays a straight line across the sky.
+        if (!p.node) drop(p, "x", "y");
+      }
+      // Where a leap made now would go, bent by any black hole nearby.
+      function aimPath() {
+        const v = speed() * 2.5,
+          pts = [p.x, p.y];
+        let x = p.x,
+          y = p.y,
+          vx = -dsin(p.ang) * p.dir * v,
+          vy = dcos(p.ang) * p.dir * v,
+          len = 0,
+          near = false;
+        for (const h of holes)
+          if ((h.x - x) * (h.x - x) + (h.y - y) * (h.y - y) < 90000)
+            near = true;
+        for (let i = 0; i < 40 && len < (near ? 230 : 62); i++) {
+          for (const h of holes) {
+            const hx = h.x - x,
+              hy = h.y - y,
+              d2 = hx * hx + hy * hy;
+            if (d2 < 78400) {
+              const k = ((GM / Math.max(d2, 900)) * STEP) / Math.sqrt(d2);
+              vx += hx * k;
+              vy += hy * k;
+            }
+          }
+          x += vx * STEP;
+          y += vy * STEP;
+          len += Math.sqrt(vx * vx + vy * vy) * STEP;
+          if (len > 10) pts.push(x, y);
+        }
+        return pts.slice(2);
+      }
+      let zone = 0,
+        banner = 0,
+        hueCur = 232,
+        runT = 0,
+        stepN = 0,
+        taps = [],
+        acc = 0;
+
+      // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
+      const SIM = 100;
+      const GHOST_COLS = ["#7fd4ff", "#ff9ad5", "#b6ff8a", "#c9a6ff"];
+      let ghosting = false,
+        ghosts = [],
+        rivals = [],
+        serverGhosts = [],
+        startStep = -1;
+      const ghostKey = () => "moth.open.ghost." + DAY + ".v" + SIM;
+      function ownGhost() {
+        try {
+          const o = JSON.parse(store(ghostKey()) || "null");
+          return o && Array.isArray(o.taps) ? o : null;
+        } catch (e) {
+          return null;
+        }
+      }
+      function saveOwnGhost() {
+        if (!daily || !score) return;
+        const o = ownGhost();
+        if (!o || score > o.score)
+          store(ghostKey(), JSON.stringify({ score, taps }));
+        setRivals();
+      }
+      // Rivals are the day's top runs plus your own best. Each is only a list of tap times.
+      function setRivals() {
+        rivals = [];
+      }
+      // Re-play each rival on today's sky and keep where it was at every step.
+      function buildGhosts() {
+        ghosts = [];
+        if (!daily || !rivals.length) return;
+        const keep = [time, hueCur, boardMsg];
+        ghosting = true;
+        rivals.forEach((r, ri) => {
+          reset();
+          const xy = [],
+            sc = [];
+          let i = 0;
+          for (let s = 0; s < 18000 && state !== "dead"; s++) {
+            while (i < r.taps.length && r.taps[i] === s) {
+              act();
+              i++;
+            }
+            update(STEP);
+            stepN++;
+            if (startStep >= 0) {
+              xy.push(p.x, p.y);
+              sc.push(score);
+            }
+          }
+          if (sc.length)
+            ghosts.push({
+              name: r.name,
+              me: !!r.me,
+              col: r.me ? "#ffe08a" : GHOST_COLS[ri % GHOST_COLS.length],
+              xy,
+              sc,
+              score,
+            });
+        });
+        ghosting = false;
+        [time, hueCur, boardMsg] = keep;
+      }
+      const ghostAt = () => stepN - startStep - 1;
+      function drawGhosts() {
+        if (state === "ready" || startStep < 0) return;
+        const gi = ghostAt();
+        for (const [li, gh] of ghosts.entries()) {
+          const n = gh.sc.length,
+            k = Math.min(gi, n - 1);
+          if (k < 0) continue;
+          const x = gh.xy[k * 2],
+            y = gh.xy[k * 2 + 1],
+            out = gi >= n;
+
+          g.globalAlpha = out ? 0.45 : 0.8;
+          g.strokeStyle = gh.col;
+          g.fillStyle = gh.col;
+          g.lineWidth = 2;
+          if (out) {
+            g.beginPath();
+            g.moveTo(x - 6, y - 6);
+            g.lineTo(x + 6, y + 6);
+            g.moveTo(x + 6, y - 6);
+            g.lineTo(x - 6, y + 6);
+            g.stroke();
+          } else {
+            g.beginPath();
+            for (let j = Math.max(0, k - 12); j <= k; j++)
+              g.lineTo(gh.xy[j * 2], gh.xy[j * 2 + 1]);
+            g.stroke();
+            const j = Math.max(0, k - 2),
+              hx = x - gh.xy[j * 2],
+              hy = y - gh.xy[j * 2 + 1];
+            drawMoth(
+              x,
+              y,
+              hx || hy ? Math.atan2(hy, hx) : -HPI,
+              RM ? 0.8 : 0.4 + 0.5 * Math.abs(Math.sin(time * 16 + li)),
+              gh.col,
+              0.9,
+            );
+          }
+          text(
+            out ? gh.name + " · " + gh.score : gh.name,
+            x,
+            y - 16 - li * 11,
+            11,
+            gh.col,
+            600,
+          );
+          g.globalAlpha = 1;
+        }
+      }
+      // Who is ahead right now, by score at the same moment of the run.
+      function raceRows() {
+        const gi = ghostAt();
+        const rows = ghosts.map((gh) => ({
+          name: gh.name,
+          col: gh.col,
+          out: gi >= gh.sc.length,
+          score: gi < 0 ? 0 : gh.sc[Math.min(gi, gh.sc.length - 1)],
+        }));
+        rows.push({ name: "you", col: "#ffffff", you: true, score });
+        return rows.sort((a, b) => b.score - a.score || (a.you ? -1 : 1));
+      }
+
+      function reset() {
+        if (!ghosting) buildGhosts();
+        startStep = -1;
+        rnd = daily ? seeded("moth " + DAY) : Math.random;
+        log = [];
+        maxCombo = 0;
+        nodes = [];
+        zone = 0;
+        holes = [];
+        picks = [];
+        bounces = 0;
+        wide = 0;
+        slow = 0;
+        gift = -12;
+        banner = 0;
+        runT = 0;
+        stepN = 0;
+        taps = [];
+        boardMsg = "";
+        hz = 44;
+        idN = 0;
+        push = 0;
+        sign = null;
+        signN = 0;
+        signAt = 3;
+        signsDone = 0;
+        eatT = 0;
+        hops = 0;
+        signAt0 = Math.floor(rr(0, 12));
+        const s0 = mkNode(0, -(hz + 250), 46, { seen: true });
+        p = {
+          node: s0,
+          rad: 46,
+          left: false,
+          ang: Math.PI / 2,
+          dir: 1,
+          x: s0.x,
+          y: s0.y + 46,
           vx: 0,
           vy: 0,
           fly: 0,
-          con: s.con,
+          from: null,
         };
-        cam = { x: s.x * 0.5, y: s.y * 0.5 };
+        front = 30;
+        while (front < hz + 1000) addShell();
+        score = 0;
+        combo = 0;
+        hops = 0;
+        camX = 0;
+        camY = s0.y + 60;
+        deadT = 0;
+        parts = [];
+        pops = [];
+        trail = [];
+        shake = 0;
+        newBest = false;
+        buf = 0;
+        freeze = 0;
+        scoreK = 0;
+        danger = 0;
+        why = "";
+        state = "ready";
       }
+
       function burst(x, y, n, col, v) {
+        if (ghosting) return;
         for (let i = 0; i < n; i++) {
           const a = rand(0, TAU),
             s = rand(0.3, 1) * v;
@@ -553,140 +987,241 @@
           });
         }
       }
-      const pop = (x, y, text, col) => pops.push({ x, y, text, col, t: 0 });
 
       function launch() {
         const v = speed() * 2.5;
-        p.vx = -Math.sin(p.ang) * p.dir * v;
-        p.vy = Math.cos(p.ang) * p.dir * v;
+        p.vx = -dsin(p.ang) * p.dir * v;
+        p.vy = dcos(p.ang) * p.dir * v;
         p.from = p.node;
         p.node = null;
-        p.left = false;
+        p.lx = p.x;
         p.fly = 0;
+        p.left = false;
         beep(240 + speed() * 0.4, 0.06, "triangle", 0.06);
       }
-      // The stars of a sign that may be lit now: either end to begin, then one at a time along it.
-      function need(c) {
-        const o = c.z.o;
-        if (c.done || c.lost) return [];
-        return c.lit
-          ? [c.dir > 0 ? o[c.lit] : o[c.n - 1 - c.lit]]
-          : [o[0], o[c.n - 1]];
+
+      // A power-up, thrown out of the sun you reach by skipping one on the way.
+      function grant(kind, n) {
+        if (kind === "bounce") {
+          bounces = 1;
+        } else if (kind === "wide") wide = 3;
+        else slow = 4;
+        picks.push({ x: n.x, y: n.y, kind, t: 0 });
+        pops.push({
+          x: n.x,
+          y: n.y - n.r - 36,
+          text: POWER[kind][0],
+          t: 0,
+          col: POWER[kind][1],
+        });
+        beep(660, 0.12, "triangle", 0.1);
+        beep(990, 0.2, "sine", 0.08);
       }
-      function land(n, cr, dx, dy) {
+      // Light a star, and finish its sign if it was the last one.
+      function lightSign(n) {
+        const c = n.con;
+        n.seen = true;
+        if (!c || c.lost) return;
+        if (!c.lit) c.dir = n.k === c.z.o[0] ? 1 : -1;
+        if (++c.lit < c.n) return;
+        c.done = true;
+        signsDone++;
+        const bonus = c.n + signsDone * 2;
+        score += bonus;
+        push += 90;
+        bounces = 1;
+        pops.push({
+          x: n.x,
+          y: n.y - n.r - 62,
+          text: c.z.name.toUpperCase() + " COMPLETE +" + bonus,
+          t: 0,
+          col: "#9fd0ff",
+        });
+        beep(523, 0.25, "triangle", 0.09);
+        beep(659, 0.35, "triangle", 0.08);
+        beep(784, 0.5, "sine", 0.08);
+      }
+      function land(n, perfect, cr, dx, dy) {
         p.node = n;
-        if (n.con >= 0) p.con = n.con;
-        p.ang = Math.atan2(dy, dx);
+        p.ang = datan2(dy, dx);
         p.dir = cr >= 0 ? 1 : -1;
         p.rad = Math.sqrt(dx * dx + dy * dy);
-        n.ot = Math.max(5, Math.abs(cr));
+        n.ot = Math.max(7, Math.abs(cr));
         n.o = n.r;
-        const perfect = Math.abs(cr) < n.r * 0.35,
-          deep = Math.abs(cr) < n.r * 0.2;
-        n.pulse = 1;
-        if (n.seen) return beep(300, 0.08, "sine", 0.05);
-        const c = cons[n.con];
-        if (c && !c.lost && !need(c).includes(n.k)) {
+        const deep = Math.abs(cr) < n.r * 0.2;
+        n.pulse = deep ? 2 : 1;
+        const c = n.con;
+        let wrong = false;
+        if (c && !n.seen && !need(c).includes(n.k)) {
           if (c.lit) {
+            wrong = true;
             // Out of order: the whole sign goes dark again.
             c.lit = 0;
-            for (const s of c.pts) {
-              s.seen = false;
-              s.ot = s.r0;
-            }
+            for (const m of c.pts) m.seen = false;
             combo = 0;
             shake = 8;
-            pop(
-              n.x,
-              n.y - n.r - 14,
-              c.z.name.toUpperCase() + " RESTARTS",
-              "#ff9a9a",
-            );
+            pops.push({
+              x: n.x,
+              y: n.y - n.r - 14,
+              text: c.z.name.toUpperCase() + " RESTARTS",
+              t: 0,
+              col: "#ff9a9a",
+            });
             beep(180, 0.3, "sawtooth", 0.07);
-          } else pop(n.x, n.y - n.r - 14, "START AT AN END", "#cfd6ff");
-          if (!need(c).includes(n.k)) return;
-        }
-        if (c && !c.lit) c.dir = n.k === c.z.o[0] ? 1 : -1;
-        n.seen = true;
-        n.ot = Math.max(5, Math.abs(cr));
-        const fresh = !n.paid;
-        n.paid = true;
-        if (fresh) lights++;
-        combo = perfect ? combo + 1 : 0;
-        const mult = multOf(n),
-          gain = fresh ? (1 + combo) * mult : 0;
-        score += gain;
-        pop(
-          n.x,
-          n.y - n.r - 14,
-          (mult > 1 ? (n.d > FAR ? "FAR ×" : "SKIM ×") + mult + " " : "") +
-            (perfect ? (deep ? "DEEP +" : "CENTRE +") : "+") +
-            gain,
-          mult > 2
-            ? "#ff9ad5"
-            : mult > 1
-              ? "#8affc1"
-              : perfect
-                ? "#ffe08a"
-                : "#cfd6ff",
-        );
-        burst(n.x, n.y, perfect ? 22 : 10, "#ffd76a", 200);
-        beep(440 + Math.min(combo, 12) * 40, 0.16, "sine", 0.1);
-        shake = perfect ? 5 : 2;
-        if (c && ++c.lit === c.n && !c.lost) {
-          // A whole constellation lit before the hole took any of it.
-          c.done = true;
-          conDone++;
-          const bonus = c.n + conDone * 2;
-          score += bonus;
-          hz = Math.max(HZ0 - 4, hz - 4);
-          bounce = 1;
-          if (conDone === 12) {
-            score += 100;
-            pop(n.x, n.y - n.r - 70, "ALL TWELVE SIGNS +100", "#8affc1");
           }
-          pop(
-            n.x,
-            n.y - n.r - 44,
-            c.z.name.toUpperCase() + " COMPLETE +" + bonus,
-            "#9fd0ff",
-          );
-          beep(523, 0.25, "triangle", 0.09);
-          beep(659, 0.35, "triangle", 0.08);
-          beep(784, 0.5, "sine", 0.08);
         }
+        const ok = !c || need(c).includes(n.k);
+        if (!n.seen && n.paid) {
+          // Lit again after a restart: it counts for the sign, not for points.
+          if (ok) lightSign(n);
+          beep(330, 0.1, "sine", 0.08);
+        } else if (!n.seen && (ok || !wrong)) {
+          n.paid = true;
+          if (ok) lightSign(n);
+          hops++;
+          if (wide > 0) wide--;
+          if (slow > 0) slow--;
+          if (zoneOf(hops) > zone) {
+            zone = zoneOf(hops);
+            banner = 2.6;
+            beep(523, 0.5, "triangle", 0.08);
+            beep(784, 0.6, "sine", 0.06);
+          }
+          if (!perfect && combo >= 3) beep(150, 0.22, "triangle", 0.08);
+          combo = perfect ? combo + 1 : 0;
+          maxCombo = Math.max(maxCombo, combo);
+          log.push(deep ? "D" : perfect ? "C" : ".");
+          // A long leap past nearer stars counts as a skip.
+          const skip =
+            p.lx !== undefined && p.fly * speed() * 2.5 > 330 ? 1 : 0;
+          if (skip > 0 && hops - gift >= 12) {
+            gift = hops;
+            grant(["bounce", "wide", "slow"][Math.floor(hops / 3) % 3], n);
+          }
+          const gap = far(n.x, n.y) - hz,
+            mult = gap < 60 ? 3 : gap < 115 ? 2 : 1,
+            gain = (1 + combo + skip * 2) * mult;
+          score += gain;
+          scoreK = 1;
+          freeze = deep ? 0.08 : perfect ? 0.04 : 0;
+          if (n.gold && perfect) {
+            push += 140;
+            pops.push({
+              x: n.x,
+              y: n.y - n.r - 62,
+              text: "THE HOLE FALLS BACK",
+              t: 0,
+              col: "#ffd76a",
+            });
+            beep(784, 0.4, "triangle", 0.1);
+          }
+          pops.push({
+            x: n.x,
+            y: n.y - n.r - 14,
+            text:
+              (mult > 1 ? "SKIM ×" + mult + " " : "") +
+              (skip
+                ? "LONG +"
+                : perfect
+                  ? deep
+                    ? "DEEP +"
+                    : "CENTRE +"
+                  : "+") +
+              gain,
+            t: 0,
+            col: perfect ? "#ffe08a" : "#cfd6ff",
+          });
+          burst(
+            deep ? n.x : p.x,
+            deep ? n.y : p.y,
+            deep ? 40 : perfect ? 22 : 8,
+            perfect ? "#ffd76a" : "#aab4ff",
+            perfect ? 260 : 140,
+          );
+          if (perfect) {
+            shake = Math.min(3 + combo, 9);
+            const f =
+              392 *
+              Math.pow(
+                2,
+                (NOTES[Math.min(combo, NOTES.length - 1)] + ZONES[zone][2]) /
+                  12,
+              );
+            beep(f, 0.28, "sine", 0.16);
+            beep(f * 1.5, 0.2, "triangle", 0.04);
+          } else beep(262, 0.16, "sine", 0.1);
+          if (score > best) {
+            if (!newBest && best > 0)
+              pops.push({
+                x: n.x,
+                y: n.y - n.r - 40,
+                text: "NEW BEST",
+                t: 0,
+                col: "#8affc1",
+              });
+            newBest = true;
+          }
+        } else beep(196, 0.1, "sine", 0.07);
       }
+
       function die(reason) {
         state = "dead";
-        why = reason;
         deadT = 0;
         shake = 14;
-        burst(p.x, p.y, 40, "#fff3cf", 260);
+        why = reason;
+        freeze = 0.1;
+        danger = 0;
+        burst(p.x, p.y, 40, "#ff8a6a", 320);
         beep(110, 0.5, "sawtooth", 0.12);
+        if (ghosting) return;
         if (score > best) {
           best = score;
+          bestHops = hops;
+          const k = keys();
+          store(k[0], best);
+          store(k[1], hops);
+        }
+        saveOwnGhost();
+        submitRun();
+      }
+
+      function tap() {
+        if (!ac) {
           try {
-            localStorage.setItem("moth.orbit.best", best);
+            ac = new (window.AudioContext || window.webkitAudioContext)();
           } catch (e) {}
         }
+        wake();
+        if (state === "dead") {
+          if (deadT > 0.45) reset();
+          return;
+        }
+        act();
       }
-      function tap() {
+      // One tap as the simulation sees it. Replays call this directly.
+      function act() {
+        taps.push(stepN);
         if (state === "ready") {
           state = "play";
-          return;
-        }
-        if (state === "dead") {
-          if (deadT > 0.5) {
-            reset();
-            state = "play";
-          }
-          return;
+          startStep = stepN;
         }
         if (p.node) launch();
+        else buf = 0.12;
       }
+      function wake() {
+        try {
+          if (ac && ac.state !== "running") ac.resume().catch(() => {});
+        } catch (e) {}
+      }
+      addEventListener("pointerup", wake);
+      addEventListener("keydown", wake);
+      addEventListener("contextmenu", (e) => e.preventDefault());
       cv.addEventListener("pointerdown", (e) => {
         if (e.button) return;
         e.preventDefault();
+        try {
+          cv.focus({ preventScroll: true });
+        } catch (x) {}
         tap();
       });
       addEventListener("keydown", (e) => {
@@ -697,153 +1232,901 @@
       });
 
       function update(dt) {
+        CATCH = Math.max(10, 20 - hops * 0.25) + (wide > 0 ? 22 : 0);
         time += dt;
+        scoreK = Math.max(0, scoreK - dt * 5);
         shake *= Math.pow(0.002, dt);
+        banner = Math.max(0, banner - dt);
+        hueCur += (ZONES[zone][1] - hueCur) * Math.min(1, dt * 1.5);
+        if (state === "play") runT += dt;
+        if (state === "play") {
+          const v = 36 + Math.min(hops, 60) * 1.5,
+            gap = far(p.x, p.y) - hz;
+          // The sky falls as fast as the dark used to rise, and the hole is never far behind.
+          // A sign you have begun holds the sky up while you finish it.
+          const held = sign && sign.lit && !sign.done;
+          let q = v * (held ? 0.4 : 1);
+          q += Math.max(0, gap - (held ? LEASH + 220 : LEASH)) * 4;
+          q *= dt;
+          if (push > 0) {
+            const k = Math.min(push, 300 * dt);
+            push -= k;
+            q -= k;
+          }
+          fall(q);
+          while (front < far(p.x, p.y) + 800) addShell();
+        }
+        for (const n of nodes) {
+          n.d = far(n.x, n.y);
+          if (!(n.type === "pulsar" && !n.seen)) n.r = n.base * shrink(n.d);
+          if (!n.seen) n.ot = n.r;
+          else if (n.ot > n.r) n.ot = n.r;
+          n.pulse = Math.max(0, n.pulse - dt * 2.5);
+          n.o += (n.ot - n.o) * Math.min(1, dt * 9);
+          if (n.type === "drift") n.x = n.bx + dsin(runT * n.sp + n.ph) * n.amp;
+          else if (n.type === "twin") {
+            const a = runT * 0.9 + n.ph;
+            n.x = n.bx + dcos(a) * n.tw;
+            n.y = n.by + dsin(a) * n.tw;
+          } else if (n.type === "pulsar" && !n.seen) {
+            n.r = n.base * shrink(n.d) * (1 + 0.28 * dsin(runT * 4 + n.ph));
+            n.o = n.ot = n.r;
+          }
+        }
+        const damp = Math.pow(0.96, dt * 60);
+        parts = parts.filter((q) => (q.t += dt) < q.life);
         for (const q of parts) {
-          q.t += dt;
           q.x += q.vx * dt;
           q.y += q.vy * dt;
+          q.vx *= damp;
+          q.vy *= damp;
         }
-        parts = parts.filter((q) => q.t < q.life);
-        for (const q of pops) q.t += dt * 1.1;
-        pops = pops.filter((q) => q.t < 1);
-        if (state === "dead") deadT += dt;
-        if (state !== "play") {
-          if (state === "ready" && p.node) {
-            p.ang += p.dir * (speed() / p.rad) * dt;
-            p.x = p.node.x + Math.cos(p.ang) * p.rad;
-            p.y = p.node.y + Math.sin(p.ang) * p.rad;
-          }
+        pops = pops.filter((q) => (q.t += dt) < 1);
+        picks = picks.filter((k) => (k.t += dt) < 0.9);
+        wallHit = Math.max(0, wallHit - dt * 3);
+        if (state === "dead") {
+          deadT += dt;
           return;
         }
-        runT += dt;
-        // Every star falls slowly toward the hole, faster close in and as the run goes on.
-        const rush = 1 + runT / 150;
-        for (const s of stars) {
-          s.d -= (2 + 150 / (Math.max(0, s.d - hz) + 30)) * rush * dt;
-          s.x = Math.cos(s.th) * s.d;
-          s.y = Math.sin(s.th) * s.d;
-          s.r = sizeOf(s);
-          s.o += (Math.min(s.ot, s.r) - s.o) * Math.min(1, dt * 8);
-          s.pulse = Math.max(0, s.pulse - dt * 2.5);
+        buf -= dt;
+        if (p.node && buf > 0 && state === "play") {
+          buf = 0;
+          launch();
         }
-        for (const s of stars.filter((s) => s.d < hz + s.r * 0.4)) {
-          stars.splice(stars.indexOf(s), 1);
-          // Only eating makes the hole grow: each star adds the same small area.
-          hz = Math.sqrt(hz * hz + 260);
-          refill();
-          burst(s.x, s.y, 16, s.seen ? "#ffb347" : "#9fb0ff", 120);
-          beep(90, 0.3, "triangle", 0.09);
-          if (!s.seen && s.con >= 0) {
-            cons[s.con].lost++;
-            if (Math.abs(s.x - p.x) < 260 && Math.abs(s.y - p.y) < 360)
-              pop(s.x, s.y - 20, "STAR LOST", "#ff9a9a");
-          }
-          if (p.node === s) {
-            p.from = null;
-            p.node = null;
-            p.vx = p.vy = 0;
-            p.fly = 0;
-          }
-        }
+
         if (p.node) {
-          p.rad +=
-            (Math.min(p.node.ot, p.node.r) - p.rad) * Math.min(1, dt * 9);
-          p.ang += p.dir * Math.min(speed() / p.rad, 4.5) * dt;
-          p.x = p.node.x + Math.cos(p.ang) * p.rad;
-          p.y = p.node.y + Math.sin(p.ang) * p.rad;
+          p.rad += (p.node.ot - p.rad) * Math.min(1, dt * 9);
+          p.ang +=
+            p.dir * Math.min(speed() / p.rad, 4.5) * (slow > 0 ? 0.55 : 1) * dt;
+          p.x = p.node.x + dcos(p.ang) * p.rad;
+          p.y = p.node.y + dsin(p.ang) * p.rad;
+          const on = p.node;
+          if (on.type === "fade" && state === "play") {
+            on.fade -= dt / 3.5;
+            if (on.fade <= 0) {
+              on.gone = true;
+              pops.push({
+                x: on.x,
+                y: on.y - on.r - 14,
+                text: "BURNED OUT",
+                t: 0,
+                col: "#ff9a7a",
+              });
+              beep(120, 0.25, "triangle", 0.1);
+              launch();
+            }
+          }
         } else {
           p.fly += dt;
-          const d = Math.sqrt(p.x * p.x + p.y * p.y) || 1,
-            a = pull(d) * dt;
-          p.vx -= (p.x / d) * a;
-          p.vy -= (p.y / d) * a;
+          for (const h of holes) {
+            const hx = h.x - p.x,
+              hy = h.y - p.y,
+              d2 = hx * hx + hy * hy;
+            if (d2 < h.r * h.r) return die("Fell past the horizon");
+            if (d2 < 78400) {
+              const k = ((GM / Math.max(d2, 900)) * dt) / Math.sqrt(d2);
+              p.vx += hx * k;
+              p.vy += hy * k;
+            }
+          }
           p.x += p.vx * dt;
           p.y += p.vy * dt;
-          const v = Math.sqrt(p.vx * p.vx + p.vy * p.vy) || 1;
-          for (const n of stars) {
+          const v = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+          for (const n of nodes) {
+            if (n.gone) continue;
             const dx = p.x - n.x,
-              dy = p.y - n.y,
-              rr = n.r + CATCH;
+              dy = p.y - n.y;
             if (n === p.from && !p.left) {
-              if (dx * dx + dy * dy > (rr + 4) * (rr + 4)) p.left = true;
+              if (dx * dx + dy * dy > (n.r + CATCH + 4) * (n.r + CATCH + 4))
+                p.left = true;
               continue;
             }
-            if (dx * dx + dy * dy <= rr * rr) {
-              land(n, (dx * p.vy - dy * p.vx) / v, dx, dy);
+            if (dx * dx + dy * dy <= (n.r + CATCH) * (n.r + CATCH)) {
+              const cr = (dx * p.vy - dy * p.vx) / v;
+              land(n, Math.abs(cr) < n.r * 0.35, cr, dx, dy);
               break;
             }
           }
+          if (!p.node && p.fly > FLY) return die("Lost in the dark");
         }
-        const d = Math.sqrt(p.x * p.x + p.y * p.y) || 1;
-        if (!p.node && d < hz + 4) {
-          if (!bounce) return die("The singularity took you");
-          // A bounce charge: the singularity throws the moth back out.
-          bounce = 0;
-          const v = speed() * 2.4,
-            ux = p.x / d,
-            uy = p.y / d;
-          p.x = ux * (hz + 8);
-          p.y = uy * (hz + 8);
-          p.vx = ux * v - uy * v * 0.35;
-          p.vy = uy * v + ux * v * 0.35;
-          p.fly = 0;
-          p.from = null;
-          shake = 10;
-          pop(p.x, p.y - 24, "BOUNCE", "#8affc1");
-          burst(p.x, p.y, 30, "#8affc1", 300);
-          beep(330, 0.3, "triangle", 0.14);
-          beep(660, 0.35, "sine", 0.1);
+        trailT += dt;
+        if (trailT >= 1 / 60) {
+          trailT = 0;
+          trail.push({ x: p.x, y: p.y });
+          if (trail.length > 22) trail.shift();
         }
-        if (!p.node && p.fly > 6) return die("Lost in the dark");
-        danger = clamp01(1 - (d - hz - 30) / 150);
-        hb -= dt;
-        if (danger > 0.45 && hb <= 0) {
-          hb = 0.9 - danger * 0.45;
-          beep(52, 0.22, "sine", 0.2);
+
+        if (state === "play") {
+          const hd = far(p.x, p.y);
+          if (hd < hz + 6) {
+            if (!bounces) return die("The black hole took you");
+            // A bounce: the singularity throws the moth back out.
+            bounces = 0;
+            const ux = p.x / hd,
+              uy = p.y / hd,
+              v = speed() * 2.5;
+            if (p.node) {
+              p.from = p.node;
+              p.node = null;
+            }
+            p.left = false;
+            p.x = ux * (hz + 12);
+            p.y = uy * (hz + 12);
+            p.vx = ux * v;
+            p.vy = uy * v;
+            p.fly = 0;
+            shake = 12;
+            pops.push({
+              x: p.x,
+              y: p.y - 24,
+              text: "BOUNCE",
+              t: 0,
+              col: POWER.bounce[1],
+            });
+            burst(p.x, p.y, 30, POWER.bounce[1], 300);
+            beep(330, 0.3, "triangle", 0.14);
+            beep(660, 0.35, "sine", 0.1);
+          }
+          danger = Math.max(0, Math.min(1, 1 - (hd - hz) / 90));
+          hb -= dt;
+          if (danger > 0.5 && hb <= 0) {
+            hb = 0.5;
+            beep(70, 0.14, "sine", 0.16);
+          }
         }
-        const k = Math.min(1, dt * 5);
-        // The camera rests on the star, so it holds still while the moth circles.
-        const on = p.node || p;
-        cam.x += (on.x - cam.x) * k;
-        cam.y += (on.y - cam.y) * k;
-        for (const id in cons)
-          cons[id].glow +=
-            (cons[id].lit / cons[id].n - cons[id].glow) * Math.min(1, dt * 3);
-        trail.push({ x: p.x, y: p.y });
-        if (trail.length > 22) trail.shift();
+        // The camera rests on the star and leans a little toward the hole.
+        const on = p.node || p,
+          od = far(on.x, on.y) || 1,
+          ck = Math.min(1, dt * 5);
+        camX += (on.x - (on.x / od) * 60 - camX) * ck;
+        camY += (on.y - (on.y / od) * 60 - camY) * ck;
+        if (state !== "play") return;
+        // The hole eats what reaches it. Each star adds the same small area, so it grows very slowly.
+        eatT -= dt;
+        nodes = nodes.filter((n) => {
+          if (n === p.node || far(n.x, n.y) > hz + n.r * 0.2) return true;
+          hz = Math.sqrt(hz * hz + EAT);
+          burst(n.x, n.y, 6, n.seen ? "#ffb347" : "#9fb0ff", 110);
+          if (eatT <= 0) {
+            eatT = 0.35;
+            beep(64, 0.22, "sine", 0.06);
+          }
+          n.eaten = true;
+          const c = n.con;
+          if (c && !n.seen && !c.done) {
+            // One unlit star gone and the sign is lost. The rest become plain stars.
+            if (c.lit)
+              pops.push({
+                x: p.x,
+                y: p.y - 50,
+                text: c.z.name.toUpperCase() + " LOST",
+                t: 0,
+                col: "#ff9a9a",
+              });
+            c.lost++;
+            for (const m of c.pts) m.con = null;
+            sign = null;
+            signAt = hops + 3;
+          }
+          return false;
+        });
+        // Loose stars that drift onto a sign are swept aside.
+        if (sign)
+          nodes = nodes.filter(
+            (n) =>
+              n.con ||
+              n === p.node ||
+              n === p.from ||
+              !sign.pts.some((m) => far(m.x - n.bx, m.y - n.by) < 88),
+          );
+        holes = holes.filter((h) => far(h.x, h.y) > hz);
+        if (sign) {
+          sign.glow += (sign.lit / sign.n - sign.glow) * Math.min(1, dt * 3);
+          if (!nodes.some((n) => n.con === sign)) {
+            sign = null;
+            signAt = hops + 4;
+          }
+        } else if (hops >= signAt && p.node) addSign();
       }
 
-      function aimPath() {
-        const v = speed() * 2.5,
-          pts = [];
-        let x = p.x,
-          y = p.y,
-          vx = -Math.sin(p.ang) * p.dir * v,
-          vy = Math.cos(p.ang) * p.dir * v;
-        for (let i = 0; i < 26; i++) {
-          const d = Math.sqrt(x * x + y * y) || 1,
-            a = pull(d) * STEP;
-          vx -= (x / d) * a;
-          vy -= (y / d) * a;
-          x += vx * STEP;
-          y += vy * STEP;
-          if (d < hz) break;
-          if (i > 1) pts.push(x, y);
-        }
-        return pts;
-      }
       function text(s, x, y, size, col, weight = 600, align = "center") {
         g.font = `${weight} ${size}px ${FONT}`;
         g.textAlign = align;
         g.fillStyle = col;
         g.fillText(s, x, y);
       }
+
+      // The sky is drawn by one fragment shader. Without WebGL the 2D drawing below is used.
+      const FRAG = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform vec2 uRes;
+uniform float uT, uS, uOX, uCy, uScroll, uScrollX, uHue, uDanger;
+uniform vec3 uC;
+uniform vec4 uA[20];
+uniform vec4 uB[20];
+uniform vec3 uH[3];
+uniform vec3 uM;
+float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(h21(i), h21(i + vec2(1., 0.)), f.x), mix(h21(i + vec2(0., 1.)), h21(i + vec2(1., 1.)), f.x), f.y); }
+float fbm(vec2 p){ float a = .5, s = 0.; for (int i = 0; i < 4; i++) { s += a * vn(p); p = p * 2.03 + vec2(17., 9.); a *= .5; } return s; }
+// Colour of a black body at K kelvin: red dwarfs near 3000, blue giants above 10000.
+vec3 bb(float K){ float t = K / 100.; vec3 c;
+  c.r = t <= 66. ? 1. : clamp(1.2929362 * pow(t - 60., -.1332048), 0., 1.);
+  c.g = t <= 66. ? clamp(.3900816 * log(t) - .6318414, 0., 1.) : clamp(1.1298909 * pow(t - 60., -.0755148), 0., 1.);
+  c.b = t >= 66. ? 1. : (t <= 19. ? 0. : clamp(.5432068 * log(t - 10.) - 1.1962541, 0., 1.));
+  return c; }
+vec3 pal(float h){ return .5 + .5 * cos(6.2832 * (h - vec3(0., .33, .67))); }
+float field(vec2 p, float sc){ vec2 q = p / sc, i = floor(q), f = fract(q); float r = h21(i);
+  if (r < .7) return 0.;
+  vec2 c = vec2(h21(i + 3.1), h21(i + 7.7));
+  float d = length(f - c) * sc, tw = .6 + .4 * sin(uT * (1. + r * 3.) + r * 40.);
+  return tw * (r - .7) * 3.3 * smoothstep(1.7, 0., d); }
+void main(){
+  vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
+  vec2 w = vec2((px.x - uOX) / uS, (px.y - uCy) / uS);
+  vec2 b = w; float open = 1.; vec3 add = vec3(0.);
+  for (int i = 0; i < 3; i++) {
+    vec3 h = uH[i]; if (h.z <= 0.) continue;
+    vec2 d = w - h.xy; float r = length(d) + .001;
+    b -= d / r * (h.z * h.z * 3.2 / max(r, h.z * .6));
+    open *= smoothstep(h.z * .92, h.z * 1.08, r);
+    add += vec3(1., .86, .62) * .9 * exp(-abs(r - h.z * 1.45) / (h.z * .11));
+    vec2 e = vec2(d.x, d.y * 3.4); float er = length(e), an = atan(e.y, e.x);
+    float band = smoothstep(h.z * 1.7, h.z * 2.3, er) * smoothstep(h.z * 4.8, h.z * 3.1, er);
+    float dop = .5 + .5 * cos(an - .5);
+    float sw = .55 + .45 * vn(vec2(an * 3. - uT * 2.2, er * .2));
+    add += bb(3800. + 4200. * dop) * band * (.25 + dop) * sw * 1.2;
+  }
+  vec2 dC = w - uC.xy; float rC = length(dC) + .001; vec2 dir = dC / rC; float sn = sin(uT * .06), cs = cos(uT * .06); dir = mat2(cs, sn, -sn, cs) * dir;
+  b -= dC / rC * (1800. / max(rC - uC.z + 40., 14.));
+  vec2 bp = vec2(b.x + uScrollX, b.y + uScroll);
+  float n1 = fbm(bp * .006 + vec2(0., uT * .01)), n2 = fbm(bp * .013 + vec2(40., -uT * .015));
+  vec3 col = vec3(.012, .014, .035);
+  col += pal(uHue) * pow(n1, 3.) * .45 + pal(uHue + .1) * pow(n2, 4.) * .4;
+  col += vec3(.9, .95, 1.) * (field(bp, 34.) + .6 * field(bp * 1.7 + 50., 34.));
+  col = col * open + add;
+  for (int i = 0; i < 20; i++) {
+    vec4 A = uA[i]; vec4 B = uB[i]; if (A.w <= 0.) continue;
+    vec2 d = w - A.xy; float r = length(d) + .001, R = A.z;
+    if (B.x > .5) {
+      vec3 c = pow(bb(B.y), vec3(1.7));
+      float disc = smoothstep(R, R - 1.5, r);
+      float mu = sqrt(max(0., 1. - r * r / (R * R)));
+      float gran = .82 + .36 * fbm(d * .4 + vec2(uT * .4, float(i) * 7.));
+      float rays = .72 + .28 * vn(vec2(atan(d.y, d.x) * 4., uT * .5 + float(i)));
+      vec3 s = c * (.5 + .8 * mu) * gran * disc * 1.05;
+      s += c * (R * R / (r * r + R * R * .6)) * .42 * rays * (1. - disc);
+      s += c * .05 * A.w / (r + A.w * .2);
+      col += s * B.w;
+    } else {
+      vec3 tint = B.z > 3.5 ? vec3(1., .8, .35) : B.z > 1.5 ? vec3(.5, .85, 1.) : B.z > .5 ? vec3(1., .5, .3) : vec3(.45, .55, 1.);
+      col = mix(col, vec3(.015, .02, .045), smoothstep(R, R - 1.5, r) * .9);
+      col += tint * .11 * A.w * A.w / (r * r + A.w * A.w * .5);
+      col += tint * .25 * smoothstep(1.6, 0., abs(r - R));
+      if (B.z > 1.5 && B.z < 2.5) {
+        float beam = pow(abs(cos(atan(d.y, d.x) + uT * 4.)), 48.);
+        col += vec3(.55, .85, 1.) * beam * exp(-r / (A.w * 2.4));
+      }
+    }
+  }
+  vec2 md = w - uM.xy;
+  col += vec3(1., .9, .6) * uM.z * 26. / (dot(md, md) + 42.);
+  float rim = rC - uC.z + (fbm(dir * 8. + uT * .3) - .5) * 9.;
+  float below = smoothstep(8., -30., rim);
+  float swirl = fbm(dir * (7. + min(uC.z, 400.) * .03) + vec2(0., rim * .012 - uT * .35));
+  col += vec3(.5, .2, .95) * smoothstep(190., 0., rim) * swirl * swirl * .55 * (1. - below);
+  col = mix(col, vec3(.002, 0., .006), below);
+  col += vec3(.6, .22, 1.) * exp(-abs(rim) / 13.) * (.3 + .55 * swirl) * (1. + uDanger);
+  col += vec3(1., .82, .55) * exp(-abs(rim + 4.) / 3.5) * .55;
+  col += vec3(.35, .1, .55) * uDanger * .35 * smoothstep(-.2, 1., px.y / uRes.y);
+  vec2 q = px / uRes - .5;
+  col *= 1. - .55 * dot(q, q);
+  col = 1. - exp(-col * 1.7);
+  col += (h21(px + uT) - .5) / 255.;
+  gl_FragColor = vec4(col, 1.);
+}`;
+      function initGL() {
+        try {
+          const gl = glc.getContext("webgl", {
+            antialias: false,
+            alpha: false,
+          });
+          const sh = (type, src) => {
+            const s = gl.createShader(type);
+            gl.shaderSource(s, src);
+            gl.compileShader(s);
+            if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+              throw new Error(gl.getShaderInfoLog(s));
+            return s;
+          };
+          const pr = gl.createProgram();
+          gl.attachShader(
+            pr,
+            sh(
+              gl.VERTEX_SHADER,
+              "attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}",
+            ),
+          );
+          gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FRAG));
+          gl.linkProgram(pr);
+          if (!gl.getProgramParameter(pr, gl.LINK_STATUS))
+            throw new Error("link");
+          gl.useProgram(pr);
+          gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+          gl.bufferData(
+            gl.ARRAY_BUFFER,
+            new Float32Array([-1, -1, 3, -1, -1, 3]),
+            gl.STATIC_DRAW,
+          );
+          const loc = gl.getAttribLocation(pr, "a");
+          gl.enableVertexAttribArray(loc);
+          gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+          const u = {};
+          for (const k of [
+            "uRes",
+            "uT",
+            "uS",
+            "uOX",
+            "uCy",
+            "uScroll",
+            "uHue",
+            "uScrollX",
+            "uC",
+            "uDanger",
+            "uA",
+            "uB",
+            "uH",
+            "uM",
+          ])
+            u[k] = gl.getUniformLocation(pr, k);
+          gx = {
+            gl,
+            u,
+            A: new Float32Array(80),
+            B: new Float32Array(80),
+            Hh: new Float32Array(9),
+            err: "",
+          };
+          glc.addEventListener("webglcontextlost", () => {
+            gx = null;
+            glc.style.display = "none";
+          });
+        } catch (e) {
+          gx = null;
+          glErr = String(e && e.message);
+          if (glc.style) glc.style.display = "none";
+        }
+      }
+      let glErr = "";
+      initGL();
+      function drawGL() {
+        if (!gx) return false;
+        const { gl, u, A, B, Hh } = gx;
+        gl.viewport(0, 0, glc.width, glc.height);
+        A.fill(0);
+        B.fill(0);
+        Hh.fill(0);
+        nodes
+          .filter((n) => !n.gone)
+          .sort(
+            (a, b) =>
+              Math.hypot(a.x - camX, a.y - camY) -
+              Math.hypot(b.x - camX, b.y - camY),
+          )
+          .slice(0, 20)
+          .forEach((n, i) => {
+            const lit = n.seen,
+              depth = Math.max(0, 1 - n.o / n.r),
+              fade = n.type === "fade" && n.i > 0 ? Math.max(0, n.fade) : 1;
+            const q = suck(n);
+            A[i * 4] = q[0] - camX;
+            A[i * 4 + 1] = q[1] - camY;
+            A[i * 4 + 2] =
+              (lit
+                ? Math.max(4, n.o * 0.5) * (1 + n.pulse * 0.2)
+                : n.r * 0.33) * q[2];
+            A[i * 4 + 3] = n.r * q[2];
+            B[i * 4] = lit ? 1 : 0;
+            B[i * 4 + 1] = (2600 + depth * 14000) * (0.55 + 0.45 * fade);
+            B[i * 4 + 2] =
+              n.gold && !lit
+                ? 4
+                : n.type === "pulsar"
+                  ? 2
+                  : n.type === "fade"
+                    ? 1
+                    : 0;
+            B[i * 4 + 3] = 0.3 + 0.7 * fade;
+          });
+        [...holes]
+          .sort(
+            (a, b) =>
+              Math.hypot(a.x - camX, a.y - camY) -
+              Math.hypot(b.x - camX, b.y - camY),
+          )
+          .slice(0, 3)
+          .forEach((h, i) => {
+            Hh[i * 3] = h.x - camX;
+            Hh[i * 3 + 1] = h.y - camY;
+            Hh[i * 3 + 2] = h.r;
+          });
+        gl.uniform2f(u.uRes, glc.width, glc.height);
+        gl.uniform1f(u.uT, time % 3600);
+        gl.uniform1f(u.uS, S * GLS);
+        gl.uniform1f(u.uOX, (W / 2 + shX) * GLS);
+        gl.uniform1f(u.uCy, (H * 0.52 + shY) * GLS);
+        gl.uniform1f(u.uScroll, (camY * 0.3) % 8192);
+        gl.uniform1f(u.uHue, hueCur / 360);
+        gl.uniform1f(u.uScrollX, (camX * 0.3) % 8192);
+        gl.uniform3f(u.uC, -camX, -camY, hz);
+        gl.uniform1f(u.uDanger, danger);
+        gl.uniform4fv(u.uA, A);
+        gl.uniform4fv(u.uB, B);
+        gl.uniform3fv(u.uH, Hh);
+        gl.uniform3f(u.uM, p.x - camX, p.y - camY, state === "dead" ? 0 : 1);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        return true;
+      }
+
+      function draw() {
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        shX = RM ? 0 : rand(-shake, shake);
+        shY = RM ? 0 : rand(-shake, shake);
+        const glOn = drawGL();
+        if (glOn) g.clearRect(0, 0, W, H);
+        else {
+          const hue = Math.round(hueCur);
+          const bg = g.createLinearGradient(0, 0, 0, H);
+          bg.addColorStop(0, `hsl(${hue},45%,7%)`);
+          bg.addColorStop(1, `hsl(${hue + 30},50%,13%)`);
+          g.fillStyle = bg;
+          g.fillRect(0, 0, W, H);
+          g.fillStyle = "#fff";
+          for (const st of stars) {
+            const y = (((st.y * H - camY * S * 0.25 * st.z) % H) + H) % H;
+            g.globalAlpha =
+              0.15 + 0.5 * st.z * (0.6 + 0.4 * Math.sin(time * 2 + st.x * 40));
+            g.fillRect(st.x * W, y, 1.5 * st.z + 0.5, 1.5 * st.z + 0.5);
+          }
+        }
+        g.globalAlpha = 1;
+
+        g.save();
+        g.translate(W / 2 + shX, H * 0.52 + shY);
+        g.scale(S, S);
+        g.translate(-camX, -camY);
+
+        // The sign: a soft glowing figure, brighter with each star lit.
+        if (sign) {
+          const c = sign,
+            rgb = c.done
+              ? "255,214,130"
+              : c.lost
+                ? "190,90,120"
+                : "125,150,255",
+            k = c.done ? 2.8 : c.lost ? 0.6 : 1.3 + c.glow;
+          g.lineJoin = g.lineCap = "round";
+          g.beginPath();
+          for (const f of c.z.f) {
+            if (f.some((q) => c.pts[q].eaten)) continue;
+            f.forEach((q, j) =>
+              j
+                ? g.lineTo(c.pts[q].x, c.pts[q].y)
+                : g.moveTo(c.pts[q].x, c.pts[q].y),
+            );
+            g.closePath();
+          }
+          g.fillStyle = `rgba(${rgb},${0.09 * k})`;
+          g.fill();
+          const trace = (ok) => {
+            g.beginPath();
+            for (const e of c.z.e) {
+              const a = c.pts[e[0]],
+                b = c.pts[e[1]];
+              if (a.eaten || b.eaten || !ok(a, b)) continue;
+              g.moveTo(a.x, a.y);
+              g.lineTo(b.x, b.y);
+            }
+          };
+          trace(() => true);
+          for (const [w, al] of [
+            [78, 0.035],
+            [58, 0.045],
+            [40, 0.055],
+            [24, 0.06],
+          ]) {
+            g.strokeStyle = `rgba(${rgb},${al * k})`;
+            g.lineWidth = w;
+            g.stroke();
+          }
+          trace((a, b) => a.seen && b.seen);
+          for (const w of [40, 24, 12]) {
+            g.strokeStyle = "rgba(255,205,110,.13)";
+            g.lineWidth = w;
+            g.stroke();
+          }
+          g.lineCap = "butt";
+          g.lineJoin = "miter";
+        }
+        // Skim bands.
+        if (state === "play") {
+          g.lineWidth = 1;
+          g.setLineDash([2, 9]);
+          for (const [r, col] of [
+            [60, "255,154,213"],
+            [115, "138,255,193"],
+          ]) {
+            g.strokeStyle = `rgba(${col},.35)`;
+            g.beginPath();
+            g.arc(0, 0, hz + r, 0, TAU);
+            g.stroke();
+          }
+          g.setLineDash([]);
+        }
+        g.globalAlpha = 1;
+        for (const n of nodes) {
+          if (
+            Math.abs(n.y - camY) > H / S / 2 + 120 ||
+            Math.abs(n.x - camX) > W / S / 2 + 120
+          )
+            continue;
+          const nextN =
+            state === "play" && n.con && !n.seen && need(n.con).includes(n.k)
+              ? n
+              : null;
+          const sq = suck(n);
+          if (sq[3] < 0 && sq[2] < 1) continue;
+          g.save();
+          g.translate(sq[0], sq[1]);
+          g.scale(sq[2], sq[2]);
+          g.translate(-n.x, -n.y);
+          if (n.gone) {
+            g.strokeStyle = "rgba(160,160,180,.25)";
+            g.lineWidth = 1;
+            g.beginPath();
+            g.arc(n.x, n.y, n.r * 0.6, 0, TAU);
+            g.stroke();
+            g.restore();
+            continue;
+          }
+          g.strokeStyle = "rgba(190,200,255,.12)";
+          g.lineWidth = 1;
+          if (n.type === "drift") {
+            g.beginPath();
+            g.moveTo(n.bx - n.amp, n.y);
+            g.lineTo(n.bx + n.amp, n.y);
+            g.stroke();
+          }
+          if (n.type === "twin") {
+            g.beginPath();
+            g.arc(n.bx, n.by, n.tw, 0, TAU);
+            g.stroke();
+          }
+          const lit = n.seen,
+            R = n.o * (1 + n.pulse * 0.18),
+            depth = 1 - n.o / n.r;
+          if (!glOn) {
+            const G = n.r * (2.2 + depth * 1.2),
+              gl = g.createRadialGradient(n.x, n.y, 0, n.x, n.y, G);
+            gl.addColorStop(
+              0,
+              lit
+                ? `rgba(255,196,90,${0.42 + depth * 0.4})`
+                : "rgba(150,165,255,.16)",
+            );
+            gl.addColorStop(1, "rgba(0,0,0,0)");
+            g.fillStyle = gl;
+            g.beginPath();
+            g.arc(n.x, n.y, G, 0, TAU);
+            g.fill();
+          }
+          const pk = Math.min(1, n.pulse);
+          if (lit && pk > 0.02 && !RM) {
+            g.globalAlpha = pk * 0.6;
+            g.strokeStyle = "#ffe9a0";
+            g.lineWidth = 1 + 3 * pk;
+            g.beginPath();
+            g.arc(n.x, n.y, R + (1 - pk) * (n.r * 0.9 + 22), 0, TAU);
+            g.stroke();
+            g.globalAlpha = 1;
+          }
+          if (lit && depth > 0.05) {
+            g.strokeStyle = "rgba(255,198,90,.18)";
+            g.lineWidth = 1;
+            g.beginPath();
+            g.arc(n.x, n.y, n.r, 0, TAU);
+            g.stroke();
+          }
+          if (lit && depth > 0.35) {
+            g.strokeStyle = `rgba(255,214,120,${0.15 + depth * 0.3})`;
+            g.lineWidth = 1.5;
+            g.beginPath();
+            for (let a = 0; a < 10; a++) {
+              const th = (a * TAU) / 10 + (RM ? 0 : time * 0.4) + n.i,
+                r0 = R + 5,
+                r1 = r0 + depth * (8 + 3 * Math.sin(time * 3 + a * 2));
+              g.moveTo(n.x + Math.cos(th) * r0, n.y + Math.sin(th) * r0);
+              g.lineTo(n.x + Math.cos(th) * r1, n.y + Math.sin(th) * r1);
+            }
+            g.stroke();
+          }
+          g.strokeStyle = lit
+            ? "#ffc65a"
+            : n.gold
+              ? "#ffd76a"
+              : n === nextN
+                ? "rgba(232,238,255,.95)"
+                : "rgba(190,200,255,.55)";
+          if (n.type !== "fade" || lit) {
+            g.globalAlpha = lit ? 0.22 : n === nextN ? 0.16 : 0.08;
+            g.lineWidth = lit ? 9 : 7;
+            g.beginPath();
+            g.arc(n.x, n.y, R, 0, TAU);
+            g.stroke();
+            g.globalAlpha = 1;
+          }
+          g.lineWidth = lit ? 3 : 2;
+          if (n.gold && !lit) {
+            g.beginPath();
+            g.arc(n.x, n.y, n.r + 6 + Math.sin(time * 4) * 2, 0, TAU);
+            g.stroke();
+          }
+          if (n === nextN && state === "play") {
+            const br = n.r + 10 + (RM ? 0 : Math.sin(time * 5) * 2),
+              sp = RM ? 0 : time * 0.8;
+            for (let q = 0; q < 4; q++) {
+              g.beginPath();
+              g.arc(n.x, n.y, br, q * HPI + sp - 0.28, q * HPI + sp + 0.28);
+              g.stroke();
+            }
+          }
+          if (false) text("your best", n.x, n.y - n.r - 18, 12, "#8affc1", 600);
+          if (n.type === "fade" && !lit) g.setLineDash([7, 6]);
+          g.beginPath();
+          g.arc(
+            n.x,
+            n.y,
+            R,
+            -1.571,
+            -1.571 + TAU * (n.type === "fade" ? Math.max(0.02, n.fade) : 1),
+          );
+          g.stroke();
+          g.setLineDash([]);
+          if (!glOn) {
+            g.fillStyle = lit
+              ? "rgba(255,214,120,.9)"
+              : "rgba(210,220,255,.35)";
+            g.beginPath();
+            g.arc(n.x, n.y, lit ? Math.min(6, n.o * 0.4) : n.r * 0.35, 0, TAU);
+            g.fill();
+          }
+          g.restore();
+        }
+
+        if (state !== "dead") {
+          if (p.node) {
+            const path = aimPath(),
+              m = path.length / 2;
+            g.fillStyle = "#fff";
+            for (let i = 0; i < m; i += 2) {
+              const a = 1 - i / m;
+              g.globalAlpha = 0.15 + 0.55 * a;
+              g.beginPath();
+              g.arc(path[i * 2], path[i * 2 + 1], 1 + 1.3 * a, 0, TAU);
+              g.fill();
+            }
+            g.globalAlpha = 1;
+          }
+          const hot =
+            combo >= 5 ? "#9fd0ff" : combo >= 2 ? "#ffb347" : "#ffe9a0";
+          g.globalCompositeOperation = "lighter";
+          g.lineCap = "round";
+          g.strokeStyle = hot;
+          for (let i = 1; i < trail.length; i++) {
+            const a = i / trail.length,
+              q0 = trail[i - 1],
+              q1 = trail[i];
+            if (Math.abs(q1.x - q0.x) + Math.abs(q1.y - q0.y) > 60) continue;
+            g.globalAlpha = a * a * 0.5;
+            g.lineWidth = 1 + 7 * a;
+            g.beginPath();
+            g.moveTo(q0.x, q0.y);
+            g.lineTo(q1.x, q1.y);
+            g.stroke();
+          }
+          g.globalCompositeOperation = "source-over";
+          g.lineCap = "butt";
+          g.globalAlpha = p.node
+            ? 1
+            : Math.max(
+                0.15,
+                Math.min(1, 1 - (p.fly - FLY * 0.5) / (FLY * 0.5)),
+              );
+          const head = p.node ? p.ang + p.dir * HPI : Math.atan2(p.vy, p.vx),
+            flap = RM
+              ? 0.8
+              : p.node
+                ? 0.35 + 0.65 * Math.abs(Math.sin(time * 9))
+                : 0.45 + 0.4 * Math.abs(Math.sin(time * 22));
+          drawMoth(
+            p.x,
+            p.y,
+            head,
+            flap,
+            "#fff3cf",
+            1.25 * (p.node ? 1 + Math.min(1, p.node.pulse) * 0.2 : 1),
+            hot,
+          );
+          g.globalAlpha = 1;
+          if (bounces) {
+            g.strokeStyle = POWER.bounce[1];
+            g.lineWidth = 1.5;
+            g.beginPath();
+            g.arc(p.x, p.y, 19 + Math.sin(time * 6), 0, TAU);
+            g.stroke();
+          }
+        }
+
+        drawPicks();
+        drawGhosts();
+        g.globalCompositeOperation = "lighter";
+        g.lineCap = "round";
+        for (const q of parts) {
+          const k = 1 - q.t / q.life;
+          g.globalAlpha = k;
+          g.strokeStyle = q.col;
+          g.lineWidth = 0.8 + 3 * k;
+          g.beginPath();
+          g.moveTo(q.x, q.y);
+          g.lineTo(q.x - q.vx * 0.035, q.y - q.vy * 0.035);
+          g.stroke();
+        }
+        g.globalCompositeOperation = "source-over";
+        g.lineCap = "butt";
+        g.globalAlpha = 1;
+        g.shadowColor = "rgba(5,2,12,.9)";
+        g.shadowBlur = 6;
+        for (const q of pops) {
+          g.globalAlpha = 1 - q.t;
+          text(
+            q.text,
+            q.x,
+            q.y - (1 - Math.pow(1 - q.t, 3)) * 40,
+            18 * Math.min(1, 0.5 + q.t / 0.3),
+            q.col,
+            800,
+          );
+        }
+        g.shadowBlur = 0;
+        g.globalAlpha = 1;
+
+        if (!glOn) {
+          const hg = g.createRadialGradient(
+            0,
+            0,
+            Math.max(0, hz - 40),
+            0,
+            0,
+            hz + 60,
+          );
+          hg.addColorStop(0, "#020006");
+          hg.addColorStop(0.4, "rgba(24,6,46,.9)");
+          hg.addColorStop(1, "rgba(120,50,220,0)");
+          g.fillStyle = hg;
+          g.beginPath();
+          g.arc(0, 0, hz + 60, 0, TAU);
+          g.fill();
+          g.strokeStyle = "rgba(255,210,140,.6)";
+          g.lineWidth = 2;
+          g.beginPath();
+          g.arc(0, 0, hz, 0, TAU);
+          g.stroke();
+        }
+        g.restore();
+        if (danger > 0) {
+          const dg = g.createLinearGradient(0, H * 0.45, 0, H);
+          dg.addColorStop(0, "rgba(150,60,220,0)");
+          dg.addColorStop(1, `rgba(150,60,220,${danger * 0.4})`);
+          g.fillStyle = dg;
+          g.fillRect(0, 0, W, H);
+        }
+
+        const cx = W / 2,
+          u = Math.max(0.8, Math.min(S, 1.6));
+        if (state !== scrState) {
+          scrState = state;
+          scrT = 0;
+        }
+        {
+          const vg = g.createRadialGradient(
+            cx,
+            H * 0.5,
+            Math.min(W, H) * 0.35,
+            cx,
+            H * 0.5,
+            Math.max(W, H) * 0.75,
+          );
+          vg.addColorStop(0, "rgba(4,2,12,0)");
+          vg.addColorStop(1, "rgba(4,2,12,.55)");
+          g.fillStyle = vg;
+          g.fillRect(0, 0, W, H);
+        }
+        if (state === "play") drawHud(cx, u);
+        if (state !== "dead") drawTrack(u);
+        if (banner > 0 && state === "play") {
+          const a = Math.min(1, banner, (2.6 - banner) * 4),
+            y = H * 0.3;
+          g.globalAlpha = a;
+          spaced("0.3em");
+          text("ZONE " + (zone + 1), cx, y - 34 * u, 11 * u, "#ffe08a", 700);
+          spaced("0.2em");
+          text(ZONES[zone][0], cx, y, 30 * u, "#fff", 800);
+          const hw = g.measureText(ZONES[zone][0]).width / 2 + 14 * u,
+            len = 46 * u * eOut(clamp01((2.6 - banner) * 2));
+          spaced("0px");
+          g.strokeStyle = "rgba(255,224,138,.7)";
+          g.lineWidth = 1;
+          g.beginPath();
+          g.moveTo(cx - hw, y - 10 * u);
+          g.lineTo(cx - hw - len, y - 10 * u);
+          g.moveTo(cx + hw, y - 10 * u);
+          g.lineTo(cx + hw + len, y - 10 * u);
+          g.stroke();
+          g.globalAlpha = 1;
+        }
+        if (state === "ready") drawTitle(cx, u);
+        if (state === "dead") drawResults(cx, u);
+      }
+
+      // ---- screens: small helpers, then the HUD, title and results ----
+      let scrState = "",
+        scrT = 0;
+      const clamp01 = (t) => (t < 0 ? 0 : t > 1 ? 1 : t);
+      const eOut = (t) => 1 - (1 - t) ** 3;
+      const eBack = (t) => 1 + 2.70158 * (t - 1) ** 3 + 1.70158 * (t - 1) ** 2;
+      const seg = (t, a, d) => (RM ? (t >= a ? 1 : 0) : clamp01((t - a) / d));
       const spaced = (v) => {
         try {
           g.letterSpacing = v;
         } catch (e) {}
       };
+      function panel(x, y, w, h, r, fill, stroke) {
+        g.beginPath();
+        g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h);
+        g.fillStyle = fill;
+        g.fill();
+        if (stroke) {
+          g.strokeStyle = stroke;
+          g.lineWidth = 1;
+          g.stroke();
+        }
+      }
+      // The moth: nose along +x, wings folded by flap (0 shut, 1 open).
       function drawMoth(x, y, rot, flap, col, sc, glow) {
         g.save();
         g.translate(x, y);
@@ -867,571 +2150,564 @@
           g.fill();
         }
         g.shadowBlur = 0;
+        g.strokeStyle = col;
+        g.lineWidth = 0.8;
+        g.beginPath();
+        g.moveTo(4, 0);
+        g.quadraticCurveTo(8, -2, 10, -5);
+        g.moveTo(4, 0);
+        g.quadraticCurveTo(8, 2, 10, 5);
+        g.stroke();
         g.fillStyle = "#fff";
         g.beginPath();
         g.ellipse(-1, 0, 6, 1.8, 0, 0, TAU);
         g.fill();
         g.restore();
       }
-
-      function draw() {
-        g.setTransform(dpr, 0, 0, dpr, 0, 0);
-        const cx = W / 2,
-          cy = H / 2,
-          u = Math.max(0.8, Math.min(S, 1.6)),
-          camR = Math.sqrt(cam.x * cam.x + cam.y * cam.y) || 1,
-          camTh = Math.atan2(cam.y, cam.x),
-          vw = W / S / 2 + 60,
-          vh = H / S / 2 + 60,
-          // How much of the horizon can be on screen, as an angle either side of the camera.
-          win = Math.min(Math.PI, ((Math.max(W, H) / S) * 0.9) / hz),
-          hk = Math.min(1, hz / 220);
-        g.fillStyle = "#05030d";
-        g.fillRect(0, 0, W, H);
-        const neb = g.createRadialGradient(
-          cx - cam.x * S,
-          cy - cam.y * S,
-          hz * S,
-          cx - cam.x * S,
-          cy - cam.y * S,
-          (hz + 700) * S,
+      // Right-hand track: your score climbing to today's best and the rivals' scores.
+      let trackS = 0;
+      function drawTrack(u) {
+        const topRival = ghosts.reduce((m, gh) => Math.max(m, gh.score), 0),
+          goal = Math.max(best, topRival);
+        if (!goal) return;
+        const sc = state === "play" ? score : 0;
+        trackS = RM ? sc : trackS + (sc - trackS) * 0.15;
+        const top = Math.max(goal, trackS),
+          x = W - 18 * u,
+          y0 = H * 0.26,
+          y1 = H * 0.8,
+          yOf = (v) => y1 - (y1 - y0) * clamp01(v / top),
+          fy = yOf(trackS),
+          past = sc > goal;
+        panel(
+          x - 3 * u,
+          y0 - 3 * u,
+          6 * u,
+          y1 - y0 + 6 * u,
+          3 * u,
+          "rgba(10,5,24,.6)",
+          "rgba(255,255,255,.16)",
         );
-        neb.addColorStop(0, "rgba(110,40,170,.6)");
-        neb.addColorStop(0.35, "rgba(40,18,84,.5)");
-        neb.addColorStop(1, "rgba(12,10,36,.5)");
-        g.fillStyle = neb;
-        g.fillRect(0, 0, W, H);
-        g.fillStyle = "#fff";
-        for (const st of sky) {
-          const x = (((st.x * W - cam.x * 0.3 * st.z * S) % W) + W) % W,
-            y = (((st.y * H - cam.y * 0.3 * st.z * S) % H) + H) % H;
-          g.globalAlpha =
-            0.2 + 0.5 * st.z * (0.6 + 0.4 * Math.sin(time * 2 + st.x * 40));
-          g.fillRect(x, y, 1 + st.z, 1 + st.z);
+        if (y1 - fy > 1) {
+          const fg = g.createLinearGradient(0, y1, 0, y0);
+          fg.addColorStop(0, "#ff9a3c");
+          fg.addColorStop(1, past ? "#8affc1" : "#ffe9a0");
+          panel(x - 1.5 * u, fy, 3 * u, y1 - fy, 1.5 * u, fg);
+        }
+        const gi = ghostAt();
+        for (const gh of ghosts) {
+          if (gh.me) continue;
+          const y = yOf(gh.score);
+          g.fillStyle = gh.col;
+          g.globalAlpha = 0.9;
+          g.fillRect(x - 9 * u, y - 1, 6 * u, 2);
+          if (state === "play" && gi >= 0) {
+            g.globalAlpha = gi >= gh.sc.length ? 0.35 : 0.95;
+            g.beginPath();
+            g.arc(
+              x + 8 * u,
+              yOf(gh.sc[Math.min(gi, gh.sc.length - 1)]),
+              3 * u,
+              0,
+              TAU,
+            );
+            g.fill();
+          }
         }
         g.globalAlpha = 1;
-
-        g.save();
-        g.translate(
-          cx + (RM ? 0 : rand(-shake, shake)),
-          cy + (RM ? 0 : rand(-shake, shake)),
-        );
-        g.scale(S, S);
-        g.translate(-cam.x, -cam.y);
-
-        // The signs: soft glowing figures, brighter with each star lit. The hole swallows them.
-        g.lineJoin = g.lineCap = "round";
-        for (const id in cons) {
-          const c = cons[id];
-          c.cx = c.pts.reduce((m, q) => m + q.x, 0) / c.n;
-          c.cy = c.pts.reduce((m, q) => m + q.y, 0) / c.n;
-          if (
-            Math.abs(c.cx - cam.x) > vw + 260 ||
-            Math.abs(c.cy - cam.y) > vh + 260
-          )
-            continue;
-          const rgb = c.done
-              ? "255,214,130"
-              : c.lost
-                ? "190,90,120"
-                : "125,150,255",
-            k = c.done
-              ? 2.6 + (RM ? 0 : 0.3 * Math.sin(time * 2))
-              : c.lost
-                ? 0.6
-                : 1 + c.glow;
-          g.beginPath();
-          for (const f of c.z.f) {
-            f.forEach((q, j) =>
-              j
-                ? g.lineTo(c.pts[q].x, c.pts[q].y)
-                : g.moveTo(c.pts[q].x, c.pts[q].y),
+        if (best > 0) {
+          const y = yOf(best);
+          g.fillStyle = "#8affc1";
+          g.fillRect(x - 9 * u, y - 1, 18 * u, 2);
+          if (y - y0 > 14 * u)
+            text(
+              "best " + best,
+              x - 13 * u,
+              y + 4 * u,
+              11 * u,
+              "#8affc1",
+              700,
+              "right",
             );
+        }
+        spaced("0.12em");
+        text(
+          past ? "NEW BEST" : topRival > best ? "TOP" : "BEST",
+          x + 6 * u,
+          y0 - 26 * u,
+          9 * u,
+          past ? "#8affc1" : "rgba(255,255,255,.6)",
+          700,
+          "right",
+        );
+        spaced("0px");
+        text(
+          past ? sc : goal,
+          x + 6 * u,
+          y0 - 10 * u,
+          15 * u,
+          past ? "#8affc1" : "#ffe08a",
+          800,
+          "right",
+        );
+        if (state === "play") {
+          g.shadowColor = "#ffe9a0";
+          g.shadowBlur = 10;
+          g.fillStyle = "#fff";
+          g.beginPath();
+          g.arc(x, fy, 4.5 * u, 0, TAU);
+          g.fill();
+          g.shadowBlur = 0;
+        }
+      }
+      function drawPicks() {
+        for (const o of picks) {
+          const col = POWER[o.kind][1],
+            a = eOut(clamp01(o.t / 0.9)),
+            y = o.y + (p.y - o.y) * a * a - Math.sin(a * Math.PI) * 46,
+            k = { x: o.x + (p.x - o.x) * a * a, kind: o.kind };
+          g.strokeStyle = col;
+          g.fillStyle = col;
+          g.lineWidth = 2;
+          g.globalAlpha = 0.25;
+          g.beginPath();
+          g.arc(k.x, y, 16, 0, TAU);
+          g.fill();
+          g.globalAlpha = 1;
+          g.beginPath();
+          g.arc(k.x, y, 13, 0, TAU);
+          g.stroke();
+          g.beginPath();
+          if (k.kind === "bounce") {
+            g.moveTo(k.x - 6, y + 2);
+            g.lineTo(k.x, y - 5);
+            g.lineTo(k.x + 6, y + 2);
+            g.moveTo(k.x - 6, y + 7);
+            g.lineTo(k.x + 6, y + 7);
+          } else if (k.kind === "wide") {
+            g.arc(k.x, y, 3, 0, TAU);
+            g.moveTo(k.x + 8, y);
+            g.arc(k.x, y, 8, 0, TAU);
+          } else {
+            g.moveTo(k.x - 5, y - 6);
+            g.lineTo(k.x + 5, y - 6);
+            g.lineTo(k.x - 5, y + 6);
+            g.lineTo(k.x + 5, y + 6);
             g.closePath();
           }
-          g.fillStyle = `rgba(${rgb},${0.09 * k})`;
-          g.fill();
-          g.beginPath();
-          for (const e of c.z.e) {
-            g.moveTo(c.pts[e[0]].x, c.pts[e[0]].y);
-            g.lineTo(c.pts[e[1]].x, c.pts[e[1]].y);
-          }
-          for (const [w, al] of [
-            [78, 0.035],
-            [58, 0.045],
-            [40, 0.055],
-            [24, 0.06],
-          ]) {
-            g.strokeStyle = `rgba(${rgb},${al * k})`;
-            g.lineWidth = w;
-            g.stroke();
-          }
-          // The parts already lit burn gold.
-          g.beginPath();
-          for (const e of c.z.e) {
-            if (!c.pts[e[0]].seen || !c.pts[e[1]].seen) continue;
-            g.moveTo(c.pts[e[0]].x, c.pts[e[0]].y);
-            g.lineTo(c.pts[e[1]].x, c.pts[e[1]].y);
-          }
-          for (const w of [40, 24, 12]) {
-            g.strokeStyle = "rgba(255,205,110,.13)";
-            g.lineWidth = w;
-            g.stroke();
-          }
-          if (state === "play") {
-            spaced("0.3em");
-            text(
-              c.z.name.toUpperCase(),
-              c.cx,
-              Math.max(...c.pts.map((q) => q.y)) + 56,
-              13,
-              `rgba(${rgb},.6)`,
-              700,
-            );
-            spaced("0px");
-          }
-        }
-        g.lineCap = "butt";
-        g.lineJoin = "miter";
-
-        // Accretion glow: bands of light racing round just above the horizon.
-        g.globalCompositeOperation = "lighter";
-        for (let i = 0; i < 22; i++) {
-          const k = 1 - i / 22,
-            gap = 2.5 + 5 * hk;
-          g.strokeStyle = `hsla(${24 + i * 10},90%,${42 + 26 * k}%,${0.05 + 0.26 * k * k})`;
-          g.lineWidth = gap * 0.95;
-          g.setLineDash([
-            (50 + i * 9) * (0.3 + 0.7 * hk),
-            (70 + i * 13) * (0.3 + 0.7 * hk),
-          ]);
-          g.lineDashOffset = RM
-            ? i * 37
-            : -time * (260 / (1 + i * 0.12)) * (0.3 + 0.7 * hk) + i * 37;
-          g.beginPath();
-          g.arc(0, 0, hz + 4 + i * gap, camTh - win, camTh + win);
           g.stroke();
         }
-        g.setLineDash([]);
-        g.globalCompositeOperation = "source-over";
-
-        // The hole, and the dark that reaches up out of it.
-        g.fillStyle = "#000";
-        g.beginPath();
-        g.arc(0, 0, hz, 0, TAU);
-        g.fill();
-        g.lineCap = "round";
-        const N = Math.pow(2, Math.round(Math.log2((TAU * hz) / 11))),
-          da = TAU / N,
-          j0 = Math.ceil((camTh - win) / da),
-          j1 = Math.floor((camTh + win) / da);
-        for (let j = j0; j <= j1; j++) {
-          const a = j * da,
-            n1 =
-              Math.sin(j * 12.9898 + time * 0.7) *
-              Math.sin(j * 4.13 - time * 0.31),
-            L =
-              (10 +
-                24 * hk +
-                (20 + 50 * hk) * Math.abs(n1) +
-                90 * hk * danger * (0.5 + 0.5 * Math.sin(j * 1.7 + time * 2))) *
-              (RM ? 0.7 : 1),
-            sway = RM ? 0 : (Math.sin(time * 1.3 + j * 0.9) * 7) / hz,
-            c0 = Math.cos(a),
-            s0 = Math.sin(a),
-            c1 = Math.cos(a + sway),
-            s1 = Math.sin(a + sway);
-          g.strokeStyle = "rgba(4,0,10,.78)";
-          g.lineWidth = 2 + 4.5 * Math.abs(n1);
-          g.beginPath();
-          g.moveTo(c0 * (hz - 3), s0 * (hz - 3));
-          g.quadraticCurveTo(
-            c0 * (hz + L * 0.5),
-            s0 * (hz + L * 0.5),
-            c1 * (hz + L),
-            s1 * (hz + L),
-          );
-          g.stroke();
-        }
-        g.lineCap = "butt";
-        g.shadowColor = "#ffcf8a";
-        g.shadowBlur = 16;
-        g.strokeStyle = "rgba(255,224,170,.9)";
-        g.lineWidth = 2.5;
-        g.beginPath();
-        g.arc(0, 0, hz + 1, camTh - win, camTh + win);
-        g.stroke();
+      }
+      function drawHud(cx, u) {
+        g.shadowColor = scoreK > 0.05 ? "#ffc65a" : "rgba(5,2,12,.8)";
+        g.shadowBlur = 8 + 16 * scoreK;
+        text(score, cx, 62 * u, 50 * u * (1 + 0.3 * scoreK), "#fff", 800);
         g.shadowBlur = 0;
-
-        // Multiplier bands.
-        g.lineWidth = 1;
-        g.setLineDash([2, 9]);
-        const bands = [
-          [hz + SKIM, "255,154,213", "×3"],
-          [hz + NEAR, "138,255,193", "×2"],
-          [FAR, "138,255,193", "×2"],
-          [RIM, "190,200,255", ""],
-        ];
-        for (const [r, col] of bands) {
-          g.strokeStyle = `rgba(${col},.3)`;
-          g.beginPath();
-          g.arc(0, 0, r, 0, TAU);
-          g.stroke();
-        }
-        g.setLineDash([]);
-
-        const vis = stars.filter(
-          (n) =>
-            Math.abs(n.x - cam.x) < vw + 60 && Math.abs(n.y - cam.y) < vh + 60,
-        );
-        for (const n of vis) {
-          const lit = n.seen,
-            done = n.con >= 0 && cons[n.con].done,
-            loose = n.con < 0,
-            next = !loose && !lit && need(cons[n.con]).includes(n.k),
-            R = (lit ? n.o : n.r) * (1 + n.pulse * 0.18),
-            // Tides: a star stretches toward the hole as the horizon nears.
-            near = clamp01(1 - (n.d - hz) / 110);
-          g.save();
-          g.translate(n.x, n.y);
-          g.rotate(n.th);
-          g.scale(1 + near * 0.6, 1 - near * 0.3);
-          const G = n.r * (lit ? 2.2 : 1.6),
-            gl = g.createRadialGradient(0, 0, 0, 0, 0, G);
-          gl.addColorStop(
-            0,
-            lit
-              ? done
-                ? "rgba(159,208,255,.5)"
-                : "rgba(255,196,90,.6)"
-              : "rgba(150,165,255,.2)",
-          );
-          gl.addColorStop(1, "rgba(0,0,0,0)");
-          g.fillStyle = gl;
-          g.beginPath();
-          g.arc(0, 0, G, 0, TAU);
-          g.fill();
-          if (lit && n.pulse > 0.02 && !RM) {
-            g.globalAlpha = n.pulse * 0.6;
-            g.strokeStyle = "#ffe9a0";
-            g.lineWidth = 1 + 3 * n.pulse;
+        let y = 84 * u;
+        if (combo > 0) {
+          const n = Math.min(combo, 8),
+            gap = 11 * u,
+            hot = combo >= 5 ? "#9fd0ff" : combo >= 2 ? "#ffb347" : "#ffe9a0";
+          g.fillStyle = hot;
+          g.shadowColor = hot;
+          g.shadowBlur = 8;
+          for (let i = 0; i < n; i++) {
+            const px = cx - ((n - 1) * gap) / 2 + i * gap - 12 * u;
             g.beginPath();
-            g.arc(0, 0, R + (1 - n.pulse) * (n.r + 20), 0, TAU);
-            g.stroke();
-            g.globalAlpha = 1;
+            g.moveTo(px, y - 9 * u);
+            g.lineTo(px + 3.5 * u, y - 5 * u);
+            g.lineTo(px, y - 1 * u);
+            g.lineTo(px - 3.5 * u, y - 5 * u);
+            g.fill();
           }
-          if (next) {
-            const on = cons[n.con].lit,
-              br = n.r + 9 + (RM ? 0 : 3 * Math.sin(time * 5));
-            g.strokeStyle = on ? "#8affc1" : "rgba(159,208,255,.8)";
-            g.lineWidth = on ? 3 : 1.5;
-            for (let q = 0; q < 4; q++) {
-              g.beginPath();
-              g.arc(
-                0,
-                0,
-                br,
-                q * HPI + time * 0.8 - 0.35,
-                q * HPI + time * 0.8 + 0.35,
-              );
-              g.stroke();
-            }
-          }
-          g.strokeStyle = lit
-            ? done
-              ? "#ffe9a0"
-              : "#ffc65a"
-            : next
-              ? "rgba(235,242,255,1)"
-              : loose
-                ? "rgba(170,180,225,.45)"
-                : "rgba(205,214,250,.7)";
-          g.globalAlpha = 0.16;
-          g.lineWidth = 8;
-          g.beginPath();
-          g.arc(0, 0, R, 0, TAU);
-          g.stroke();
-          g.globalAlpha = 1;
-          g.lineWidth = lit ? 3 : 2;
-          g.beginPath();
-          g.arc(0, 0, R, 0, TAU);
-          g.stroke();
-          g.fillStyle = lit ? "rgba(255,226,150,.95)" : "rgba(210,220,255,.4)";
-          g.beginPath();
-          g.arc(0, 0, lit ? Math.min(6, n.o * 0.45) : n.r * 0.3, 0, TAU);
-          g.fill();
-          g.restore();
-        }
-
-        if (state !== "dead") {
-          if (p.node && state === "play") {
-            const path = aimPath(),
-              m = path.length / 2;
-            g.fillStyle = "#fff";
-            for (let i = 0; i < m; i += 2) {
-              const a = 1 - i / m;
-              g.globalAlpha = 0.15 + 0.55 * a;
-              g.beginPath();
-              g.arc(path[i * 2], path[i * 2 + 1], 1 + 1.3 * a, 0, TAU);
-              g.fill();
-            }
-            g.globalAlpha = 1;
-          }
-          const hot =
-            combo >= 5 ? "#9fd0ff" : combo >= 2 ? "#ffb347" : "#ffe9a0";
-          g.globalCompositeOperation = "lighter";
-          g.lineCap = "round";
-          g.strokeStyle = hot;
-          for (let i = 1; i < trail.length; i++) {
-            const a = i / trail.length;
-            g.globalAlpha = a * a * 0.5;
-            g.lineWidth = 1 + 7 * a;
-            g.beginPath();
-            g.moveTo(trail[i - 1].x, trail[i - 1].y);
-            g.lineTo(trail[i].x, trail[i].y);
-            g.stroke();
-          }
-          g.globalCompositeOperation = "source-over";
-          g.lineCap = "butt";
-          g.globalAlpha = p.node ? 1 : Math.max(0.2, 1 - (p.fly - 4.5) / 1.5);
-          drawMoth(
-            p.x,
-            p.y,
-            p.node ? p.ang + p.dir * HPI : Math.atan2(p.vy, p.vx),
-            RM
-              ? 0.8
-              : p.node
-                ? 0.35 + 0.65 * Math.abs(Math.sin(time * 9))
-                : 0.45 + 0.4 * Math.abs(Math.sin(time * 22)),
-            "#fff3cf",
-            1.25,
+          g.shadowBlur = 0;
+          text(
+            "×" + combo,
+            cx + ((n - 1) * gap) / 2 - 4 * u,
+            y,
+            14 * u,
             hot,
-          );
-          g.globalAlpha = 1;
-          if (bounce) {
-            g.strokeStyle = "#8affc1";
-            g.lineWidth = 1.5;
-            g.beginPath();
-            g.arc(p.x, p.y, 19 + Math.sin(time * 6), 0, TAU);
-            g.stroke();
-          }
-        }
-
-        g.globalCompositeOperation = "lighter";
-        g.lineCap = "round";
-        for (const q of parts) {
-          const k = 1 - q.t / q.life;
-          g.globalAlpha = k;
-          g.strokeStyle = q.col;
-          g.lineWidth = 0.8 + 3 * k;
-          g.beginPath();
-          g.moveTo(q.x, q.y);
-          g.lineTo(q.x - q.vx * 0.035, q.y - q.vy * 0.035);
-          g.stroke();
-        }
-        g.globalCompositeOperation = "source-over";
-        g.lineCap = "butt";
-        g.shadowColor = "rgba(5,2,12,.9)";
-        g.shadowBlur = 6;
-        for (const q of pops) {
-          g.globalAlpha = 1 - q.t;
-          text(
-            q.text,
-            q.x,
-            q.y - (1 - Math.pow(1 - q.t, 3)) * 30,
-            17,
-            q.col,
             800,
+            "left",
           );
+          y += 22 * u;
         }
-        g.shadowBlur = 0;
-        g.globalAlpha = 1;
-        for (const [r, col, label] of bands) {
-          const a = camTh + 0.35 * Math.min(1, 300 / r);
-          text(
-            label,
-            Math.cos(a) * r,
-            Math.sin(a) * r,
-            11,
-            `rgba(${col},.75)`,
-            700,
-          );
-        }
-        g.restore();
-
-        const vg = g.createRadialGradient(
-          cx,
-          cy,
-          Math.min(W, H) * 0.35,
-          cx,
-          cy,
-          Math.max(W, H) * 0.75,
-        );
-        vg.addColorStop(0, "rgba(4,2,12,0)");
-        vg.addColorStop(1, "rgba(4,2,12,.6)");
-        g.fillStyle = vg;
-        g.fillRect(0, 0, W, H);
-        if (danger > 0 && state === "play") {
-          g.fillStyle = `rgba(150,40,200,${danger * 0.16})`;
-          g.fillRect(0, 0, W, H);
-        }
-
-        if (state === "play") {
-          text(score, cx, 62 * u, 50 * u, "#fff", 800);
-          if (combo > 0)
-            text("centre ×" + combo, cx, 84 * u, 14 * u, "#ffe08a", 700);
-          const c = cons[p.con];
+        {
+          const c = sign,
+            x = 16 * u;
           if (c) {
             spaced("0.16em");
             text(
               c.z.name.toUpperCase(),
-              16 * u,
+              x,
               30 * u,
               11 * u,
-              c.lost ? "#ff9a9a" : "#9fd0ff",
+              "#9fd0ff",
               700,
               "left",
             );
             spaced("0px");
             for (let k = 0; k < c.n; k++) {
+              const lit = k < c.lit,
+                missed = c.lost > 0;
               g.beginPath();
-              g.arc(21 * u + k * 13 * u, 44 * u, 4 * u, 0, TAU);
-              if (k < c.lit) {
+              g.arc(x + 5 * u + k * 13 * u, 44 * u, 4 * u, 0, TAU);
+              if (lit) {
                 g.fillStyle = "#ffd98a";
                 g.fill();
               } else {
-                g.strokeStyle = !c.lost
-                  ? "rgba(207,214,255,.6)"
-                  : "rgba(255,120,120,.8)";
+                g.strokeStyle = missed
+                  ? "rgba(255,120,120,.8)"
+                  : "rgba(207,214,255,.6)";
                 g.lineWidth = 1.5;
                 g.stroke();
               }
             }
           }
-          if (bounce)
-            text("BOUNCE", 16 * u, 66 * u, 11 * u, "#8affc1", 700, "left");
-          if (best)
-            text(
-              "best " + best,
-              W - 16 * u,
-              30 * u,
-              12 * u,
-              "rgba(255,255,255,.55)",
-              600,
-              "right",
+        }
+        const chips = [];
+        if (bounces) chips.push(["BOUNCE", POWER.bounce[1]]);
+        if (wide) chips.push(["WIDE ×" + wide, POWER.wide[1]]);
+        if (slow) chips.push(["SLOW ×" + slow, POWER.slow[1]]);
+        if (chips.length) {
+          g.font = `700 ${12 * u}px ${FONT}`;
+          const ws = chips.map((c) => g.measureText(c[0]).width + 18 * u),
+            total = ws.reduce((a, b) => a + b + 6 * u, -6 * u);
+          let x = cx - total / 2;
+          chips.forEach((c, i) => {
+            panel(
+              x,
+              y - 14 * u,
+              ws[i],
+              20 * u,
+              10 * u,
+              "rgba(10,5,24,.6)",
+              c[1],
             );
-          // When the hole is off screen, a mark on the edge shows where it waits.
-          const edge = camR - hz;
-          if (edge > Math.min(vw, vh) - 40) {
-            const ux = -cam.x / camR,
-              uy = -cam.y / camR,
-              k = Math.min(
-                (W / 2 - 22) / Math.abs(ux || 1e-6),
-                (H / 2 - 22) / Math.abs(uy || 1e-6),
-              ),
-              ex = cx + ux * k,
-              ey = Math.max(104 * u, cy + uy * k),
-              pl = 0.6 + 0.4 * Math.sin(time * 4);
-            g.fillStyle = `rgba(200,120,255,${0.5 + 0.4 * pl})`;
-            g.beginPath();
-            g.arc(ex, ey, 6 + 2 * pl, 0, TAU);
-            g.fill();
-            g.fillStyle = "#000";
-            g.beginPath();
-            g.arc(ex, ey, 3.5, 0, TAU);
-            g.fill();
-          }
+            text(c[0], x + ws[i] / 2, y, 12 * u, c[1], 700);
+            x += ws[i] + 6 * u;
+          });
+          y += 26 * u;
         }
-        if (state === "ready") {
-          g.shadowColor = "#ff9a3c";
-          g.shadowBlur = 24 * u;
-          spaced("0.22em");
-          text("MOTH", cx + 7 * u, H * 0.14, 56 * u, "#ffe9a0", 800);
-          g.shadowBlur = 0;
-          spaced("0.3em");
+        if (!ghosts.length || startStep < 0) return;
+        const rows = raceRows(),
+          me = rows.findIndex((r) => r.you);
+        const msg =
+          me === 0
+            ? "▼ ahead of " + rows[1].name + " +" + (score - rows[1].score)
+            : "▲ " +
+              (rows[me - 1].score - score) +
+              " behind " +
+              rows[me - 1].name;
+        text(msg, cx, y, 13 * u, me === 0 ? "#8affc1" : "#ffc65a", 600);
+      }
+      // The daily board as a panel. Returns the y of its bottom edge.
+      function drawBoardPanel(cx, top, u, rows, t) {
+        if (!API || !daily || !board || !board.top.length) return top;
+        const list = board.top.slice(0, rows),
+          pinned = board.rank > list.length,
+          w = Math.min(W * 0.86, 300 * u),
+          rh = 26 * u,
+          h = 36 * u + (list.length + (pinned ? 2 : 0)) * rh + 8 * u,
+          x = cx - w / 2,
+          medal = ["#ffe08a", "#e8ecff", "#ffc65a"];
+        g.globalAlpha = eOut(seg(t, 0, 0.3));
+        panel(
+          x,
+          top,
+          w,
+          h,
+          14 * u,
+          "rgba(10,5,24,.62)",
+          "rgba(255,224,138,.25)",
+        );
+        spaced("0.12em");
+        text("TODAY", x + 16 * u, top + 23 * u, 11 * u, "#ffe08a", 700, "left");
+        spaced("0px");
+        text(
+          board.total + (board.total === 1 ? " flight" : " flights"),
+          x + w - 16 * u,
+          top + 23 * u,
+          11 * u,
+          "rgba(255,255,255,.55)",
+          500,
+          "right",
+        );
+        const row = (i, rank, name, sc, me, col) => {
+          const k = eOut(seg(t, 0.1 + i * 0.07, 0.3)),
+            y = top + 36 * u + i * rh + rh * 0.68,
+            dx = (1 - k) * 12 * u;
+          g.globalAlpha = k;
+          if (me)
+            panel(
+              x + 6 * u,
+              y - rh * 0.68 + 2,
+              w - 12 * u,
+              rh - 4,
+              8 * u,
+              "rgba(255,224,138,.16)",
+            );
+          text(rank, x + 18 * u + dx, y, 15 * u, col, 800, "left");
           text(
-            "ORBIT PROTOTYPE",
-            cx + 3 * u,
-            H * 0.14 + 24 * u,
-            11 * u,
-            "#9fd0ff",
-            700,
-          );
-          spaced("0px");
-          text(
-            "Tap to leap from star to star",
-            cx,
-            H * 0.82,
-            16 * u,
-            "rgba(255,255,255,.92)",
-            500,
+            name,
+            x + 50 * u + dx,
+            y,
+            15 * u,
+            me ? "#fff" : "rgba(255,255,255,.82)",
+            me ? 800 : 600,
+            "left",
           );
           text(
-            "The stars are falling in, and each one feeds the hole",
-            cx,
-            H * 0.82 + 22 * u,
-            13 * u,
-            "#9fd0ff",
-            500,
+            sc,
+            x + w - 16 * u + dx,
+            y,
+            15 * u,
+            me ? "#ffe08a" : "#fff",
+            me ? 800 : 600,
+            "right",
           );
-          text(
-            "Light each sign in order, from either end · skim the horizon for more",
-            cx,
-            H * 0.82 + 42 * u,
-            12 * u,
-            "rgba(255,255,255,.6)",
-            500,
-          );
-          g.globalAlpha = RM ? 0.85 : 0.6 + 0.3 * Math.sin(time * 4);
-          text("TAP TO BEGIN", cx, H * 0.82 + 70 * u, 13 * u, "#ffe9a0", 700);
+        };
+        list.forEach((r, i) =>
+          row(
+            i,
+            i + 1,
+            r.name,
+            r.score,
+            r.name === myName,
+            medal[i] || "rgba(255,255,255,.55)",
+          ),
+        );
+        if (pinned) {
+          row(list.length, "⋯", "", "", false, "rgba(255,255,255,.4)");
+          row(list.length + 1, "#" + board.rank, "You", best, true, "#8affc1");
+        }
+        g.globalAlpha = 1;
+        return top + h;
+      }
+      function drawTitle(cx, u) {
+        const t = scrT,
+          k = seg(t, 0, 0.5);
+        g.save();
+        g.globalAlpha = eOut(k);
+        drawMoth(
+          cx,
+          H * 0.22 - 78 * u + (RM ? 0 : Math.sin(time * 1.6) * 4 * u),
+          -HPI,
+          RM ? 0.9 : 0.55 + 0.45 * Math.abs(Math.sin(time * 3)),
+          "#fff3cf",
+          2.6 * u,
+          "#ffc65a",
+        );
+        const lg = g.createLinearGradient(0, H * 0.22 - 52 * u, 0, H * 0.22);
+        lg.addColorStop(0, "#fff8dc");
+        lg.addColorStop(1, "#ffb347");
+        g.shadowColor = "#ff9a3c";
+        g.shadowBlur = 28 * u;
+        spaced("0.22em");
+        text(
+          "MOTH",
+          cx + 7 * u,
+          H * 0.22,
+          68 * u * (1 + 0.15 * (1 - eBack(k))),
+          lg,
+          800,
+        );
+        spaced("0px");
+        g.shadowBlur = 0;
+        g.strokeStyle = "rgba(255,224,138,.55)";
+        g.lineWidth = 1;
+        g.beginPath();
+        g.moveTo(cx - 70 * u * k, H * 0.22 + 14 * u);
+        g.lineTo(cx + 70 * u * k, H * 0.22 + 14 * u);
+        g.stroke();
+        g.restore();
+        const line = (s, y, size, col, at) => {
+          const a = eOut(seg(t, at, 0.3));
+          g.globalAlpha = a;
+          text(s, cx, y + (1 - a) * 8 * u, size, col, 500);
           g.globalAlpha = 1;
-        }
-        if (state === "dead") {
-          g.fillStyle = `rgba(5,2,12,${0.6 * clamp01(deadT / 0.3)})`;
-          g.fillRect(0, 0, W, H);
-          text(
-            score,
-            cx,
-            H * 0.3,
-            84 * u,
-            score >= best && score > 0 ? "#8affc1" : "#fff",
-            800,
-          );
-          text(why, cx, H * 0.3 + 34 * u, 15 * u, "rgba(255,255,255,.75)", 500);
-          text(
-            `${lights} lights · ${conDone} of 12 signs · best ${best}`,
-            cx,
-            H * 0.3 + 58 * u,
+        };
+        line(
+          "Tap to leap from star to star",
+          H * 0.22 + 40 * u,
+          17 * u,
+          "rgba(255,255,255,.92)",
+          0.25,
+        );
+        line(
+          "Fly any way you like. The sky is falling in.",
+          H * 0.22 + 62 * u,
+          14 * u,
+          "#9fd0ff",
+          0.32,
+        );
+        line(
+          "Light a sign in order · skim the hole for more",
+          H * 0.22 + 84 * u,
+          13 * u,
+          "rgba(255,255,255,.62)",
+          0.38,
+        );
+        if (daily)
+          line(
+            "Daily sky · " + DAY + " · the same stars for everyone",
+            H * 0.22 + 106 * u,
             13 * u,
             "#ffe08a",
-            500,
+            0.45,
           );
-          if (deadT > 0.5)
-            text(
-              "tap to fly again",
-              cx,
-              H * 0.3 + 100 * u,
-              16 * u,
-              "#fff",
-              500,
-            );
+        if (daily && ghosts.length)
+          line(
+            ghosts.length === 1 && ghosts[0].me
+              ? "Race your best flight"
+              : "Race today's top flights",
+            H * 0.22 + 126 * u,
+            13 * u,
+            "#8affc1",
+            0.55,
+          );
+        drawBoardPanel(cx, H * 0.66, u, 3, t - 0.5);
+        {
+          const a = eOut(seg(t, 0.6, 0.3)),
+            bw = 150 * u,
+            by = H * 0.95 - 22 * u,
+            pl = RM ? 0.8 : 0.65 + 0.3 * Math.sin(time * 4);
+          g.globalAlpha = a;
+          panel(
+            cx - bw / 2,
+            by,
+            bw,
+            32 * u,
+            16 * u,
+            "rgba(255,224,138,.12)",
+            `rgba(255,224,138,${pl})`,
+          );
+          spaced("0.14em");
+          text("TAP TO BEGIN", cx + 2 * u, by + 21 * u, 13 * u, "#ffe9a0", 700);
+          spaced("0px");
+          g.globalAlpha = 1;
+        }
+      }
+      function drawResults(cx, u) {
+        const t = scrT,
+          top = H * 0.22;
+        g.fillStyle = `rgba(5,2,12,${0.72 * (RM ? 1 : clamp01(t / 0.3))})`;
+        g.fillRect(0, 0, W, H);
+        const done = t > 0.95,
+          shown = Math.round(score * eOut(seg(t, 0.15, 0.8))),
+          pop = done ? 1 + 0.12 * (1 - seg(t, 0.95, 0.25)) : 1;
+        text(
+          shown,
+          cx,
+          top,
+          84 * u * pop,
+          done && newBest ? "#8affc1" : "#fff",
+          800,
+        );
+        let y = top + 34 * u;
+        g.globalAlpha = seg(t, 1, 0.2);
+        if (newBest) {
+          panel(
+            cx - 52 * u,
+            y - 15 * u,
+            104 * u,
+            22 * u,
+            11 * u,
+            "rgba(138,255,193,.16)",
+            "#8affc1",
+          );
+          spaced("0.1em");
+          text("NEW BEST", cx + 2 * u, y, 12 * u, "#8affc1", 800);
+          spaced("0px");
+        } else {
+          const bw = 180 * u,
+            k = clamp01(score / Math.max(1, best)) * eOut(seg(t, 0.2, 0.8)),
+            gap = best - score;
+          panel(
+            cx - bw / 2,
+            y - 10 * u,
+            bw,
+            6 * u,
+            3 * u,
+            "rgba(255,255,255,.14)",
+          );
+          if (k > 0.03)
+            panel(cx - bw / 2, y - 10 * u, bw * k, 6 * u, 3 * u, "#ffe08a");
+          y += 16 * u;
+          text(
+            gap > 0 && gap <= Math.max(3, best * 0.15)
+              ? `Only ${gap} short of today's best`
+              : `${score} of ${best} · today's best`,
+            cx,
+            y,
+            13 * u,
+            "#ffe08a",
+          );
+        }
+        y += 24 * u;
+        text(why, cx, y, 14 * u, "rgba(255,255,255,.7)", 500);
+        y += 20 * u;
+        text(
+          `${hops} lights · best chain ×${maxCombo}`,
+          cx,
+          y,
+          13 * u,
+          "rgba(255,255,255,.5)",
+          500,
+        );
+        if (ghosts.length) {
+          const beat = ghosts.filter((gh) => score > gh.score).length;
+          y += 22 * u;
+          text(
+            beat === ghosts.length
+              ? "You beat every rival"
+              : `You beat ${beat} of ${ghosts.length} rivals`,
+            cx,
+            y,
+            14 * u,
+            beat ? "#8affc1" : "#ffc65a",
+            600,
+          );
+        }
+        if (boardMsg) {
+          y += 22 * u;
+          text(boardMsg, cx, y, 13 * u, "#8affc1", 600);
+        }
+        g.globalAlpha = 1;
+        y = drawBoardPanel(cx, y + 16 * u, u, 5, t - 1.1);
+        if (deadT > 0.45) {
+          g.globalAlpha =
+            (RM ? 0.85 : 0.6 + 0.3 * Math.sin(time * 5)) * seg(t, 0.45, 0.3);
+          text("tap to fly again", cx, y + 34 * u, 16 * u, "#fff", 500);
+          g.globalAlpha = 1;
         }
       }
 
-      let last = 0,
-        acc = 0;
+      let last = 0;
+      function step() {
+        update(STEP);
+        stepN++;
+      }
       function frame(t) {
-        const d = Math.min(0.1, (t - last) / 1000 || 0);
+        let d = Math.min(0.1, (t - last) / 1000 || 0);
         last = t;
-        acc += d;
-        while (acc >= STEP) {
-          update(STEP);
-          acc -= STEP;
+        scrT += d;
+        if (freeze > 0) freeze -= d;
+        else {
+          acc += d;
+          while (acc >= STEP) {
+            step();
+            acc -= STEP;
+          }
         }
         draw();
         requestAnimationFrame(frame);
       }
       reset();
+      loadBoard();
+      try {
+        cv.focus({ preventScroll: true });
+      } catch (e) {}
       requestAnimationFrame(frame);
     </script>
   </body>
