@@ -49,3 +49,7 @@ If you change the rules, raise `SIM` in `index.html`. That starts a new leaderbo
 
 - **Web:** run `fly deploy`.
 - **Blazium:** push a tag such as `v1.0.4`. GitHub checks, builds and uploads it. Then, on Blazium, promote it to Stable and choose it in the browser player.
+
+## Licence
+
+[MIT](LICENSE)
