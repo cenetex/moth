@@ -1607,6 +1607,7 @@ uniform vec2 uRes;
 uniform float uT, uS, uOX, uCy, uScroll, uScrollX, uHue, uDanger;
 uniform vec3 uC;
 uniform vec2 uR;
+uniform vec2 uG;
 uniform vec4 uA[20];
 uniform vec4 uB[20];
 uniform vec3 uH[3];
@@ -1684,6 +1685,12 @@ void main(){
   float below = smoothstep(8., -30., rim);
   float swirl = fbm(dir * (7. + min(uC.z, 400.) * .03) + vec2(0., rim * .012 - uT * .35));
   col += vec3(.46, .03, .95) * smoothstep(190., 0., rim) * swirl * swirl * .55 * (1. - below);
+  // The ring at your highest score: the hole's gas, but teal, wider and dimmer.
+  if (uG.x > 0.) {
+    float gr = rC - uG.x + (fbm(dir * (3. + uG.x * .012) + uT * .1) - .5) * 60.;
+    float gs = fbm(dir * (6. + uG.x * .035) + vec2(gr * .014 - uT * .12, uT * .05));
+    col += vec3(.07, .5, .46) * (exp(-abs(gr) / 34.) * gs * gs * 1.3 + exp(-abs(gr) / 6.) * gs * .3) * uG.y;
+  }
   col = mix(col, vec3(.002, 0., .006), below);
   col += vec3(1.5, .0, .62) * exp(-abs(rim) / 13.) * (.4 + .6 * swirl) * (1. + uDanger);
   col += vec3(1., .3, .68) * exp(-abs(rim + 4.) / 3.) * .6;
@@ -1742,6 +1749,7 @@ void main(){
             "uScrollX",
             "uC",
             "uR",
+            "uG",
             "uDanger",
             "uA",
             "uB",
@@ -1840,6 +1848,7 @@ void main(){
           Math.cos(camRot * FARTURN),
           Math.sin(camRot * FARTURN),
         );
+        gl.uniform2f(u.uG, state === "play" ? ringR : 0, peak > best ? 1 : 0.6);
         gl.uniform1f(u.uDanger, danger);
         gl.uniform4fv(u.uA, A);
         gl.uniform4fv(u.uB, B);
@@ -1922,22 +1931,14 @@ void main(){
         if (state === "play" && high) {
           const to = Math.max(hz, hz + 250 + (high - score) * 10);
           ringR = ringR && !RM ? ringR + (to - ringR) * 0.06 : to;
-          const over = peak > best;
-          g.strokeStyle = over ? "#3dffa8" : "#ffd23f";
-          g.globalCompositeOperation = "lighter";
-          for (const [w, al] of [
-            [14, 0.06],
-            [6, 0.12],
-            [1.5, 0.7],
-          ]) {
-            g.globalAlpha = al;
-            g.lineWidth = w;
+          // The shader draws it as gas.
+          if (!glOn) {
+            g.strokeStyle = "rgba(60,190,175,.25)";
+            g.lineWidth = 14;
             g.beginPath();
             g.arc(0, 0, ringR, 0, TAU);
             g.stroke();
           }
-          g.globalCompositeOperation = "source-over";
-          g.globalAlpha = 1;
         }
         // Skim bands.
         if (state === "play") {
