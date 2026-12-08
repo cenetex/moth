@@ -296,6 +296,8 @@
         idN = 0,
         push = 0,
         camX = 0,
+        camRot = 0,
+        rotTo = 0,
         sign = null,
         signN = 0,
         signAt = 3,
@@ -685,7 +687,13 @@
           cx = dcos(th) * R,
           cy = dsin(th) * R,
           z = ZODIAC[(signAt0 + signN++) % 12],
-          pts = z.p.map((q) => [cx + q[0] * 0.85, cy + q[1] * 0.85]);
+          // Turned so the figure stands upright with the hole below it.
+          ct = dcos(th + HPI) * 0.85,
+          st = dsin(th + HPI) * 0.85,
+          pts = z.p.map((q) => [
+            cx + q[0] * ct - q[1] * st,
+            cy + q[0] * st + q[1] * ct,
+          ]);
         nodes = nodes.filter(
           (m) =>
             m === p.node ||
@@ -783,7 +791,7 @@
         acc = 0;
 
       // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
-      const SIM = 101;
+      const SIM = 102;
       const GHOST_COLS = ["#7fd4ff", "#ff9ad5", "#b6ff8a", "#c9a6ff"];
       let ghosting = false,
         ghosts = [],
@@ -976,7 +984,8 @@
         combo = 0;
         hops = 0;
         camX = 0;
-        camY = s0.y + 60;
+        camRot = rotTo = 0;
+        camY = s0.y + 5;
         deadT = 0;
         parts = [];
         pops = [];
@@ -1426,17 +1435,24 @@
             beep(70, 0.14, "sine", 0.16);
           }
         }
-        // The camera rests on the star and leans a little toward the hole.
+        // The camera rests on the star and keeps it near the middle.
         const on = p.node || p,
           od = far(on.x, on.y) || 1,
           ck = Math.min(1, dt * 5);
+        // The view turns to keep the hole below, but only on landing or falling, never while circling.
+        const face = sign && on.con === sign ? { x: sign.cx, y: sign.cy } : on;
+        if (p.node || p.fly > FLY) rotTo = -Math.atan2(face.y, face.x) - HPI;
+        let turn = (rotTo - camRot) % TAU;
+        if (turn > Math.PI) turn -= TAU;
+        if (turn < -Math.PI) turn += TAU;
+        camRot += turn * Math.min(1, dt * 4);
         // On a sign, the whole figure is framed.
         const fr = sign && on.con === sign ? 0.85 : 0;
         camX +=
-          ((on.x - (on.x / od) * 60) * (1 - fr) + (fr && sign.cx * fr) - camX) *
+          ((on.x - (on.x / od) * 5) * (1 - fr) + (fr && sign.cx * fr) - camX) *
           ck;
         camY +=
-          ((on.y - (on.y / od) * 60) * (1 - fr) + (fr && sign.cy * fr) - camY) *
+          ((on.y - (on.y / od) * 5) * (1 - fr) + (fr && sign.cy * fr) - camY) *
           ck;
         if (state !== "play") return;
         // The hole eats what reaches it. Each star adds the same small area, so it grows very slowly.
@@ -1504,6 +1520,7 @@ precision mediump float;
 uniform vec2 uRes;
 uniform float uT, uS, uOX, uCy, uScroll, uScrollX, uHue, uDanger;
 uniform vec3 uC;
+uniform vec2 uR;
 uniform vec4 uA[20];
 uniform vec4 uB[20];
 uniform vec3 uH[3];
@@ -1542,7 +1559,7 @@ void main(){
   }
   vec2 dC = w - uC.xy; float rC = length(dC) + .001; vec2 dir = dC / rC; float sn = sin(uT * .06), cs = cos(uT * .06); dir = mat2(cs, sn, -sn, cs) * dir;
   b -= dC / rC * (1800. / max(rC - uC.z + 40., 14.));
-  vec2 bp = vec2(b.x + uScrollX, b.y + uScroll);
+  vec2 bp = vec2(b.x * uR.x + b.y * uR.y, b.y * uR.x - b.x * uR.y) + vec2(uScrollX, uScroll);
   float n1 = fbm(bp * .006 + vec2(0., uT * .01)), n2 = fbm(bp * .013 + vec2(40., -uT * .015));
   vec3 col = vec3(.012, .014, .035);
   col += pal(uHue) * pow(n1, 3.) * .45 + pal(uHue + .1) * pow(n2, 4.) * .4;
@@ -1635,6 +1652,7 @@ void main(){
             "uHue",
             "uScrollX",
             "uC",
+            "uR",
             "uDanger",
             "uA",
             "uB",
@@ -1664,7 +1682,11 @@ void main(){
       initGL();
       function drawGL() {
         if (!gx) return false;
-        const { gl, u, A, B, Hh } = gx;
+        const { gl, u, A, B, Hh } = gx,
+          rc = Math.cos(camRot),
+          rs = Math.sin(camRot),
+          vx = (x, y) => (x - camX) * rc - (y - camY) * rs,
+          vy = (x, y) => (x - camX) * rs + (y - camY) * rc;
         gl.viewport(0, 0, glc.width, glc.height);
         A.fill(0);
         B.fill(0);
@@ -1682,8 +1704,8 @@ void main(){
               depth = Math.max(0, 1 - n.o / n.r),
               fade = n.type === "fade" && n.i > 0 ? Math.max(0, n.fade) : 1;
             const q = suck(n);
-            A[i * 4] = q[0] - camX;
-            A[i * 4 + 1] = q[1] - camY;
+            A[i * 4] = vx(q[0], q[1]);
+            A[i * 4 + 1] = vy(q[0], q[1]);
             A[i * 4 + 2] =
               (lit
                 ? Math.max(4, n.o * 0.5) * (1 + n.pulse * 0.2)
@@ -1709,8 +1731,8 @@ void main(){
           )
           .slice(0, 3)
           .forEach((h, i) => {
-            Hh[i * 3] = h.x - camX;
-            Hh[i * 3 + 1] = h.y - camY;
+            Hh[i * 3] = vx(h.x, h.y);
+            Hh[i * 3 + 1] = vy(h.x, h.y);
             Hh[i * 3 + 2] = h.r;
           });
         gl.uniform2f(u.uRes, glc.width, glc.height);
@@ -1721,12 +1743,18 @@ void main(){
         gl.uniform1f(u.uScroll, (camY * 0.3) % 8192);
         gl.uniform1f(u.uHue, hueCur / 360);
         gl.uniform1f(u.uScrollX, (camX * 0.3) % 8192);
-        gl.uniform3f(u.uC, -camX, -camY, hz);
+        gl.uniform3f(u.uC, vx(0, 0), vy(0, 0), hz);
+        gl.uniform2f(u.uR, rc, rs);
         gl.uniform1f(u.uDanger, danger);
         gl.uniform4fv(u.uA, A);
         gl.uniform4fv(u.uB, B);
         gl.uniform3fv(u.uH, Hh);
-        gl.uniform3f(u.uM, p.x - camX, p.y - camY, state === "dead" ? 0 : 1);
+        gl.uniform3f(
+          u.uM,
+          vx(p.x, p.y),
+          vy(p.x, p.y),
+          state === "dead" ? 0 : 1,
+        );
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         return true;
       }
@@ -1757,6 +1785,7 @@ void main(){
         g.save();
         g.translate(W / 2 + shX, H * 0.52 + shY);
         g.scale(S, S);
+        g.rotate(camRot);
         g.translate(-camX, -camY);
 
         drawGhosts();
@@ -1830,8 +1859,8 @@ void main(){
         g.globalAlpha = 1;
         for (const n of nodes) {
           if (
-            Math.abs(n.y - camY) > H / S / 2 + 120 ||
-            Math.abs(n.x - camX) > W / S / 2 + 120
+            Math.hypot(n.x - camX, n.y - camY) >
+            Math.hypot(W, H) / S / 2 + 120
           )
             continue;
           const nextN =
@@ -2046,14 +2075,20 @@ void main(){
         g.shadowBlur = 6;
         for (const q of pops) {
           g.globalAlpha = 1 - q.t;
+
+          g.save();
+          // Text is lifted above its star on screen, whichever way the sky is turned.
+          g.translate(q.x, q.y + 40);
+          g.rotate(-camRot);
           text(
             q.text,
-            q.x,
-            q.y - (1 - Math.pow(1 - q.t, 3)) * 40,
+            0,
+            -40 - (1 - Math.pow(1 - q.t, 3)) * 40,
             18 * Math.min(1, 0.5 + q.t / 0.3),
             q.col,
             800,
           );
+          g.restore();
         }
         g.shadowBlur = 0;
         g.globalAlpha = 1;
