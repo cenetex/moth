@@ -5,7 +5,7 @@
     <title>Moth</title>
     <meta
       name="claude:search"
-      content="Moth is a one-button arcade game on a single page. A moth circles a glowing lantern; tap or press space to leap along its path to the next lantern while darkness rises from below. Landing dead centre builds a combo. Higher up the lanterns drift, burn out or circle in pairs, and the sky changes colour. Dark night sky with warm amber lights; an endless one-tap high-score game. A Daily sky mode gives everyone the same lanterns each day, and the result can be copied as a short emoji line."
+      content="Moth is a one-button arcade game on a single page. A moth circles a star; tap or press space to leap along its path to the next star while a dark void rises from below. Landing dead centre builds a combo and makes the star burn hotter. Higher up there are dying embers, drifting stars, binary twins, pulsars and black holes that bend your flight. The sky is drawn by a shader with nebulae and gravitational lensing. A Daily sky mode gives everyone the same stars each day, with a copyable emoji result."
     />
     <meta name="moth:api" content="" />
     <meta
@@ -30,9 +30,17 @@
         cursor: pointer;
         outline: none;
       }
+      canvas {
+        position: fixed;
+        inset: 0;
+      }
+      #gl {
+        cursor: default;
+      }
     </style>
   </head>
   <body>
+    <canvas id="gl" aria-hidden="true"></canvas>
     <canvas
       id="c"
       tabindex="0"
@@ -271,12 +279,18 @@
       const rand = (a, b) => a + Math.random() * (b - a);
       const speed = () => Math.min(110 + hops * 3, 220);
 
+      const glc = document.getElementById("gl");
+      let GLS = 1,
+        gx = null;
       function resize() {
         dpr = Math.min(window.devicePixelRatio || 1, 2);
         W = innerWidth;
         H = innerHeight;
         cv.width = W * dpr;
         cv.height = H * dpr;
+        GLS = Math.min(dpr, 1.25);
+        glc.width = Math.round(W * GLS);
+        glc.height = Math.round(H * GLS);
         S = Math.min(W / 400, H / 640);
         OX = (W - 400 * S) / 2;
       }
@@ -308,19 +322,33 @@
         } catch (e) {}
       }
 
+      const ZONES = [
+        ["", 232, 0],
+        ["EMBER", 12, -3],
+        ["DRIFT", 190, 2],
+        ["TWINS", 282, 5],
+        ["PULSAR", 205, 7],
+        ["HORIZON", 262, -5],
+        ["DEEP SKY", 150, 9],
+      ];
+      const zoneOf = (i) => Math.min(6, Math.max(0, Math.floor((i - 1) / 10)));
+      const GM = 3.5e6;
+      let holes = [],
+        shX = 0,
+        shY = 0;
       function addNode() {
         const a = nodes[nodes.length - 1],
           i = a.i + 1,
           z = zoneOf(i);
         const d = Math.min(i, 40) / 40,
           roll = rnd(),
-          kinds = ["drift", "fade", "twin"];
+          kinds = ["fade", "drift", "twin", "pulsar"];
         const type =
-          z === 0 || roll > 0.7
+          z === 0 || z === 5 || roll > 0.7
             ? "plain"
-            : z < 4
+            : z < 5
               ? kinds[z - 1]
-              : kinds[Math.min(2, Math.floor((roll / 0.7) * 3))];
+              : kinds[Math.min(3, Math.floor((roll / 0.7) * 4))];
         let x;
         do {
           x = rr(90, 310);
@@ -328,6 +356,19 @@
         const y = a.by - rr(130, 170 + 40 * d),
           r = 46 - 18 * d + rr(-3, 3),
           gold = rnd() < 0.07 && i > 4;
+        // A black hole beside the path bends every leap that passes it.
+        if (rnd() < (z === 5 ? 0.6 : z > 5 ? 0.25 : 0)) {
+          const side = rnd() < 0.5 ? -1 : 1,
+            hy = (a.by + y) / 2,
+            hx = Math.min(
+              360,
+              Math.max(40, (a.bx + x) / 2 + side * rr(75, 115)),
+            );
+          const clear = (qx, qy, q) =>
+            (hx - qx) * (hx - qx) + (hy - qy) * (hy - qy) > (q + 70) * (q + 70);
+          if (clear(a.bx, a.by, a.r) && clear(x, y, r))
+            holes.push({ x: hx, y: hy, r: 15 });
+        }
         const mk = (o) => {
           const n = Object.assign(
             {
@@ -354,16 +395,40 @@
           mk({ r: r * 0.85, ph: ph + Math.PI, tw: 48 });
         } else if (type === "drift")
           mk({ amp: rr(25, 50), ph: rr(0, TAU), sp: rr(0.9, 1.5), gold });
+        else if (type === "pulsar") mk({ ph: rr(0, TAU), r0: r, gold });
         else mk({ gold });
       }
-      const ZONES = [
-        ["", 232, 0],
-        ["THE DRIFT", 190, 2],
-        ["THE EMBERS", 12, -3],
-        ["THE TWINS", 282, 5],
-        ["THE DEEP SKY", 150, 7],
-      ];
-      const zoneOf = (i) => Math.min(4, Math.max(0, Math.floor((i - 1) / 10)));
+      // Where a leap made now would go, bent by any black hole nearby.
+      function aimPath() {
+        const v = speed() * 2.5,
+          pts = [p.x, p.y];
+        let x = p.x,
+          y = p.y,
+          vx = -dsin(p.ang) * p.dir * v,
+          vy = dcos(p.ang) * p.dir * v,
+          len = 0,
+          near = false;
+        for (const h of holes)
+          if ((h.x - x) * (h.x - x) + (h.y - y) * (h.y - y) < 90000)
+            near = true;
+        for (let i = 0; i < 40 && len < (near ? 230 : 62); i++) {
+          for (const h of holes) {
+            const hx = h.x - x,
+              hy = h.y - y,
+              d2 = hx * hx + hy * hy;
+            if (d2 < 78400) {
+              const k = ((GM / Math.max(d2, 900)) * STEP) / Math.sqrt(d2);
+              vx += hx * k;
+              vy += hy * k;
+            }
+          }
+          x += vx * STEP;
+          y += vy * STEP;
+          len += Math.sqrt(vx * vx + vy * vy) * STEP;
+          if (len > 10) pts.push(x, y);
+        }
+        return pts.slice(2);
+      }
       let zone = 0,
         banner = 0,
         hueCur = 232,
@@ -392,6 +457,7 @@
           },
         ];
         zone = 0;
+        holes = [];
         banner = 0;
         runT = 0;
         stepN = 0;
@@ -625,6 +691,9 @@
             const a = runT * 0.9 + n.ph;
             n.x = n.bx + dcos(a) * n.tw;
             n.y = n.by + dsin(a) * n.tw;
+          } else if (n.type === "pulsar" && !n.seen) {
+            n.r = n.r0 * (1 + 0.28 * dsin(runT * 4 + n.ph));
+            n.o = n.ot = n.r;
           }
         }
         const damp = Math.pow(0.96, dt * 60);
@@ -659,7 +728,7 @@
               pops.push({
                 x: on.x,
                 y: on.y - on.r - 14,
-                text: "IT WENT OUT",
+                text: "BURNED OUT",
                 t: 0,
                 col: "#ff9a7a",
               });
@@ -669,6 +738,17 @@
           }
         } else {
           p.fly += dt;
+          for (const h of holes) {
+            const hx = h.x - p.x,
+              hy = h.y - p.y,
+              d2 = hx * hx + hy * hy;
+            if (d2 < h.r * h.r) return die("Fell past the horizon");
+            if (d2 < 78400) {
+              const k = ((GM / Math.max(d2, 900)) * dt) / Math.sqrt(d2);
+              p.vx += hx * k;
+              p.vy += hy * k;
+            }
+          }
           p.x += p.vx * dt;
           p.y += p.vy * dt;
           if (p.x < 6) {
@@ -720,6 +800,7 @@
         const ty = p.node ? p.node.y : p.y;
         camY += (ty - camY) * Math.min(1, dt * 5);
         while (nodes.length > 12 && nodes[0].y > tide + 300) nodes.shift();
+        while (holes.length && holes[0].y > tide + 300) holes.shift();
       }
 
       function text(s, x, y, size, col, weight = 600, align = "center") {
@@ -729,26 +810,250 @@
         g.fillText(s, x, y);
       }
 
+      // The sky is drawn by one fragment shader. Without WebGL the 2D drawing below is used.
+      const FRAG = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+uniform vec2 uRes;
+uniform float uT, uS, uOX, uCy, uScroll, uHue, uTide, uDanger;
+uniform vec4 uA[10];
+uniform vec4 uB[10];
+uniform vec3 uH[3];
+uniform vec3 uM;
+float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(h21(i), h21(i + vec2(1., 0.)), f.x), mix(h21(i + vec2(0., 1.)), h21(i + vec2(1., 1.)), f.x), f.y); }
+float fbm(vec2 p){ float a = .5, s = 0.; for (int i = 0; i < 4; i++) { s += a * vn(p); p = p * 2.03 + vec2(17., 9.); a *= .5; } return s; }
+// Colour of a black body at K kelvin: red dwarfs near 3000, blue giants above 10000.
+vec3 bb(float K){ float t = K / 100.; vec3 c;
+  c.r = t <= 66. ? 1. : clamp(1.2929362 * pow(t - 60., -.1332048), 0., 1.);
+  c.g = t <= 66. ? clamp(.3900816 * log(t) - .6318414, 0., 1.) : clamp(1.1298909 * pow(t - 60., -.0755148), 0., 1.);
+  c.b = t >= 66. ? 1. : (t <= 19. ? 0. : clamp(.5432068 * log(t - 10.) - 1.1962541, 0., 1.));
+  return c; }
+vec3 pal(float h){ return .5 + .5 * cos(6.2832 * (h - vec3(0., .33, .67))); }
+float field(vec2 p, float sc){ vec2 q = p / sc, i = floor(q), f = fract(q); float r = h21(i);
+  if (r < .7) return 0.;
+  vec2 c = vec2(h21(i + 3.1), h21(i + 7.7));
+  float d = length(f - c) * sc, tw = .6 + .4 * sin(uT * (1. + r * 3.) + r * 40.);
+  return tw * (r - .7) * 3.3 * smoothstep(1.7, 0., d); }
+void main(){
+  vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
+  vec2 w = vec2((px.x - uOX) / uS, (px.y - uCy) / uS);
+  vec2 b = w; float open = 1.; vec3 add = vec3(0.);
+  for (int i = 0; i < 3; i++) {
+    vec3 h = uH[i]; if (h.z <= 0.) continue;
+    vec2 d = w - h.xy; float r = length(d) + .001;
+    b -= d / r * (h.z * h.z * 3.2 / max(r, h.z * .6));
+    open *= smoothstep(h.z * .92, h.z * 1.08, r);
+    add += vec3(1., .86, .62) * .9 * exp(-abs(r - h.z * 1.45) / (h.z * .11));
+    vec2 e = vec2(d.x, d.y * 3.4); float er = length(e), an = atan(e.y, e.x);
+    float band = smoothstep(h.z * 1.7, h.z * 2.3, er) * smoothstep(h.z * 4.8, h.z * 3.1, er);
+    float dop = .5 + .5 * cos(an - .5);
+    float sw = .55 + .45 * vn(vec2(an * 3. - uT * 2.2, er * .2));
+    add += bb(3800. + 4200. * dop) * band * (.25 + dop) * sw * 1.2;
+  }
+  vec2 bp = vec2(b.x, b.y + uScroll);
+  float n1 = fbm(bp * .006 + vec2(0., uT * .01)), n2 = fbm(bp * .013 + vec2(40., -uT * .015));
+  vec3 col = vec3(.012, .014, .035);
+  col += pal(uHue) * pow(n1, 3.) * .45 + pal(uHue + .1) * pow(n2, 4.) * .4;
+  col += vec3(.9, .95, 1.) * (field(bp, 34.) + .6 * field(bp * 1.7 + 50., 34.));
+  col = col * open + add;
+  for (int i = 0; i < 10; i++) {
+    vec4 A = uA[i]; vec4 B = uB[i]; if (A.w <= 0.) continue;
+    vec2 d = w - A.xy; float r = length(d) + .001, R = A.z;
+    if (B.x > .5) {
+      vec3 c = pow(bb(B.y), vec3(1.7));
+      float disc = smoothstep(R, R - 1.5, r);
+      float mu = sqrt(max(0., 1. - r * r / (R * R)));
+      float gran = .82 + .36 * fbm(d * .4 + vec2(uT * .4, float(i) * 7.));
+      float rays = .72 + .28 * vn(vec2(atan(d.y, d.x) * 4., uT * .5 + float(i)));
+      vec3 s = c * (.5 + .8 * mu) * gran * disc * 1.05;
+      s += c * (R * R / (r * r + R * R * .6)) * .42 * rays * (1. - disc);
+      s += c * .05 * A.w / (r + A.w * .2);
+      col += s * B.w;
+    } else {
+      vec3 tint = B.z > 3.5 ? vec3(1., .8, .35) : B.z > 1.5 ? vec3(.5, .85, 1.) : B.z > .5 ? vec3(1., .5, .3) : vec3(.45, .55, 1.);
+      col = mix(col, vec3(.015, .02, .045), smoothstep(R, R - 1.5, r) * .9);
+      col += tint * .11 * A.w * A.w / (r * r + A.w * A.w * .5);
+      col += tint * .25 * smoothstep(1.6, 0., abs(r - R));
+      if (B.z > 1.5 && B.z < 2.5) {
+        float beam = pow(abs(cos(atan(d.y, d.x) + uT * 4.)), 48.);
+        col += vec3(.55, .85, 1.) * beam * exp(-r / (A.w * 2.4));
+      }
+    }
+  }
+  vec2 md = w - uM.xy;
+  col += vec3(1., .9, .6) * uM.z * 26. / (dot(md, md) + 42.);
+  float tl = uTide - 30. + sin(w.x * .03 + uT * 2.) * 8. + (fbm(vec2(w.x * .02, uT * .3)) - .5) * 26.;
+  float below = smoothstep(-8., 46., w.y - tl);
+  col = mix(col, vec3(.004, 0., .012), below);
+  col += vec3(.6, .22, 1.) * exp(-abs(w.y - tl) / 13.) * (.3 + .55 * fbm(vec2(w.x * .05, w.y * .05 - uT * .8))) * (1. + uDanger);
+  col += vec3(.35, .1, .55) * uDanger * .35 * smoothstep(-.2, 1., px.y / uRes.y);
+  vec2 q = px / uRes - .5;
+  col *= 1. - .55 * dot(q, q);
+  col = 1. - exp(-col * 1.7);
+  col += (h21(px + uT) - .5) / 255.;
+  gl_FragColor = vec4(col, 1.);
+}`;
+      function initGL() {
+        try {
+          const gl = glc.getContext("webgl", {
+            antialias: false,
+            alpha: false,
+          });
+          const sh = (type, src) => {
+            const s = gl.createShader(type);
+            gl.shaderSource(s, src);
+            gl.compileShader(s);
+            if (!gl.getShaderParameter(s, gl.COMPILE_STATUS))
+              throw new Error(gl.getShaderInfoLog(s));
+            return s;
+          };
+          const pr = gl.createProgram();
+          gl.attachShader(
+            pr,
+            sh(
+              gl.VERTEX_SHADER,
+              "attribute vec2 a;void main(){gl_Position=vec4(a,0.,1.);}",
+            ),
+          );
+          gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FRAG));
+          gl.linkProgram(pr);
+          if (!gl.getProgramParameter(pr, gl.LINK_STATUS))
+            throw new Error("link");
+          gl.useProgram(pr);
+          gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+          gl.bufferData(
+            gl.ARRAY_BUFFER,
+            new Float32Array([-1, -1, 3, -1, -1, 3]),
+            gl.STATIC_DRAW,
+          );
+          const loc = gl.getAttribLocation(pr, "a");
+          gl.enableVertexAttribArray(loc);
+          gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+          const u = {};
+          for (const k of [
+            "uRes",
+            "uT",
+            "uS",
+            "uOX",
+            "uCy",
+            "uScroll",
+            "uHue",
+            "uTide",
+            "uDanger",
+            "uA",
+            "uB",
+            "uH",
+            "uM",
+          ])
+            u[k] = gl.getUniformLocation(pr, k);
+          gx = {
+            gl,
+            u,
+            A: new Float32Array(40),
+            B: new Float32Array(40),
+            Hh: new Float32Array(9),
+            err: "",
+          };
+          glc.addEventListener("webglcontextlost", () => {
+            gx = null;
+            glc.style.display = "none";
+          });
+        } catch (e) {
+          gx = null;
+          glErr = String(e && e.message);
+          if (glc.style) glc.style.display = "none";
+        }
+      }
+      let glErr = "";
+      initGL();
+      function drawGL() {
+        if (!gx) return false;
+        const { gl, u, A, B, Hh } = gx;
+        gl.viewport(0, 0, glc.width, glc.height);
+        A.fill(0);
+        B.fill(0);
+        Hh.fill(0);
+        nodes
+          .filter((n) => !n.gone && Math.abs(n.y - camY) < 760)
+          .sort((a, b) => Math.abs(a.y - camY) - Math.abs(b.y - camY))
+          .slice(0, 10)
+          .forEach((n, i) => {
+            const lit = n.seen,
+              depth = Math.max(0, 1 - n.o / n.r),
+              fade = n.type === "fade" && n.i > 0 ? Math.max(0, n.fade) : 1;
+            A[i * 4] = n.x;
+            A[i * 4 + 1] = n.y - camY;
+            A[i * 4 + 2] = lit
+              ? Math.max(4, n.o * 0.5) * (1 + n.pulse * 0.2)
+              : n.r * 0.33;
+            A[i * 4 + 3] = n.r;
+            B[i * 4] = lit ? 1 : 0;
+            B[i * 4 + 1] = (2600 + depth * 14000) * (0.55 + 0.45 * fade);
+            B[i * 4 + 2] =
+              n.gold && !lit
+                ? 4
+                : n.type === "pulsar"
+                  ? 2
+                  : n.type === "fade"
+                    ? 1
+                    : 0;
+            B[i * 4 + 3] = 0.3 + 0.7 * fade;
+          });
+        holes
+          .filter((h) => Math.abs(h.y - camY) < 760)
+          .slice(0, 3)
+          .forEach((h, i) => {
+            Hh[i * 3] = h.x;
+            Hh[i * 3 + 1] = h.y - camY;
+            Hh[i * 3 + 2] = h.r;
+          });
+        gl.uniform2f(u.uRes, glc.width, glc.height);
+        gl.uniform1f(u.uT, time % 3600);
+        gl.uniform1f(u.uS, S * GLS);
+        gl.uniform1f(u.uOX, (OX + shX) * GLS);
+        gl.uniform1f(u.uCy, (H * 0.62 + shY) * GLS);
+        gl.uniform1f(u.uScroll, (camY * 0.3) % 8192);
+        gl.uniform1f(u.uHue, hueCur / 360);
+        gl.uniform1f(u.uTide, tide - camY);
+        gl.uniform1f(u.uDanger, danger);
+        gl.uniform4fv(u.uA, A);
+        gl.uniform4fv(u.uB, B);
+        gl.uniform3fv(u.uH, Hh);
+        gl.uniform3f(u.uM, p.x, p.y - camY, state === "dead" ? 0 : 1);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        return true;
+      }
+
       function draw() {
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
-        const hue = Math.round(hueCur);
-        const bg = g.createLinearGradient(0, 0, 0, H);
-        bg.addColorStop(0, `hsl(${hue},45%,7%)`);
-        bg.addColorStop(1, `hsl(${hue + 30},50%,13%)`);
-        g.fillStyle = bg;
-        g.fillRect(0, 0, W, H);
-        g.fillStyle = "#fff";
-        for (const st of stars) {
-          const y = (((st.y * H - camY * S * 0.25 * st.z) % H) + H) % H;
-          g.globalAlpha =
-            0.15 + 0.5 * st.z * (0.6 + 0.4 * Math.sin(time * 2 + st.x * 40));
-          g.fillRect(st.x * W, y, 1.5 * st.z + 0.5, 1.5 * st.z + 0.5);
+        shX = RM ? 0 : rand(-shake, shake);
+        shY = RM ? 0 : rand(-shake, shake);
+        const glOn = drawGL();
+        if (glOn) g.clearRect(0, 0, W, H);
+        else {
+          const hue = Math.round(hueCur);
+          const bg = g.createLinearGradient(0, 0, 0, H);
+          bg.addColorStop(0, `hsl(${hue},45%,7%)`);
+          bg.addColorStop(1, `hsl(${hue + 30},50%,13%)`);
+          g.fillStyle = bg;
+          g.fillRect(0, 0, W, H);
+          g.fillStyle = "#fff";
+          for (const st of stars) {
+            const y = (((st.y * H - camY * S * 0.25 * st.z) % H) + H) % H;
+            g.globalAlpha =
+              0.15 + 0.5 * st.z * (0.6 + 0.4 * Math.sin(time * 2 + st.x * 40));
+            g.fillRect(st.x * W, y, 1.5 * st.z + 0.5, 1.5 * st.z + 0.5);
+          }
         }
         g.globalAlpha = 1;
 
         g.save();
-        const sh = RM ? 0 : shake;
-        g.translate(OX + rand(-sh, sh), H * 0.62 + rand(-sh, sh));
+        g.translate(OX + shX, H * 0.62 + shY);
         g.scale(S, S);
         g.translate(0, -camY);
 
@@ -787,19 +1092,21 @@
           const lit = n.seen,
             R = n.o * (1 + n.pulse * 0.18),
             depth = 1 - n.o / n.r;
-          const G = n.r * (2.2 + depth * 1.2),
-            gl = g.createRadialGradient(n.x, n.y, 0, n.x, n.y, G);
-          gl.addColorStop(
-            0,
-            lit
-              ? `rgba(255,196,90,${0.42 + depth * 0.4})`
-              : "rgba(150,165,255,.16)",
-          );
-          gl.addColorStop(1, "rgba(0,0,0,0)");
-          g.fillStyle = gl;
-          g.beginPath();
-          g.arc(n.x, n.y, G, 0, TAU);
-          g.fill();
+          if (!glOn) {
+            const G = n.r * (2.2 + depth * 1.2),
+              gl = g.createRadialGradient(n.x, n.y, 0, n.x, n.y, G);
+            gl.addColorStop(
+              0,
+              lit
+                ? `rgba(255,196,90,${0.42 + depth * 0.4})`
+                : "rgba(150,165,255,.16)",
+            );
+            gl.addColorStop(1, "rgba(0,0,0,0)");
+            g.fillStyle = gl;
+            g.beginPath();
+            g.arc(n.x, n.y, G, 0, TAU);
+            g.fill();
+          }
           if (lit && depth > 0.05) {
             g.strokeStyle = "rgba(255,198,90,.18)";
             g.lineWidth = 1;
@@ -832,22 +1139,25 @@
           );
           g.stroke();
           g.setLineDash([]);
-          g.fillStyle = lit ? "rgba(255,214,120,.9)" : "rgba(210,220,255,.35)";
-          g.beginPath();
-          g.arc(n.x, n.y, lit ? Math.min(6, n.o * 0.4) : n.r * 0.35, 0, TAU);
-          g.fill();
+          if (!glOn) {
+            g.fillStyle = lit
+              ? "rgba(255,214,120,.9)"
+              : "rgba(210,220,255,.35)";
+            g.beginPath();
+            g.arc(n.x, n.y, lit ? Math.min(6, n.o * 0.4) : n.r * 0.35, 0, TAU);
+            g.fill();
+          }
         }
 
         if (state !== "dead") {
           if (p.node) {
-            const tx = -Math.sin(p.ang) * p.dir,
-              ty = Math.cos(p.ang) * p.dir;
-            g.strokeStyle = "rgba(255,255,255,.35)";
+            const path = aimPath();
+            g.strokeStyle = "rgba(255,255,255,.4)";
             g.lineWidth = 2;
             g.setLineDash([4, 6]);
             g.beginPath();
-            g.moveTo(p.x + tx * 10, p.y + ty * 10);
-            g.lineTo(p.x + tx * 60, p.y + ty * 60);
+            for (let i = 0; i < path.length; i += 2)
+              g.lineTo(path[i], path[i + 1]);
             g.stroke();
             g.setLineDash([]);
           }
@@ -896,26 +1206,28 @@
         }
         g.globalAlpha = 1;
 
-        const td = g.createLinearGradient(0, tide - 30, 0, tide + 160);
-        td.addColorStop(0, "rgba(20,4,40,0)");
-        td.addColorStop(0.2, "rgba(24,6,46,.85)");
-        td.addColorStop(1, "#05020c");
-        g.fillStyle = td;
-        const x0 = -OX / S - 40,
-          x1 = (W - OX) / S + 40;
-        g.beginPath();
-        g.moveTo(x0, tide + 3000);
-        g.lineTo(x0, tide);
-        for (let x = x0; x <= x1; x += 20)
-          g.lineTo(x, tide - 30 + Math.sin(x * 0.03 + time * 2) * 8);
-        g.lineTo(x1, tide + 3000);
-        g.fill();
-        g.strokeStyle = "rgba(200,120,255,.45)";
-        g.lineWidth = 2;
-        g.beginPath();
-        for (let x = -40; x <= 440; x += 20)
-          g.lineTo(x, tide - 24 + Math.sin(x * 0.03 + time * 2) * 8);
-        g.stroke();
+        if (!glOn) {
+          const td = g.createLinearGradient(0, tide - 30, 0, tide + 160);
+          td.addColorStop(0, "rgba(20,4,40,0)");
+          td.addColorStop(0.2, "rgba(24,6,46,.85)");
+          td.addColorStop(1, "#05020c");
+          g.fillStyle = td;
+          const x0 = -OX / S - 40,
+            x1 = (W - OX) / S + 40;
+          g.beginPath();
+          g.moveTo(x0, tide + 3000);
+          g.lineTo(x0, tide);
+          for (let x = x0; x <= x1; x += 20)
+            g.lineTo(x, tide - 30 + Math.sin(x * 0.03 + time * 2) * 8);
+          g.lineTo(x1, tide + 3000);
+          g.fill();
+          g.strokeStyle = "rgba(200,120,255,.45)";
+          g.lineWidth = 2;
+          g.beginPath();
+          for (let x = -40; x <= 440; x += 20)
+            g.lineTo(x, tide - 24 + Math.sin(x * 0.03 + time * 2) * 8);
+          g.stroke();
+        }
         g.restore();
         if (danger > 0) {
           const dg = g.createLinearGradient(0, H * 0.45, 0, H);
@@ -979,7 +1291,7 @@
         if (state === "ready") {
           text("MOTH", cx, H * 0.2, 56 * u, "#ffe9a0", 800);
           text(
-            "Tap to leap to the next light.",
+            "Tap to leap to the next star.",
             cx,
             H * 0.2 + 34 * u,
             17 * u,
@@ -987,7 +1299,7 @@
             500,
           );
           text(
-            "The deeper you hit, the tighter the ring.",
+            "The deeper you hit, the hotter it burns.",
             cx,
             H * 0.2 + 58 * u,
             15 * u,
@@ -996,7 +1308,7 @@
           );
           if (daily)
             text(
-              "Daily sky · " + DAY + " · the same lights for everyone",
+              "Daily sky · " + DAY + " · the same stars for everyone",
               cx,
               H * 0.2 + 84 * u,
               13 * u,
