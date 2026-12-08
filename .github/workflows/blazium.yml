@@ -1,0 +1,28 @@
+name: Blazium
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+permissions:
+  contents: read
+concurrency: blazium
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm run check
+      - run: npm run blazium
+      - name: Upload
+        working-directory: dist/blazium/phaser
+        env:
+          BLAZIUM_ACCESS_TOKEN: ${{ secrets.BLAZIUM_ACCESS_TOKEN }}
+          BLAZIUM_SECRET_KEY: ${{ secrets.BLAZIUM_SECRET_KEY }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          sed -i -e "s/^  version: .*/  version: $version/" -e "s/^  title: .*/  title: \"Moth $version\"/" -e "/^  description: /d" addfiles.yml
+          cat addfiles.yml
+          npx --yes @blazium-games/cli@0.1.35 addfiles --asset addfiles.yml
