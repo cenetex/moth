@@ -5,7 +5,7 @@
     <title>Moth</title>
     <meta
       name="claude:search"
-      content="Moth is a one-button arcade game on a single page. A moth circles a star; tap or press space to leap along its path to the next star while a dark void rises from below. Landing dead centre builds a combo and makes the star burn hotter. Higher up there are dying embers, drifting stars, binary twins, pulsars and black holes that bend your flight. The sky is drawn by a shader with nebulae and gravitational lensing. A Daily sky mode gives everyone the same stars each day, with a copyable emoji result."
+      content="Moth is a one-button arcade game on a single page. A moth circles a star; tap or press space to leap along its path to the next star while a dark void rises from below. Landing dead centre builds a combo and makes the star burn hotter. Higher up there are dying embers, drifting stars, binary twins, pulsars and black holes that bend your flight. The sky is drawn by a shader with nebulae and gravitational lensing. Everyone gets the same stars each day and can race the top scores."
     />
     <meta name="moth:api" content="" />
     <meta
@@ -128,12 +128,10 @@
         why = "";
       let best = 0,
         bestHops = 0,
-        daily = false,
+        daily = true,
         rnd = Math.random,
         log = [],
-        maxCombo = 0,
-        copyT = 0,
-        copyMsg = "";
+        maxCombo = 0;
       let DAY = new Date().toISOString().slice(0, 10);
       const store = (k, v) => {
         try {
@@ -151,7 +149,6 @@
         best = +store(k[0]) || 0;
         bestHops = +store(k[1]) || 0;
       }
-      daily = store("moth.mode") === "daily";
       loadBest();
       function seeded(str) {
         let a = 2166136261;
@@ -227,38 +224,6 @@
           });
       }
       const rr = (a, b) => a + rnd() * (b - a);
-      const PILL = { x: 12, y: 12, w: 164, h: 44 };
-      const inPill = (e) =>
-        e.clientX >= PILL.x &&
-        e.clientX <= PILL.x + PILL.w &&
-        e.clientY >= PILL.y &&
-        e.clientY <= PILL.y + PILL.h;
-      function toggleMode() {
-        daily = !daily;
-        setRivals();
-        store("moth.mode", daily ? "daily" : "free");
-        loadBest();
-        reset();
-        loadBoard();
-      }
-      function result() {
-        const icons = log
-          .slice(-12)
-          .map((c) => (c === "D" ? "🟡" : c === "C" ? "🟠" : "⚪"))
-          .join("");
-        return `Moth${daily ? " · daily " + DAY : ""}\n${score} points · ${hops} lights · best chain ×${maxCombo}\n${icons}`;
-      }
-      function copyResult() {
-        copyT = 2;
-        copyMsg = "Copied";
-        try {
-          navigator.clipboard.writeText(result()).catch(() => {
-            copyMsg = "Copy failed";
-          });
-        } catch (e) {
-          copyMsg = "Copy failed";
-        }
-      }
       const RM = !!(
         window.matchMedia &&
         matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -481,7 +446,7 @@
       function buildGhosts() {
         ghosts = [];
         if (!daily || !rivals.length) return;
-        const keep = [time, hueCur, copyT, boardMsg];
+        const keep = [time, hueCur, boardMsg];
         ghosting = true;
         rivals.forEach((r, ri) => {
           reset();
@@ -511,7 +476,7 @@
             });
         });
         ghosting = false;
-        [time, hueCur, copyT, boardMsg] = keep;
+        [time, hueCur, boardMsg] = keep;
       }
       const ghostAt = () => stepN - startStep - 1;
       function drawGhosts() {
@@ -831,16 +796,9 @@
         try {
           cv.focus({ preventScroll: true });
         } catch (x) {}
-        if (inPill(e) && state === "ready") return toggleMode();
-        if (inPill(e) && state === "dead") return;
         tap();
       });
-      cv.addEventListener("click", (e) => {
-        if (inPill(e) && state === "dead") copyResult();
-      });
       addEventListener("keydown", (e) => {
-        if (e.code === "KeyD" && state === "ready") toggleMode();
-        if (e.code === "KeyC" && state === "dead") copyResult();
         if ((e.code === "Space" || e.code === "Enter") && !e.repeat) {
           e.preventDefault();
           tap();
@@ -850,7 +808,6 @@
       function update(dt) {
         CATCH = Math.max(10, 20 - hops * 0.25) + (wide > 0 ? 22 : 0);
         time += dt;
-        copyT = Math.max(0, copyT - dt);
         scoreK = Math.max(0, scoreK - dt * 5);
         shake *= Math.pow(0.002, dt);
         banner = Math.max(0, banner - dt);
@@ -1465,7 +1422,6 @@ void main(){
         }
         if (state === "ready") drawTitle(cx, u);
         if (state === "dead") drawResults(cx, u);
-        if (state !== "play") drawPill();
       }
 
       // ---- screens: small helpers, then the HUD, title and results ----
@@ -1528,33 +1484,6 @@ void main(){
           }
           g.stroke();
         }
-      }
-      function drawPill() {
-        const label =
-          state === "ready"
-            ? daily
-              ? "Daily sky ⇄"
-              : "Free flight ⇄"
-            : copyT > 0
-              ? copyMsg
-              : "Copy result";
-        panel(
-          PILL.x,
-          PILL.y,
-          PILL.w,
-          PILL.h,
-          22,
-          "rgba(10,5,24,.55)",
-          daily ? "rgba(255,214,120,.7)" : "rgba(255,255,255,.35)",
-        );
-        text(
-          label,
-          PILL.x + PILL.w / 2,
-          PILL.y + 28,
-          15,
-          daily ? "#ffe08a" : "rgba(255,255,255,.9)",
-          600,
-        );
       }
       function drawHud(cx, u) {
         text(score, cx, 60 * u, 46 * u * (1 + 0.3 * scoreK), "#fff", 700);
