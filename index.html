@@ -366,32 +366,6 @@
           if (clear(a.bx, a.by, a.r) && clear(x, y, r))
             holes.push({ x: hx, y: hy, r: 15 });
         }
-        // A power-up sits just off the straight line, so taking it costs the centre hit.
-        if (i > 5 && rnd() < 0.17) {
-          const t = rr(0.4, 0.6),
-            side = rnd() < 0.5 ? -1 : 1,
-            off = rr(26, 40) * side,
-            lx = x - a.bx,
-            ly = y - a.by,
-            ll = Math.sqrt(lx * lx + ly * ly),
-            kr = rnd();
-          const kx = Math.min(
-              380,
-              Math.max(20, a.bx + lx * t - (ly / ll) * off),
-            ),
-            ky = a.by + ly * t + (lx / ll) * off;
-          if (
-            holes.every(
-              (h) => (h.x - kx) * (h.x - kx) + (h.y - ky) * (h.y - ky) > 4900,
-            )
-          )
-            picks.push({
-              x: kx,
-              y: ky,
-              kind: kr < 0.45 ? "bounce" : kr < 0.75 ? "wide" : "slow",
-              got: false,
-            });
-        }
         const mk = (o) => {
           const n = Object.assign(
             {
@@ -461,7 +435,7 @@
         acc = 0;
 
       // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
-      const SIM = 4;
+      const SIM = 5;
       const GHOST_COLS = ["#7fd4ff", "#ff9ad5", "#b6ff8a", "#c9a6ff"];
       let ghosting = false,
         ghosts = [],
@@ -681,6 +655,24 @@
         beep(240 + speed() * 0.4, 0.06, "triangle", 0.06);
       }
 
+      // A power-up, thrown out of the sun you reach by skipping one on the way.
+      function grant(kind, n) {
+        if (kind === "bounce") {
+          if (bounces) score += 3;
+          bounces = 1;
+        } else if (kind === "wide") wide = 3;
+        else slow = 4;
+        picks.push({ x: n.x, y: n.y, kind, t: 0 });
+        pops.push({
+          x: n.x,
+          y: n.y - n.r - 36,
+          text: POWER[kind][0],
+          t: 0,
+          col: POWER[kind][1],
+        });
+        beep(660, 0.12, "triangle", 0.1);
+        beep(990, 0.2, "sine", 0.08);
+      }
       function land(n, perfect, cr, dx, dy) {
         p.node = n;
         p.ang = datan2(dy, dx);
@@ -706,6 +698,7 @@
           maxCombo = Math.max(maxCombo, combo);
           log.push(deep ? "D" : perfect ? "C" : ".");
           const skip = p.from ? Math.max(0, n.i - p.from.i - 1) : 0;
+          if (skip > 0) grant(["bounce", "wide", "slow"][n.i % 3], n);
           const gain = 1 + combo + skip * 2;
           score += gain;
           scoreK = 1;
@@ -874,6 +867,7 @@
           q.vy *= damp;
         }
         pops = pops.filter((q) => (q.t += dt) < 1);
+        picks = picks.filter((k) => (k.t += dt) < 0.9);
         if (state === "dead") {
           deadT += dt;
           return;
@@ -921,39 +915,6 @@
           }
           p.x += p.vx * dt;
           p.y += p.vy * dt;
-          for (const k of picks) {
-            if (
-              k.got ||
-              (k.x - p.x) * (k.x - p.x) + (k.y - p.y) * (k.y - p.y) > 400
-            )
-              continue;
-            k.got = true;
-            if (k.kind === "bounce") {
-              if (bounces) score += 3;
-              bounces = 1;
-            } else if (k.kind === "wide") wide = 3;
-            else slow = 4;
-            pops.push({
-              x: k.x,
-              y: k.y - 16,
-              text: POWER[k.kind][0],
-              t: 0,
-              col: POWER[k.kind][1],
-            });
-            burst(k.x, k.y, 14, POWER[k.kind][1], 180);
-            beep(660, 0.12, "triangle", 0.1);
-            beep(990, 0.2, "sine", 0.08);
-          }
-          if (p.x < 6) {
-            p.x = 6;
-            p.vx = Math.abs(p.vx);
-            beep(180, 0.05, "square", 0.04);
-          }
-          if (p.x > 394) {
-            p.x = 394;
-            p.vx = -Math.abs(p.vx);
-            beep(180, 0.05, "square", 0.04);
-          }
           const v = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
           for (const n of nodes) {
             if (n.gone) continue;
@@ -1020,7 +981,6 @@
         camY += (ty - camY) * Math.min(1, dt * 5);
         while (nodes.length > 12 && nodes[0].y > tide + 300) nodes.shift();
         while (holes.length && holes[0].y > tide + 300) holes.shift();
-        while (picks.length && picks[0].y > tide + 300) picks.shift();
       }
 
       function text(s, x, y, size, col, weight = 600, align = "center") {
@@ -1519,10 +1479,11 @@ void main(){
         }
       }
       function drawPicks() {
-        for (const k of picks) {
-          if (k.got || Math.abs(k.y - camY) > 700) continue;
-          const col = POWER[k.kind][1],
-            y = k.y + Math.sin(time * 3 + k.x) * 3;
+        for (const o of picks) {
+          const col = POWER[o.kind][1],
+            a = eOut(clamp01(o.t / 0.9)),
+            y = o.y + (p.y - o.y) * a * a - Math.sin(a * Math.PI) * 46,
+            k = { x: o.x + (p.x - o.x) * a * a, kind: o.kind };
           g.strokeStyle = col;
           g.fillStyle = col;
           g.lineWidth = 2;
@@ -1788,6 +1749,13 @@ void main(){
             0.55,
           );
         drawBoardPanel(cx, H * 0.66, u, 3, t - 0.5);
+        line(
+          "Skip a star and the one you reach throws you a power-up.",
+          H * 0.95 - 26 * u,
+          13 * u,
+          "rgba(255,255,255,.6)",
+          0.6,
+        );
         g.globalAlpha = RM ? 0.85 : 0.6 + 0.3 * Math.sin(time * 4);
         text("tap to begin", cx, H * 0.95, 15 * u, "#fff", 500);
         g.globalAlpha = 1;
