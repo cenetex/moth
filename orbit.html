@@ -42,28 +42,286 @@
       const TAU = Math.PI * 2,
         HPI = Math.PI / 2,
         STEP = 1 / 60,
-        CATCH = 14,
+        CATCH = 17,
         HZ0 = 30,
         SKIM = 60,
         NEAR = 120,
-        FAR = 430;
-      const CON = [
-        "Lyra",
-        "Orion",
-        "Cygnus",
-        "Draco",
-        "Vela",
-        "Carina",
-        "Corvus",
-        "Aquila",
-        "Lupus",
-        "Hydra",
-        "Pavo",
-        "Ara",
-        "Crux",
-        "Auriga",
-        "Perseus",
-        "Cetus",
+        FAR = 960,
+        RIM = 1150;
+      // The zodiac. p: stars, from the real figures, north up. o: the order to light them. e: which stars join. f: filled parts.
+      const ZODIAC = [
+        {
+          name: "Aries",
+          o: [0, 1, 2, 3],
+          p: [
+            [-180, -50],
+            [10, -40],
+            [110, 30],
+            [130, 120],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [2, 3],
+          ],
+          f: [],
+        },
+        {
+          name: "Taurus",
+          o: [1, 0, 4, 2, 3, 5],
+          p: [
+            [-190, -130],
+            [-200, 20],
+            [-20, 30],
+            [70, 80],
+            [10, -60],
+            [150, 150],
+          ],
+          e: [
+            [0, 4],
+            [4, 3],
+            [3, 2],
+            [2, 1],
+            [3, 5],
+          ],
+          f: [[4, 3, 2]],
+        },
+        {
+          name: "Gemini",
+          o: [4, 2, 0, 1, 3, 5],
+          p: [
+            [-60, -170],
+            [-150, -100],
+            [30, -60],
+            [-50, -10],
+            [140, 40],
+            [60, 130],
+          ],
+          e: [
+            [0, 2],
+            [2, 4],
+            [1, 3],
+            [3, 5],
+            [0, 1],
+            [2, 3],
+          ],
+          f: [[0, 1, 3, 2]],
+        },
+        {
+          name: "Cancer",
+          o: [2, 1, 0, 3, 4],
+          p: [
+            [0, 10],
+            [10, -85],
+            [20, -185],
+            [-110, 110],
+            [110, 140],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [0, 3],
+            [0, 4],
+          ],
+          f: [],
+        },
+        {
+          name: "Leo",
+          o: [4, 3, 2, 1, 0, 7, 6, 5],
+          p: [
+            [140, 110],
+            [120, 10],
+            [60, -70],
+            [70, -170],
+            [155, -205],
+            [-110, -40],
+            [-200, 70],
+            [-90, 70],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [2, 3],
+            [3, 4],
+            [2, 5],
+            [5, 6],
+            [6, 7],
+            [7, 0],
+            [5, 7],
+          ],
+          f: [
+            [0, 1, 2, 5, 7],
+            [5, 6, 7],
+          ],
+        },
+        {
+          name: "Virgo",
+          o: [5, 2, 1, 0, 6, 3, 4],
+          p: [
+            [30, 170],
+            [40, 75],
+            [60, -20],
+            [-20, -70],
+            [-60, -150],
+            [190, -80],
+            [-90, 70],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [2, 3],
+            [3, 4],
+            [2, 5],
+            [3, 6],
+            [6, 0],
+          ],
+          f: [[0, 1, 2, 3, 6]],
+        },
+        {
+          name: "Libra",
+          o: [3, 0, 1, 2, 4],
+          p: [
+            [80, 20],
+            [-20, -110],
+            [-110, 0],
+            [70, 140],
+            [-130, 130],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [2, 0],
+            [2, 4],
+            [0, 3],
+          ],
+          f: [[0, 1, 2]],
+        },
+        {
+          name: "Scorpius",
+          o: [0, 1, 2, 3, 4, 5, 6, 7, 8],
+          p: [
+            [150, -180],
+            [170, -90],
+            [180, 10],
+            [60, -50],
+            [20, 40],
+            [-10, 130],
+            [-90, 190],
+            [-180, 150],
+            [-170, 55],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [1, 3],
+            [3, 4],
+            [4, 5],
+            [5, 6],
+            [6, 7],
+            [7, 8],
+          ],
+          f: [],
+        },
+        {
+          name: "Sagittarius",
+          o: [7, 6, 0, 1, 2, 3, 4, 5],
+          p: [
+            [-5, -20],
+            [45, -110],
+            [95, -10],
+            [180, 60],
+            [70, 120],
+            [-80, 110],
+            [-100, -40],
+            [-185, 50],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [0, 2],
+            [2, 3],
+            [3, 4],
+            [4, 2],
+            [4, 5],
+            [5, 0],
+            [0, 6],
+            [6, 7],
+            [7, 5],
+          ],
+          f: [
+            [0, 1, 2],
+            [2, 3, 4],
+            [0, 2, 4, 5],
+            [0, 6, 7, 5],
+          ],
+        },
+        {
+          name: "Capricornus",
+          o: [0, 1, 2, 3, 4, 5],
+          p: [
+            [180, -100],
+            [150, -5],
+            [40, 130],
+            [-70, 110],
+            [-180, -40],
+            [0, -40],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [2, 3],
+            [3, 4],
+            [4, 5],
+            [5, 0],
+          ],
+          f: [[0, 1, 2, 3, 4, 5]],
+        },
+        {
+          name: "Aquarius",
+          o: [0, 1, 6, 2, 3, 4, 5],
+          p: [
+            [200, 80],
+            [150, -30],
+            [40, -100],
+            [-55, -130],
+            [-100, 0],
+            [-60, 130],
+            [50, 30],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [2, 3],
+            [3, 4],
+            [4, 5],
+            [2, 6],
+          ],
+          f: [],
+        },
+        {
+          name: "Pisces",
+          o: [3, 2, 1, 0, 4, 5, 6, 7],
+          p: [
+            [-190, 150],
+            [-150, 20],
+            [-110, -90],
+            [-50, -180],
+            [-70, 110],
+            [50, 70],
+            [140, 20],
+            [190, -75],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [2, 3],
+            [0, 4],
+            [4, 5],
+            [5, 6],
+            [6, 7],
+          ],
+          f: [],
+        },
       ];
       const RM = !!(
         window.matchMedia &&
@@ -105,6 +363,8 @@
         conN = 0,
         conDone = 0,
         shellR = 0,
+        shellN = 0,
+        zod = 0,
         p = {},
         cam = { x: 0, y: 0 },
         score = 0,
@@ -132,39 +392,97 @@
         z: rand(0.25, 1),
       }));
       const speed = () => Math.min(120 + lights * 1.2, 190);
+      // Past the rim the sky bends back, so a miss swings home.
       // Pull toward the hole. It is weak while the hole is small and grows with it.
-      const pull = (d) => 420 * Math.min(1, (hz / d) * Math.sqrt(hz / d));
+      const pull = (d) =>
+        420 * Math.min(1, (hz / d) * Math.sqrt(hz / d)) +
+        Math.max(0, d - RIM) * 8;
       // Stars shrink as the horizon nears, so the inner ones are harder to hit and worth more.
       const sizeOf = (s) => s.r0 * (0.45 + 0.55 * clamp01((s.d - hz) / 160));
       // Score multiplier by height over the horizon: skimming the singularity, or far out.
       const multOf = (s) =>
-        s.d - hz < SKIM ? 3 : s.d - hz < NEAR || s.d - hz > FAR ? 2 : 1;
+        s.d - hz < SKIM ? 3 : s.d - hz < NEAR || s.d > FAR ? 2 : 1;
 
-      // Stars sit in rings round the hole, cut into constellations of five. They never move.
+      // The zodiac circles the hole: four signs close in and eight round them.
+      function segD(x, y, a, b) {
+        const dx = b.x - a.x,
+          dy = b.y - a.y,
+          t = clamp01(((x - a.x) * dx + (y - a.y) * dy) / (dx * dx + dy * dy));
+        return Math.hypot(x - a.x - dx * t, y - a.y - dy * t);
+      }
+      function addStar(x, y, con, k, r) {
+        const s = {
+          con,
+          k,
+          x,
+          y,
+          th: Math.atan2(y, x),
+          d: Math.hypot(x, y),
+          r0: r,
+          r,
+          o: r,
+          ot: r,
+          seen: false,
+          pulse: 0,
+        };
+        stars.push(s);
+        return s;
+      }
       function addShell() {
-        shellR += shellR ? 125 : 120;
-        const n = Math.max(5, Math.round((TAU * shellR) / 140 / 5) * 5),
-          off = rand(0, TAU);
+        const ring = shellN++,
+          n = ring ? 8 : 4,
+          R = ring ? 870 : 370,
+          made = [];
         for (let i = 0; i < n; i++) {
-          if (i % 5 === 0)
-            cons[conN++] = { n: 5, lit: 0, lost: 0, done: false };
-          const th = off + ((i + rand(-0.25, 0.25)) * TAU) / n,
-            d = shellR + rand(-38, 38),
-            r = rand(24, 30);
-          stars.push({
-            con: conN - 1,
-            k: i % 5,
-            th,
-            d,
-            x: Math.cos(th) * d,
-            y: Math.sin(th) * d,
-            r0: r,
-            r,
-            o: r,
-            ot: r,
-            seen: false,
-            pulse: 0,
-          });
+          const a = ((i + 0.5) * TAU) / n,
+            cx = Math.cos(a) * R,
+            cy = Math.sin(a) * R,
+            z = ZODIAC[(zod + conN) % 12],
+            c = {
+              z,
+              cx,
+              cy,
+              n: z.p.length,
+              lit: 0,
+              lost: 0,
+              done: false,
+              glow: 0,
+            };
+          c.pts = z.p.map((q, k) =>
+            addStar(cx + q[0], cy + q[1], conN, k, rand(23, 27)),
+          );
+          cons[conN++] = c;
+          made.push(c);
+        }
+        // Loose stars fill the gaps between the signs, clear of the figures.
+        const r0 = shellR,
+          r1 = R + 250;
+        shellR = r1;
+        const tries = ((r1 * r1 - r0 * r0) * Math.PI) / 2200;
+        for (let t = 0; t < tries; t++) {
+          const a = rand(0, TAU),
+            d = Math.sqrt(rand(Math.max(105, r0) ** 2, r1 * r1)),
+            x = Math.cos(a) * d,
+            y = Math.sin(a) * d;
+          if (
+            stars.some(
+              (s) =>
+                Math.abs(s.x - x) < 116 &&
+                Math.abs(s.y - y) < 116 &&
+                Math.hypot(s.x - x, s.y - y) < 116,
+            )
+          )
+            continue;
+          if (
+            made.some(
+              (c) =>
+                Math.abs(c.cx - x) < 300 &&
+                Math.abs(c.cy - y) < 300 &&
+                c.z.e.some((e) => segD(x, y, c.pts[e[0]], c.pts[e[1]]) < 66),
+            )
+          )
+            continue;
+          addStar(x, y, -1, 0, rand(19, 23));
         }
       }
       function reset() {
@@ -173,11 +491,15 @@
         conN = 0;
         conDone = 0;
         shellR = 0;
+        shellN = 0;
+        zod = Math.floor(rand(0, 12));
         hz = HZ0;
-        while (shellR < hz + 1000) addShell();
-        const s = stars[0];
+        addShell();
+        addShell();
+        const s = stars
+          .filter((m) => m.d > 100 && m.con < 0)
+          .sort((a, b) => a.d - b.d)[0];
         s.seen = true;
-        cons[0].lit = 1;
         score = 0;
         combo = 0;
         lights = 0;
@@ -200,7 +522,7 @@
           vx: 0,
           vy: 0,
           fly: 0,
-          con: 0,
+          con: s.con,
         };
         cam = { x: s.x * 0.5, y: s.y * 0.5 };
       }
@@ -231,9 +553,17 @@
         p.fly = 0;
         beep(240 + speed() * 0.4, 0.06, "triangle", 0.06);
       }
+      // The stars of a sign that may be lit now: either end to begin, then one at a time along it.
+      function need(c) {
+        const o = c.z.o;
+        if (c.done || c.lost) return [];
+        return c.lit
+          ? [c.dir > 0 ? o[c.lit] : o[c.n - 1 - c.lit]]
+          : [o[0], o[c.n - 1]];
+      }
       function land(n, cr, dx, dy) {
         p.node = n;
-        p.con = n.con;
+        if (n.con >= 0) p.con = n.con;
         p.ang = Math.atan2(dy, dx);
         p.dir = cr >= 0 ? 1 : -1;
         p.rad = Math.sqrt(dx * dx + dy * dy);
@@ -243,16 +573,41 @@
           deep = Math.abs(cr) < n.r * 0.2;
         n.pulse = 1;
         if (n.seen) return beep(300, 0.08, "sine", 0.05);
+        const c = cons[n.con];
+        if (c && !c.lost && !need(c).includes(n.k)) {
+          if (c.lit) {
+            // Out of order: the whole sign goes dark again.
+            c.lit = 0;
+            for (const s of c.pts) {
+              s.seen = false;
+              s.ot = s.r0;
+            }
+            combo = 0;
+            shake = 8;
+            pop(
+              n.x,
+              n.y - n.r - 14,
+              c.z.name.toUpperCase() + " RESTARTS",
+              "#ff9a9a",
+            );
+            beep(180, 0.3, "sawtooth", 0.07);
+          } else pop(n.x, n.y - n.r - 14, "START AT AN END", "#cfd6ff");
+          if (!need(c).includes(n.k)) return;
+        }
+        if (c && !c.lit) c.dir = n.k === c.z.o[0] ? 1 : -1;
         n.seen = true;
-        lights++;
+        n.ot = Math.max(5, Math.abs(cr));
+        const fresh = !n.paid;
+        n.paid = true;
+        if (fresh) lights++;
         combo = perfect ? combo + 1 : 0;
         const mult = multOf(n),
-          gain = (1 + combo) * mult;
+          gain = fresh ? (1 + combo) * mult : 0;
         score += gain;
         pop(
           n.x,
           n.y - n.r - 14,
-          (mult > 1 ? (n.d - hz > FAR ? "FAR ×" : "SKIM ×") + mult + " " : "") +
+          (mult > 1 ? (n.d > FAR ? "FAR ×" : "SKIM ×") + mult + " " : "") +
             (perfect ? (deep ? "DEEP +" : "CENTRE +") : "+") +
             gain,
           mult > 2
@@ -266,19 +621,22 @@
         burst(n.x, n.y, perfect ? 22 : 10, "#ffd76a", 200);
         beep(440 + Math.min(combo, 12) * 40, 0.16, "sine", 0.1);
         shake = perfect ? 5 : 2;
-        const c = cons[n.con];
-        if (++c.lit === c.n && !c.lost) {
+        if (c && ++c.lit === c.n && !c.lost) {
           // A whole constellation lit before the hole took any of it.
           c.done = true;
           conDone++;
-          const bonus = 5 + conDone;
+          const bonus = c.n + conDone * 2;
           score += bonus;
           hz = Math.max(HZ0 - 4, hz - 10);
           bounce = 1;
+          if (conDone === 12) {
+            score += 100;
+            pop(n.x, n.y - n.r - 70, "ALL TWELVE SIGNS +100", "#8affc1");
+          }
           pop(
             n.x,
             n.y - n.r - 44,
-            CON[n.con % CON.length].toUpperCase() + " COMPLETE +" + bonus,
+            c.z.name.toUpperCase() + " COMPLETE +" + bonus,
             "#9fd0ff",
           );
           beep(523, 0.25, "triangle", 0.09);
@@ -348,8 +706,7 @@
         }
         runT += dt;
         // The hole grows on its own, and a little more with every star it eats.
-        hz += (5 + Math.min(runT, 120) * 0.15) * dt;
-        while (shellR < hz + 1000) addShell();
+        hz += (2 + Math.min(runT, 120) * 0.05) * dt;
         for (const s of stars) {
           s.r = sizeOf(s);
           s.o += (Math.min(s.ot, s.r) - s.o) * Math.min(1, dt * 8);
@@ -357,10 +714,10 @@
         }
         for (const s of stars.filter((s) => s.d < hz + s.r * 0.4)) {
           stars.splice(stars.indexOf(s), 1);
-          hz += 50 / hz;
+          hz += 25 / hz;
           burst(s.x, s.y, 16, s.seen ? "#ffb347" : "#9fb0ff", 120);
           beep(90, 0.3, "triangle", 0.09);
-          if (!s.seen) {
+          if (!s.seen && s.con >= 0) {
             cons[s.con].lost++;
             if (Math.abs(s.x - p.x) < 260 && Math.abs(s.y - p.y) < 360)
               pop(s.x, s.y - 20, "STAR LOST", "#ff9a9a");
@@ -421,7 +778,7 @@
           beep(330, 0.3, "triangle", 0.14);
           beep(660, 0.35, "sine", 0.1);
         }
-        if (!p.node && p.fly > 4) return die("Lost in the dark");
+        if (!p.node && p.fly > 6) return die("Lost in the dark");
         danger = clamp01(1 - (d - hz - 30) / 150);
         hb -= dt;
         if (danger > 0.45 && hb <= 0) {
@@ -429,8 +786,13 @@
           beep(52, 0.22, "sine", 0.2);
         }
         const k = Math.min(1, dt * 5);
-        cam.x += (p.x - cam.x) * k;
-        cam.y += (p.y - cam.y) * k;
+        // The camera rests on the star, so it holds still while the moth circles.
+        const on = p.node || p;
+        cam.x += (on.x - cam.x) * k;
+        cam.y += (on.y - cam.y) * k;
+        for (const id in cons)
+          cons[id].glow +=
+            (cons[id].lit / cons[id].n - cons[id].glow) * Math.min(1, dt * 3);
         trail.push({ x: p.x, y: p.y });
         if (trail.length > 22) trail.shift();
       }
@@ -540,6 +902,79 @@
         g.scale(S, S);
         g.translate(-cam.x, -cam.y);
 
+        // The signs: soft glowing figures, brighter with each star lit. The hole swallows them.
+        g.lineJoin = g.lineCap = "round";
+        for (const id in cons) {
+          const c = cons[id];
+          if (
+            Math.abs(c.cx - cam.x) > vw + 260 ||
+            Math.abs(c.cy - cam.y) > vh + 260
+          )
+            continue;
+          const rgb = c.done
+              ? "255,214,130"
+              : c.lost
+                ? "190,90,120"
+                : "125,150,255",
+            k = c.done
+              ? 2.6 + (RM ? 0 : 0.3 * Math.sin(time * 2))
+              : c.lost
+                ? 0.6
+                : 1 + c.glow;
+          g.beginPath();
+          for (const f of c.z.f) {
+            f.forEach((q, j) =>
+              j
+                ? g.lineTo(c.pts[q].x, c.pts[q].y)
+                : g.moveTo(c.pts[q].x, c.pts[q].y),
+            );
+            g.closePath();
+          }
+          g.fillStyle = `rgba(${rgb},${0.09 * k})`;
+          g.fill();
+          g.beginPath();
+          for (const e of c.z.e) {
+            g.moveTo(c.pts[e[0]].x, c.pts[e[0]].y);
+            g.lineTo(c.pts[e[1]].x, c.pts[e[1]].y);
+          }
+          for (const [w, al] of [
+            [78, 0.035],
+            [58, 0.045],
+            [40, 0.055],
+            [24, 0.06],
+          ]) {
+            g.strokeStyle = `rgba(${rgb},${al * k})`;
+            g.lineWidth = w;
+            g.stroke();
+          }
+          // The parts already lit burn gold.
+          g.beginPath();
+          for (const e of c.z.e) {
+            if (!c.pts[e[0]].seen || !c.pts[e[1]].seen) continue;
+            g.moveTo(c.pts[e[0]].x, c.pts[e[0]].y);
+            g.lineTo(c.pts[e[1]].x, c.pts[e[1]].y);
+          }
+          for (const w of [40, 24, 12]) {
+            g.strokeStyle = "rgba(255,205,110,.13)";
+            g.lineWidth = w;
+            g.stroke();
+          }
+          if (state === "play") {
+            spaced("0.3em");
+            text(
+              c.z.name.toUpperCase(),
+              c.cx,
+              c.cy + 235,
+              13,
+              `rgba(${rgb},.6)`,
+              700,
+            );
+            spaced("0px");
+          }
+        }
+        g.lineCap = "butt";
+        g.lineJoin = "miter";
+
         // Accretion glow: bands of light racing round just above the horizon.
         g.globalCompositeOperation = "lighter";
         for (let i = 0; i < 22; i++) {
@@ -615,59 +1050,26 @@
         const bands = [
           [hz + SKIM, "255,154,213", "×3"],
           [hz + NEAR, "138,255,193", "×2"],
+          [FAR, "138,255,193", "×2"],
+          [RIM, "190,200,255", ""],
         ];
         for (const [r, col] of bands) {
           g.strokeStyle = `rgba(${col},.3)`;
           g.beginPath();
-          g.arc(0, 0, r, camTh - win, camTh + win);
+          g.arc(0, 0, r, 0, TAU);
           g.stroke();
         }
         g.setLineDash([]);
 
-        // Constellation lines between neighbours of the same figure.
         const vis = stars.filter(
-            (n) =>
-              Math.abs(n.x - cam.x) < vw + 200 &&
-              Math.abs(n.y - cam.y) < vh + 200,
-          ),
-          byCon = {};
-        for (const s of vis) (byCon[s.con] = byCon[s.con] || []).push(s);
-        for (const id in byCon) {
-          const list = byCon[id].sort((a, b) => a.k - b.k),
-            c = cons[id];
-          for (let j = 1; j < list.length; j++) {
-            const a = list[j - 1],
-              b = list[j];
-            if (b.k !== a.k + 1) continue;
-            const lit = a.seen && b.seen,
-              dx = b.x - a.x,
-              dy = b.y - a.y,
-              d = Math.sqrt(dx * dx + dy * dy) || 1,
-              ra = (a.seen ? a.o : a.r) + 6,
-              rb = (b.seen ? b.o : b.r) + 6;
-            if (d < ra + rb) continue;
-            g.strokeStyle = c.done
-              ? "#9fd0ff"
-              : lit
-                ? "#ffd98a"
-                : c.lost
-                  ? "#ff9a9a"
-                  : "#cfd6ff";
-            g.globalAlpha = c.done ? 0.7 : lit ? 0.6 : c.lost ? 0.12 : 0.24;
-            g.lineWidth = c.done ? 2 : 1.4;
-            if (!lit) g.setLineDash([3, 7]);
-            g.beginPath();
-            g.moveTo(a.x + (dx / d) * ra, a.y + (dy / d) * ra);
-            g.lineTo(b.x - (dx / d) * rb, b.y - (dy / d) * rb);
-            g.stroke();
-            g.setLineDash([]);
-          }
-        }
-        g.globalAlpha = 1;
-
+          (n) =>
+            Math.abs(n.x - cam.x) < vw + 60 && Math.abs(n.y - cam.y) < vh + 60,
+        );
         for (const n of vis) {
           const lit = n.seen,
-            done = cons[n.con].done,
+            done = n.con >= 0 && cons[n.con].done,
+            loose = n.con < 0,
+            next = !loose && !lit && need(cons[n.con]).includes(n.k),
             R = (lit ? n.o : n.r) * (1 + n.pulse * 0.18),
             // Tides: a star stretches toward the hole as the horizon nears.
             near = clamp01(1 - (n.d - hz) / 110);
@@ -699,11 +1101,32 @@
             g.stroke();
             g.globalAlpha = 1;
           }
+          if (next) {
+            const on = cons[n.con].lit,
+              br = n.r + 9 + (RM ? 0 : 3 * Math.sin(time * 5));
+            g.strokeStyle = on ? "#8affc1" : "rgba(159,208,255,.8)";
+            g.lineWidth = on ? 3 : 1.5;
+            for (let q = 0; q < 4; q++) {
+              g.beginPath();
+              g.arc(
+                0,
+                0,
+                br,
+                q * HPI + time * 0.8 - 0.35,
+                q * HPI + time * 0.8 + 0.35,
+              );
+              g.stroke();
+            }
+          }
           g.strokeStyle = lit
             ? done
-              ? "#9fd0ff"
+              ? "#ffe9a0"
               : "#ffc65a"
-            : "rgba(214,222,255,.85)";
+            : next
+              ? "rgba(235,242,255,1)"
+              : loose
+                ? "rgba(170,180,225,.45)"
+                : "rgba(205,214,250,.7)";
           g.globalAlpha = 0.16;
           g.lineWidth = 8;
           g.beginPath();
@@ -751,7 +1174,7 @@
           }
           g.globalCompositeOperation = "source-over";
           g.lineCap = "butt";
-          g.globalAlpha = p.node ? 1 : Math.max(0.2, 1 - (p.fly - 3) / 1);
+          g.globalAlpha = p.node ? 1 : Math.max(0.2, 1 - (p.fly - 4.5) / 1.5);
           drawMoth(
             p.x,
             p.y,
@@ -839,30 +1262,31 @@
           if (combo > 0)
             text("centre ×" + combo, cx, 84 * u, 14 * u, "#ffe08a", 700);
           const c = cons[p.con];
-          spaced("0.16em");
-          text(
-            CON[p.con % CON.length].toUpperCase(),
-            16 * u,
-            30 * u,
-            11 * u,
-            c.lost ? "#ff9a9a" : "#9fd0ff",
-            700,
-            "left",
-          );
-          spaced("0px");
-          for (let k = 0; k < 5; k++) {
-            const s = stars.find((m) => m.con === p.con && m.k === k);
-            g.beginPath();
-            g.arc(21 * u + k * 13 * u, 44 * u, 4 * u, 0, TAU);
-            if (s && s.seen) {
-              g.fillStyle = "#ffd98a";
-              g.fill();
-            } else {
-              g.strokeStyle = s
-                ? "rgba(207,214,255,.6)"
-                : "rgba(255,120,120,.8)";
-              g.lineWidth = 1.5;
-              g.stroke();
+          if (c) {
+            spaced("0.16em");
+            text(
+              c.z.name.toUpperCase(),
+              16 * u,
+              30 * u,
+              11 * u,
+              c.lost ? "#ff9a9a" : "#9fd0ff",
+              700,
+              "left",
+            );
+            spaced("0px");
+            for (let k = 0; k < c.n; k++) {
+              g.beginPath();
+              g.arc(21 * u + k * 13 * u, 44 * u, 4 * u, 0, TAU);
+              if (k < c.lit) {
+                g.fillStyle = "#ffd98a";
+                g.fill();
+              } else {
+                g.strokeStyle = !c.lost
+                  ? "rgba(207,214,255,.6)"
+                  : "rgba(255,120,120,.8)";
+                g.lineWidth = 1.5;
+                g.stroke();
+              }
             }
           }
           if (bounce)
@@ -932,7 +1356,7 @@
             500,
           );
           text(
-            "Light a whole constellation first · skim the horizon for more",
+            "Light each sign in order, from either end · skim the horizon for more",
             cx,
             H * 0.82 + 42 * u,
             12 * u,
@@ -956,7 +1380,7 @@
           );
           text(why, cx, H * 0.3 + 34 * u, 15 * u, "rgba(255,255,255,.75)", 500);
           text(
-            `${lights} lights · ${conDone} constellations · best ${best}`,
+            `${lights} lights · ${conDone} of 12 signs · best ${best}`,
             cx,
             H * 0.3 + 58 * u,
             13 * u,
