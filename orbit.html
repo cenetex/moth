@@ -607,14 +607,15 @@
         0.5 + 0.5 * Math.max(0, Math.min(1, (d - hz) / 130));
       const POWER = {
         bounce: ["BOUNCE", "#3dffa8"],
-        wide: ["WIDE CATCH", "#2fe6ff"],
-        slow: ["SLOW TIME", "#b98cff"],
+        comet: ["COMET", "#3dffa8"],
+        slow: ["SLOW TIME", "#3dffa8"],
       };
       let picks = [],
         bounces = 0,
-        wide = 0,
+        comet = 0,
+        powN = 0,
+        timeK = 1,
         slow = 0,
-        wallHit = 0,
         gift = -12;
       let holes = [],
         shX = 0,
@@ -666,7 +667,8 @@
             r = 46 - 18 * d + rr(-3, 3),
             roll = rnd(),
             gold = rnd() < 0.05 && hops > 3,
-            ph = rr(0, TAU);
+            ph = rr(0, TAU),
+            pw = rnd();
           if (!clearOf(x, y, 120)) continue;
           const type =
             z === 0 || z === 5 || roll > 0.6
@@ -690,7 +692,22 @@
               gold,
             });
           else if (type === "pulsar") mkNode(x, y, r, { type, ph, gold });
-          else mkNode(x, y, r, { type, gold });
+          else {
+            const n = mkNode(x, y, r, { type, gold });
+            // Now and then a plain star ahead of the moth holds a power-up in its heart.
+            if (
+              type === "plain" &&
+              !gold &&
+              pw < 0.3 &&
+              hops >= 4 &&
+              hops - gift >= 9 &&
+              x * p.x + y * p.y > 0.88 * far(x, y) * far(p.x, p.y) &&
+              !nodes.some(
+                (m) => m.power && !m.seen && far(m.x - p.x, m.y - p.y) < 1000,
+              )
+            )
+              n.power = ["comet", "slow", "bounce"][powN++ % 3];
+          }
         }
       }
       // A zodiac sign drifts in ahead of the moth. It falls as one piece, so it keeps its shape.
@@ -795,6 +812,63 @@
         }
         return pts.slice(2);
       }
+      // Where a bounce would throw the moth: the way to the first thing in its path, and away from it.
+      function bouncePath() {
+        const v = speed() * 2.5;
+        let x = p.x,
+          y = p.y,
+          vx = p.node ? -dsin(p.ang) * p.dir * v : p.vx,
+          vy = p.node ? dcos(p.ang) * p.dir * v : p.vy,
+          hit = -1;
+        const pts = [],
+          skip = p.node || (p.left ? null : p.from);
+        for (let i = 0, t = p.node ? 0 : p.fly; i < 90; i++) {
+          if (hit < 0) {
+            t += STEP;
+            if (t > FLY) return null;
+          } else if (i > hit + 22) break;
+          for (const h of holes) {
+            const hx = h.x - x,
+              hy = h.y - y,
+              d2 = hx * hx + hy * hy;
+            if (d2 < 78400) {
+              const k = ((GM / Math.max(d2, 900)) * STEP) / Math.sqrt(d2);
+              vx += hx * k;
+              vy += hy * k;
+            }
+          }
+          x += vx * STEP;
+          y += vy * STEP;
+          pts.push([x, y]);
+          if (hit >= 0) continue;
+          let o = null;
+          if (far(x, y) < hz + 6) o = { x: 0, y: 0 };
+          else
+            o =
+              holes.find((h) => far(h.x - x, h.y - y) < h.r) ||
+              nodes.find(
+                (n) =>
+                  !n.gone &&
+                  n !== skip &&
+                  far(n.x - x, n.y - y) <=
+                    n.r + (n.con ? Math.min(CATCH, 9) : CATCH),
+              );
+          if (!o) continue;
+          hit = i;
+          const d = far(x - o.x, y - o.y) || 1,
+            ux = (x - o.x) / d,
+            uy = (y - o.y) / d,
+            k = vx * ux + vy * uy;
+          if (o.x === 0 && o.y === 0) {
+            vx = ux * v;
+            vy = uy * v;
+          } else if (k < 0) {
+            vx -= 2 * k * ux;
+            vy -= 2 * k * uy;
+          }
+        }
+        return hit < 0 ? null : { pts, hit };
+      }
       let zone = 0,
         banner = 0,
         hueCur = 232,
@@ -804,7 +878,7 @@
         acc = 0;
 
       // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
-      const SIM = 102;
+      const SIM = 103;
       const GHOST_COLS = ["#8fb8ff", "#a99bff", "#9aa6d8", "#c3a8e0"];
       let ghosting = false,
         ghosts = [],
@@ -958,8 +1032,10 @@
         zone = 0;
         holes = [];
         picks = [];
-        bounces = 0;
-        wide = 0;
+        bounces = 1;
+        comet = 0;
+        powN = 0;
+        timeK = 1;
         slow = 0;
         gift = -12;
         banner = 0;
@@ -1036,23 +1112,25 @@
         p.vy = dcos(p.ang) * p.dir * v;
         p.from = p.node;
         p.node = null;
-        p.lx = p.x;
+        p.ric = false;
+        p.comet = comet ? 2 : 0;
+        comet = 0;
         p.fly = 0;
         p.left = false;
         beep(240 + speed() * 0.4, 0.06, "triangle", 0.06);
       }
 
-      // A power-up, thrown out of the sun you reach by skipping one on the way.
+      // A power-up, thrown out of a star when the moth flies through its glowing heart.
       function grant(kind, n) {
-        if (kind === "bounce") {
-          bounces = 1;
-        } else if (kind === "wide") wide = 3;
+        if (kind === "bounce") bounces = Math.min(2, bounces + 1);
+        else if (kind === "comet") comet = 1;
         else slow = 4;
         picks.push({ x: n.x, y: n.y, kind, t: 0 });
         pops.push({
           x: n.x,
-          y: n.y - n.r - 36,
-          text: POWER[kind][0],
+          y: n.y,
+          up: n.r + 40,
+          text: POWER[kind][0] + (kind === "bounce" ? " · TAP IN FLIGHT" : ""),
           t: 0,
           col: POWER[kind][1],
         });
@@ -1071,10 +1149,11 @@
         const bonus = c.n + signsDone * 2;
         score += bonus;
         push += 90;
-        bounces = 1;
+        bounces = Math.min(2, bounces + 1);
         pops.push({
           x: n.x,
-          y: n.y - n.r - 62,
+          y: n.y,
+          up: n.r + 66,
           text: c.z.name.toUpperCase() + " COMPLETE +" + bonus,
           t: 0,
           col: "#6fe9ff",
@@ -1104,7 +1183,8 @@
             shake = 8;
             pops.push({
               x: n.x,
-              y: n.y - n.r - 14,
+              y: n.y,
+              up: n.r + 14,
               text: c.z.name.toUpperCase() + " RESTARTS",
               t: 0,
               col: "#ff5c8a",
@@ -1121,7 +1201,6 @@
           n.paid = true;
           if (ok) lightSign(n);
           hops++;
-          if (wide > 0) wide--;
           if (slow > 0) slow--;
           if (zoneOf(hops) > zone) {
             zone = zoneOf(hops);
@@ -1134,11 +1213,10 @@
           maxCombo = Math.max(maxCombo, combo);
           log.push(deep ? "D" : perfect ? "C" : ".");
           // A long leap past nearer stars counts as a skip.
-          const skip =
-            p.lx !== undefined && p.fly * speed() * 2.5 > 330 ? 1 : 0;
-          if (skip > 0 && hops - gift >= 12) {
-            gift = hops;
-            grant(["bounce", "wide", "slow"][Math.floor(hops / 3) % 3], n);
+          const skip = p.fly <= FLY && p.fly * speed() * 2.5 > 330 ? 1 : 0;
+          if (n.power) {
+            gift = perfect ? hops : hops - 4;
+            if (perfect) grant(n.power, n);
           }
           const gap = far(n.x, n.y) - hz,
             mult = gap < 60 ? 3 : gap < 115 ? 2 : 1,
@@ -1150,7 +1228,8 @@
             push += 140;
             pops.push({
               x: n.x,
-              y: n.y - n.r - 62,
+              y: n.y,
+              up: n.r + 66,
               text: "THE HOLE FALLS BACK",
               t: 0,
               col: "#ffe14a",
@@ -1159,7 +1238,8 @@
           }
           pops.push({
             x: n.x,
-            y: n.y - n.r - 14,
+            y: n.y,
+            up: n.r + 14,
             text:
               (mult > 1 ? "SKIM ×" + mult + " " : "") +
               (skip
@@ -1196,7 +1276,8 @@
             if (!newBest && best > 0)
               pops.push({
                 x: n.x,
-                y: n.y - n.r - 40,
+                y: n.y,
+                up: n.r + 40,
                 text: "NEW BEST",
                 t: 0,
                 col: "#3dffa8",
@@ -1204,6 +1285,42 @@
             newBest = true;
           }
         } else beep(196, 0.1, "sine", 0.07);
+      }
+
+      // Touch a star and fly on. A sign star out of turn is left as it is.
+      function brush(n, cr, dx, dy) {
+        if (!n.seen && (!n.con || need(n.con).includes(n.k)))
+          land(n, true, cr, dx, dy);
+        p.node = null;
+        p.from = n;
+        p.left = false;
+        p.fly = 0;
+      }
+      // Spend a bounce: off the surface whose normal is (ux, uy).
+      function bounceOff(ux, uy, v) {
+        bounces--;
+        p.ric = false;
+        const k = p.vx * ux + p.vy * uy;
+        if (k < 0) {
+          p.vx -= 2 * k * ux;
+          p.vy -= 2 * k * uy;
+        }
+        const q = Math.sqrt(p.vx * p.vx + p.vy * p.vy) || 1;
+        p.vx *= v / q;
+        p.vy *= v / q;
+        p.fly = 0;
+        shake = 12;
+        pops.push({
+          x: p.x,
+          y: p.y,
+          up: 24,
+          text: "BOUNCE",
+          t: 0,
+          col: POWER.bounce[1],
+        });
+        burst(p.x, p.y, 30, POWER.bounce[1], 300);
+        beep(330, 0.3, "triangle", 0.14);
+        beep(660, 0.35, "sine", 0.1);
       }
 
       function die(reason) {
@@ -1248,6 +1365,7 @@
           startStep = stepN;
         }
         if (p.node) launch();
+        else if (bounces && state === "play") p.ric = true;
         else buf = 0.12;
       }
       function wake() {
@@ -1282,7 +1400,10 @@
       }
 
       function update(dt) {
-        CATCH = Math.max(10, 20 - hops * 0.25) + (wide > 0 ? 22 : 0);
+        const real = dt;
+        timeK += ((slow > 0 ? 0.6 : 1) - timeK) * Math.min(1, dt * 6);
+        dt *= timeK;
+        CATCH = Math.max(10, 20 - hops * 0.25);
         time += dt;
         scoreK = Math.max(0, scoreK - dt * 5);
         shake *= Math.pow(0.002, dt);
@@ -1333,7 +1454,6 @@
         }
         pops = pops.filter((q) => (q.t += dt) < 1);
         picks = picks.filter((k) => (k.t += dt) < 0.9);
-        wallHit = Math.max(0, wallHit - dt * 3);
         if (state === "dead") {
           deadT += dt;
           return;
@@ -1346,8 +1466,7 @@
 
         if (p.node) {
           p.rad += (p.node.ot - p.rad) * Math.min(1, dt * 9);
-          p.ang +=
-            p.dir * Math.min(speed() / p.rad, 4.5) * (slow > 0 ? 0.55 : 1) * dt;
+          p.ang += p.dir * Math.min(speed() / p.rad, 4.5) * dt;
           p.x = p.node.x + dcos(p.ang) * p.rad;
           p.y = p.node.y + dsin(p.ang) * p.rad;
           const on = p.node;
@@ -1357,7 +1476,8 @@
               on.gone = true;
               pops.push({
                 x: on.x,
-                y: on.y - on.r - 14,
+                y: on.y,
+                up: on.r + 14,
                 text: "BURNED OUT",
                 t: 0,
                 col: "#ff5c8a",
@@ -1372,7 +1492,14 @@
             const hx = h.x - p.x,
               hy = h.y - p.y,
               d2 = hx * hx + hy * hy;
-            if (d2 < h.r * h.r) return die("Fell past the horizon");
+            if (d2 < h.r * h.r) {
+              if (!bounces) return die("Fell past the horizon");
+              const d = Math.sqrt(d2) || 1;
+              bounceOff(-hx / d, -hy / d, Math.sqrt(p.vx * p.vx + p.vy * p.vy));
+              p.x = h.x - (hx / d) * (h.r + 2);
+              p.y = h.y - (hy / d) * (h.r + 2);
+              continue;
+            }
             if (d2 < 78400) {
               const k = ((GM / Math.max(d2, 900)) * dt) / Math.sqrt(d2);
               p.vx += hx * k;
@@ -1385,6 +1512,7 @@
               pullK = Math.min(1, Math.min(4, (p.fly - FLY) * 5) * dt);
             if (p.fly - dt <= FLY) {
               combo = 0;
+              p.comet = 0;
               beep(300, 0.5, "sine", 0.06);
               beep(150, 0.7, "triangle", 0.06);
             }
@@ -1406,7 +1534,16 @@
             }
             if (dx * dx + dy * dy <= (n.r + cat) * (n.r + cat)) {
               const cr = (dx * p.vy - dy * p.vx) / v;
-              land(n, Math.abs(cr) < n.r * 0.35, cr, dx, dy);
+              // A comet flies through stars; a bounce glances off them. Either way they light.
+              if (p.comet) {
+                if (n.seen || (n.con && !need(n.con).includes(n.k))) continue;
+                p.comet--;
+                brush(n, cr, dx, dy);
+              } else if (p.ric && bounces) {
+                const d = Math.sqrt(dx * dx + dy * dy) || 1;
+                brush(n, cr, dx, dy);
+                bounceOff(dx / d, dy / d, speed() * 2.5);
+              } else land(n, Math.abs(cr) < n.r * 0.35, cr, dx, dy);
               break;
             }
           }
@@ -1423,10 +1560,8 @@
           if (hd < hz + 6) {
             if (!bounces) return die("The black hole took you");
             // A bounce: the singularity throws the moth back out.
-            bounces = 0;
             const ux = p.x / hd,
-              uy = p.y / hd,
-              v = speed() * 2.5;
+              uy = p.y / hd;
             if (p.node) {
               p.from = p.node;
               p.node = null;
@@ -1434,20 +1569,9 @@
             p.left = false;
             p.x = ux * (hz + 12);
             p.y = uy * (hz + 12);
-            p.vx = ux * v;
-            p.vy = uy * v;
-            p.fly = 0;
-            shake = 12;
-            pops.push({
-              x: p.x,
-              y: p.y - 24,
-              text: "BOUNCE",
-              t: 0,
-              col: POWER.bounce[1],
-            });
-            burst(p.x, p.y, 30, POWER.bounce[1], 300);
-            beep(330, 0.3, "triangle", 0.14);
-            beep(660, 0.35, "sine", 0.1);
+            p.vx = -ux;
+            p.vy = -uy;
+            bounceOff(ux, uy, speed() * 2.5);
           }
           danger = Math.max(0, Math.min(1, 1 - (hd - hz) / 90));
           hb -= dt;
@@ -1474,7 +1598,7 @@
           const slack = inSign ? 0 : DRIFT;
           rotTo += off - Math.max(-slack, Math.min(slack, off));
         }
-        turnView(dt);
+        turnView(real);
         // On a sign, the whole figure is eased into frame.
         const framed = sign && on.con === sign;
         if (framed) {
@@ -1509,7 +1633,8 @@
             if (c.lit)
               pops.push({
                 x: p.x,
-                y: p.y - 50,
+                y: p.y,
+                up: 50,
                 text: c.z.name.toUpperCase() + " LOST",
                 t: 0,
                 col: "#ff5c8a",
@@ -1615,12 +1740,13 @@ void main(){
       s += c * .05 * A.w / (r + A.w * .2);
       col += s * B.w;
     } else {
-      vec3 tint = B.z > 3.5 ? vec3(1., .82, .15) : B.z > 1.5 ? vec3(.35, .75, 1.) : B.z > .5 ? vec3(.6, .35, 1.) : vec3(.03, .62, .85);
+      vec3 tint = B.z > 4.5 ? vec3(.06, 1., .5) : B.z > 3.5 ? vec3(1., .82, .15) : B.z > 1.5 ? vec3(.35, .75, 1.) : B.z > .5 ? vec3(.6, .35, 1.) : vec3(.03, .62, .85);
       col = mix(col, vec3(.015, .02, .045), smoothstep(R, R - 1.5, r) * .9);
       float e = abs(r - R);
       col += tint * .07 * A.w * A.w / (r * r + A.w * A.w * .5);
       col += tint * (1.1 * exp(-e / 2.2) + .5 * exp(-e / 8.) + .12 * exp(-e / 22.));
       col += vec3(.8) * smoothstep(1.3, 0., e);
+      if (B.z > 4.5) col += vec3(.1, 1., .55) * (.7 + .3 * sin(uT * 5.)) * exp(-r * r / (R * R * 3.));
       if (B.z > 1.5 && B.z < 2.5) {
         float beam = pow(abs(cos(atan(d.y, d.x) + uT * 4.)), 48.);
         col += vec3(.55, .85, 1.) * beam * exp(-r / (A.w * 2.4));
@@ -1747,18 +1873,20 @@ void main(){
             A[i * 4 + 2] =
               (lit
                 ? Math.max(4, n.o * 0.5) * (1 + n.pulse * 0.2)
-                : n.r * 0.33) * q[2];
+                : n.r * (n.power ? 0.35 : 0.33)) * q[2];
             A[i * 4 + 3] = n.r * q[2];
             B[i * 4] = lit ? 1 : 0;
             B[i * 4 + 1] = (2400 + depth * 4600) * (0.55 + 0.45 * fade);
             B[i * 4 + 2] =
-              n.gold && !lit
-                ? 4
-                : n.type === "pulsar"
-                  ? 2
-                  : n.type === "fade"
-                    ? 1
-                    : 0;
+              n.power && !lit
+                ? 5
+                : n.gold && !lit
+                  ? 4
+                  : n.type === "pulsar"
+                    ? 2
+                    : n.type === "fade"
+                      ? 1
+                      : 0;
             B[i * 4 + 3] = 0.3 + 0.7 * fade;
           });
         [...holes]
@@ -1970,11 +2098,13 @@ void main(){
           // Amber is yours, cyan is there to catch.
           const tube = lit
             ? "#ffa31a"
-            : n.gold
-              ? "#ffe14a"
-              : n === nextN
-                ? "#8df3ff"
-                : "#00dcff";
+            : n.power
+              ? POWER[n.power][1]
+              : n.gold
+                ? "#ffe14a"
+                : n === nextN
+                  ? "#8df3ff"
+                  : "#00dcff";
           g.strokeStyle = tube;
           if (n.type !== "fade" || lit) {
             g.globalCompositeOperation = "lighter";
@@ -1993,7 +2123,8 @@ void main(){
             }
             g.globalCompositeOperation = "source-over";
           }
-          const reach = n === nextN ? 0.8 : lit || n.gold ? 0.6 : 0.42;
+          const reach =
+            n === nextN || (n.power && !lit) ? 0.8 : lit || n.gold ? 0.6 : 0.42;
           g.globalAlpha = reach;
           g.lineWidth = 1.5;
           if (n.gold && !lit) {
@@ -2001,6 +2132,13 @@ void main(){
             g.arc(n.x, n.y, n.r + 6 + Math.sin(time * 4) * 2, 0, TAU);
             g.stroke();
           }
+          if (n.power && !lit)
+            icon(
+              n.power,
+              n.x,
+              n.y,
+              n.r + 20 + (RM ? 0 : Math.sin(time * 3) * 2),
+            );
           if (n === nextN && state === "play") {
             const br = n.r + 10 + (RM ? 0 : Math.sin(time * 5) * 2),
               sp = RM ? 0 : time * 0.8;
@@ -2046,8 +2184,34 @@ void main(){
             }
             g.globalAlpha = 1;
           }
-          const hot =
-            combo >= 5 ? "#fff1c0" : combo >= 2 ? "#ff8f1f" : "#ffd23f";
+          const bp = bounces && !p.comet && !comet && bouncePath();
+          if (bp) {
+            g.fillStyle = g.strokeStyle = POWER.bounce[1];
+            for (let i = 1; i < bp.pts.length; i += 2) {
+              const out = i > bp.hit,
+                [x, y] = bp.pts[i];
+              g.globalAlpha =
+                (out ? 0.9 * (1 - (i - bp.hit) / 24) : 0.25) *
+                (p.node ? 0.6 : 1);
+              g.beginPath();
+              g.arc(x, y, out ? 2.6 : 1.4, 0, TAU);
+              g.fill();
+            }
+            const [x, y] = bp.pts[bp.hit];
+            g.globalAlpha = p.ric ? 1 : 0.5;
+            g.lineWidth = p.ric ? 2.5 : 1.5;
+            g.beginPath();
+            g.arc(x, y, 7, 0, TAU);
+            g.stroke();
+            g.globalAlpha = 1;
+          }
+          const hot = p.comet
+            ? POWER.comet[1]
+            : combo >= 5
+              ? "#fff1c0"
+              : combo >= 2
+                ? "#ff8f1f"
+                : "#ffd23f";
           g.globalCompositeOperation = "lighter";
           g.lineCap = "round";
           g.strokeStyle = hot;
@@ -2057,7 +2221,7 @@ void main(){
               q1 = trail[i];
             if (Math.abs(q1.x - q0.x) + Math.abs(q1.y - q0.y) > 60) continue;
             g.globalAlpha = a * a * 0.5;
-            g.lineWidth = 1 + 7 * a;
+            g.lineWidth = 1 + (p.comet ? 14 : 7) * a;
             g.beginPath();
             g.moveTo(q0.x, q0.y);
             g.lineTo(q1.x, q1.y);
@@ -2084,10 +2248,12 @@ void main(){
           g.globalAlpha = 1;
           if (bounces) {
             g.strokeStyle = POWER.bounce[1];
-            g.lineWidth = 1.5;
-            g.beginPath();
-            g.arc(p.x, p.y, 19 + Math.sin(time * 6), 0, TAU);
-            g.stroke();
+            g.lineWidth = p.ric ? 3 : 1.5;
+            for (let i = 0; i < bounces; i++) {
+              g.beginPath();
+              g.arc(p.x, p.y, 19 + i * 5 + Math.sin(time * 6), 0, TAU);
+              g.stroke();
+            }
           }
         }
 
@@ -2114,12 +2280,12 @@ void main(){
 
           g.save();
           // Text is lifted above its star on screen, whichever way the sky is turned.
-          g.translate(q.x, q.y + 40);
+          g.translate(q.x, q.y);
           g.rotate(-camRot);
           text(
             q.text,
             0,
-            -40 - (1 - Math.pow(1 - q.t, 3)) * 40,
+            -(q.up || 0) - (1 - Math.pow(1 - q.t, 3)) * 40,
             18 * Math.min(1, 0.5 + q.t / 0.3),
             q.col,
             800,
@@ -2365,42 +2531,56 @@ void main(){
           g.shadowBlur = 0;
         }
       }
+      // A power-up's badge, upright on screen and lifted above (x, y).
+      function icon(kind, x, y, up) {
+        g.save();
+        g.translate(x, y);
+        g.rotate(-camRot);
+        g.translate(0, -up);
+        g.strokeStyle = g.fillStyle = POWER[kind][1];
+        g.lineWidth = 2;
+        g.globalAlpha = 0.25;
+        g.beginPath();
+        g.arc(0, 0, 16, 0, TAU);
+        g.fill();
+        g.globalAlpha = 1;
+        g.beginPath();
+        g.arc(0, 0, 13, 0, TAU);
+        g.stroke();
+        g.beginPath();
+        if (kind === "bounce") {
+          g.moveTo(-6, 2);
+          g.lineTo(0, -5);
+          g.lineTo(6, 2);
+          g.moveTo(-6, 7);
+          g.lineTo(6, 7);
+        } else if (kind === "comet") {
+          g.arc(3, -3, 3, 0, TAU);
+          g.moveTo(0, 0);
+          g.lineTo(-7, 7);
+          g.moveTo(-1, -4);
+          g.lineTo(-7, 2);
+          g.moveTo(4, 1);
+          g.lineTo(-2, 7);
+        } else {
+          g.moveTo(-5, -6);
+          g.lineTo(5, -6);
+          g.lineTo(-5, 6);
+          g.lineTo(5, 6);
+          g.closePath();
+        }
+        g.stroke();
+        g.restore();
+      }
       function drawPicks() {
         for (const o of picks) {
-          const col = POWER[o.kind][1],
-            a = eOut(clamp01(o.t / 0.9)),
-            y = o.y + (p.y - o.y) * a * a - Math.sin(a * Math.PI) * 46,
-            k = { x: o.x + (p.x - o.x) * a * a, kind: o.kind };
-          g.strokeStyle = col;
-          g.fillStyle = col;
-          g.lineWidth = 2;
-          g.globalAlpha = 0.25;
-          g.beginPath();
-          g.arc(k.x, y, 16, 0, TAU);
-          g.fill();
-          g.globalAlpha = 1;
-          g.beginPath();
-          g.arc(k.x, y, 13, 0, TAU);
-          g.stroke();
-          g.beginPath();
-          if (k.kind === "bounce") {
-            g.moveTo(k.x - 6, y + 2);
-            g.lineTo(k.x, y - 5);
-            g.lineTo(k.x + 6, y + 2);
-            g.moveTo(k.x - 6, y + 7);
-            g.lineTo(k.x + 6, y + 7);
-          } else if (k.kind === "wide") {
-            g.arc(k.x, y, 3, 0, TAU);
-            g.moveTo(k.x + 8, y);
-            g.arc(k.x, y, 8, 0, TAU);
-          } else {
-            g.moveTo(k.x - 5, y - 6);
-            g.lineTo(k.x + 5, y - 6);
-            g.lineTo(k.x - 5, y + 6);
-            g.lineTo(k.x + 5, y + 6);
-            g.closePath();
-          }
-          g.stroke();
+          const a = eOut(clamp01(o.t / 0.9));
+          icon(
+            o.kind,
+            o.x + (p.x - o.x) * a * a,
+            o.y + (p.y - o.y) * a * a,
+            Math.sin(a * Math.PI) * 46,
+          );
         }
       }
       function drawHud(cx, u) {
@@ -2471,8 +2651,12 @@ void main(){
           }
         }
         const chips = [];
-        if (bounces) chips.push(["BOUNCE", POWER.bounce[1]]);
-        if (wide) chips.push(["WIDE ×" + wide, POWER.wide[1]]);
+        if (bounces)
+          chips.push([
+            bounces > 1 ? "BOUNCE ×" + bounces : "BOUNCE",
+            POWER.bounce[1],
+          ]);
+        if (comet || p.comet) chips.push(["COMET", POWER.comet[1]]);
         if (slow) chips.push(["SLOW ×" + slow, POWER.slow[1]]);
         if (chips.length) {
           g.font = `700 ${12 * u}px ${FONT}`;
