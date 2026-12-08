@@ -783,7 +783,7 @@
         acc = 0;
 
       // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
-      const SIM = 100;
+      const SIM = 101;
       const GHOST_COLS = ["#7fd4ff", "#ff9ad5", "#b6ff8a", "#c9a6ff"];
       let ghosting = false,
         ghosts = [],
@@ -791,25 +791,40 @@
         serverGhosts = [],
         startStep = -1;
       const ghostKey = () => "moth.open.ghost." + DAY + ".v" + SIM;
-      function ownGhost() {
+      let ownMem = "[]";
+      // Your five best runs today, best first.
+      function ownGhosts() {
         try {
-          const o = JSON.parse(store(ghostKey()) || "null");
-          return o && Array.isArray(o.taps) ? o : null;
+          const o = JSON.parse(store(ghostKey()) || ownMem);
+          return Array.isArray(o) ? o.filter((r) => Array.isArray(r.taps)) : [];
         } catch (e) {
-          return null;
+          return [];
         }
       }
       function saveOwnGhost() {
         if (!daily || !score) return;
-        const o = ownGhost();
-        if (!o || score > o.score)
-          store(ghostKey(), JSON.stringify({ score, taps }));
+        const list = ownGhosts();
+        list.push({ score, taps: taps.slice() });
+        list.sort((a, b) => b.score - a.score);
+        // Kept in memory too, for pages that may not store anything.
+        ownMem = JSON.stringify(list.slice(0, 5));
+        store(ghostKey(), ownMem);
         setRivals();
       }
-      // Rivals are the day's top runs plus your own best. Each is only a list of tap times.
+      // Each rival is only a list of tap times. The hole is the same centre for every run,
+      // so each run can be shown round it, even though its stars fell differently.
       function setRivals() {
-        rivals = [];
+        rivals = serverGhosts.filter((r) => r.name !== myName).slice(0, 3);
+        ownGhosts().forEach((r, i) =>
+          rivals.push({
+            name: i ? "run " + (i + 1) : "your best",
+            score: r.score,
+            taps: r.taps,
+            me: !i,
+          }),
+        );
       }
+      const ghostCache = new Map();
       // Re-play each rival on today's sky and keep where it was at every step.
       function buildGhosts() {
         ghosts = [];
@@ -817,6 +832,17 @@
         const keep = [time, hueCur, boardMsg];
         ghosting = true;
         rivals.forEach((r, ri) => {
+          const key = DAY + r.taps.join();
+          if (ghostCache.has(key)) {
+            ghosts.push(
+              Object.assign({}, ghostCache.get(key), {
+                name: r.name,
+                me: !!r.me,
+                col: r.me ? "#ffe08a" : GHOST_COLS[ri % GHOST_COLS.length],
+              }),
+            );
+            return;
+          }
           reset();
           const xy = [],
             sc = [];
@@ -842,60 +868,51 @@
               sc,
               score,
             });
+          if (sc.length) ghostCache.set(key, ghosts[ghosts.length - 1]);
         });
         ghosting = false;
         [time, hueCur, boardMsg] = keep;
       }
       const ghostAt = () => stepN - startStep - 1;
+      // Past runs, faint and small, far back in the sky: each circles the hole at half its real height.
       function drawGhosts() {
         if (state === "ready" || startStep < 0) return;
-        const gi = ghostAt();
+        const k = ghostAt();
+        const at = (gh, j) => {
+          const x = gh.xy[j * 2],
+            y = gh.xy[j * 2 + 1],
+            d = far(x, y) || 1,
+            r = hz + 14 + Math.max(0, d - hz) * 0.5;
+          return [(x / d) * r, (y / d) * r];
+        };
         for (const [li, gh] of ghosts.entries()) {
-          const n = gh.sc.length,
-            k = Math.min(gi, n - 1);
-          if (k < 0) continue;
-          const x = gh.xy[k * 2],
-            y = gh.xy[k * 2 + 1],
-            out = gi >= n;
-
-          g.globalAlpha = out ? 0.45 : 0.8;
+          const n = gh.sc.length;
+          if (k < 0 || k >= n) continue;
+          const a = (gh.me ? 0.75 : 0.5) * Math.min(1, (n - k) / 30);
           g.strokeStyle = gh.col;
-          g.fillStyle = gh.col;
-          g.lineWidth = 2;
-          if (out) {
+          g.lineWidth = 1.5;
+          let q = at(gh, Math.max(0, k - 40));
+          for (let j = Math.max(1, k - 39); j <= k; j++) {
+            const r = at(gh, j);
+            g.globalAlpha = a * 0.6 * (1 - (k - j) / 40);
             g.beginPath();
-            g.moveTo(x - 6, y - 6);
-            g.lineTo(x + 6, y + 6);
-            g.moveTo(x + 6, y - 6);
-            g.lineTo(x - 6, y + 6);
+            g.moveTo(q[0], q[1]);
+            g.lineTo(r[0], r[1]);
             g.stroke();
-          } else {
-            g.beginPath();
-            for (let j = Math.max(0, k - 12); j <= k; j++)
-              g.lineTo(gh.xy[j * 2], gh.xy[j * 2 + 1]);
-            g.stroke();
-            const j = Math.max(0, k - 2),
-              hx = x - gh.xy[j * 2],
-              hy = y - gh.xy[j * 2 + 1];
-            drawMoth(
-              x,
-              y,
-              hx || hy ? Math.atan2(hy, hx) : -HPI,
-              RM ? 0.8 : 0.4 + 0.5 * Math.abs(Math.sin(time * 16 + li)),
-              gh.col,
-              0.9,
-            );
+            q = r;
           }
-          text(
-            out ? gh.name + " · " + gh.score : gh.name,
-            x,
-            y - 16 - li * 11,
-            11,
+          const o = at(gh, Math.max(0, k - 2));
+          g.globalAlpha = a;
+          drawMoth(
+            q[0],
+            q[1],
+            Math.atan2(q[1] - o[1], q[0] - o[0]),
+            RM ? 0.8 : 0.35 + 0.6 * Math.abs(Math.sin(time * 10 + li * 2)),
             gh.col,
-            600,
+            0.75,
           );
-          g.globalAlpha = 1;
         }
+        g.globalAlpha = 1;
       }
       // Who is ahead right now, by score at the same moment of the run.
       function raceRows() {
@@ -1742,6 +1759,7 @@ void main(){
         g.scale(S, S);
         g.translate(-camX, -camY);
 
+        drawGhosts();
         // The sign: a soft glowing figure, brighter with each star lit.
         if (sign) {
           const c = sign,
@@ -2009,7 +2027,6 @@ void main(){
         }
 
         drawPicks();
-        drawGhosts();
         g.globalCompositeOperation = "lighter";
         g.lineCap = "round";
         for (const q of parts) {
@@ -2719,6 +2736,7 @@ void main(){
         draw();
         requestAnimationFrame(frame);
       }
+      setRivals();
       reset();
       loadBoard();
       try {
