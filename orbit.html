@@ -1613,14 +1613,16 @@ void main(){
       float gran = .82 + .36 * fbm(d * .4 + vec2(uT * .4, float(i) * 7.));
       float rays = .72 + .28 * vn(vec2(atan(d.y, d.x) * 4., uT * .5 + float(i)));
       vec3 s = (c * (.75 + .7 * mu) + vec3(1., .55, .12) * pow(mu, 2.) * .8) * gran * disc;
-      s += c * (R * R / (r * r + R * R * .6)) * .42 * rays * (1. - disc);
+      s += c * (R * R / (r * r + R * R * .6)) * .75 * rays * (1. - disc);
       s += c * .05 * A.w / (r + A.w * .2);
       col += s * B.w;
     } else {
       vec3 tint = B.z > 3.5 ? vec3(1., .82, .15) : B.z > 1.5 ? vec3(.35, .75, 1.) : B.z > .5 ? vec3(.6, .35, 1.) : vec3(.03, .62, .85);
       col = mix(col, vec3(.015, .02, .045), smoothstep(R, R - 1.5, r) * .9);
-      col += tint * .11 * A.w * A.w / (r * r + A.w * A.w * .5);
-      col += tint * .25 * smoothstep(1.6, 0., abs(r - R));
+      float e = abs(r - R);
+      col += tint * .07 * A.w * A.w / (r * r + A.w * A.w * .5);
+      col += tint * (1.1 * exp(-e / 2.2) + .5 * exp(-e / 8.) + .12 * exp(-e / 22.));
+      col += vec3(.8) * smoothstep(1.3, 0., e);
       if (B.z > 1.5 && B.z < 2.5) {
         float beam = pow(abs(cos(atan(d.y, d.x) + uT * 4.)), 48.);
         col += vec3(.55, .85, 1.) * beam * exp(-r / (A.w * 2.4));
@@ -1981,7 +1983,7 @@ void main(){
             }
             g.stroke();
           }
-          // A neon tube: a wide soft halo in the pure colour, the tube, then a pale hot core.
+          // The heart of the star burns; the ring around it is only its reach, so it stays faint.
           // Amber is yours, cyan is there to catch.
           const tube = lit
             ? "#ffa31a"
@@ -1993,7 +1995,8 @@ void main(){
           g.strokeStyle = tube;
           if (n.type !== "fade" || lit) {
             g.globalCompositeOperation = "lighter";
-            const on = lit ? 1 : n === nextN ? 1.1 : 0.85;
+            const on =
+              n === p.node ? 0.4 : n === nextN ? 0.8 : lit ? 0.4 : 0.25;
             for (const [w, al] of [
               [18, 0.05],
               [11, 0.09],
@@ -2007,8 +2010,9 @@ void main(){
             }
             g.globalCompositeOperation = "source-over";
           }
-          g.globalAlpha = lit || n === nextN || n.gold ? 1 : 0.9;
-          g.lineWidth = lit ? 3 : 2;
+          const reach = n === nextN ? 0.8 : lit || n.gold ? 0.6 : 0.42;
+          g.globalAlpha = reach;
+          g.lineWidth = 1.5;
           if (n.gold && !lit) {
             g.beginPath();
             g.arc(n.x, n.y, n.r + 6 + Math.sin(time * 4) * 2, 0, TAU);
@@ -2033,10 +2037,6 @@ void main(){
             -1.571,
             -1.571 + TAU * (n.type === "fade" ? Math.max(0.02, n.fade) : 1),
           );
-          g.stroke();
-          g.strokeStyle = lit ? "#fff0cc" : n.gold ? "#fffbe0" : "#d9fbff";
-          g.globalAlpha = lit || n === nextN ? 0.9 : 0.3;
-          g.lineWidth = lit ? 1.2 : 0.8;
           g.stroke();
           g.globalAlpha = 1;
           g.setLineDash([]);
