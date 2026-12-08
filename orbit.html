@@ -2711,76 +2711,16 @@ void main(){
         );
         spaced("0px");
         g.shadowBlur = 0;
-        g.strokeStyle = "rgba(255,210,63,.55)";
-        g.lineWidth = 1;
-        g.beginPath();
-        g.moveTo(cx - 70 * u * k, H * 0.22 + 14 * u);
-        g.lineTo(cx + 70 * u * k, H * 0.22 + 14 * u);
-        g.stroke();
         g.restore();
-        const line = (s, y, size, col, at) => {
-          const a = eOut(seg(t, at, 0.3));
-          g.globalAlpha = a;
-          text(s, cx, y + (1 - a) * 8 * u, size, col, 500);
-          g.globalAlpha = 1;
-        };
-        line(
-          "Tap to leap from star to star",
-          H * 0.22 + 40 * u,
-          17 * u,
-          "rgba(255,255,255,.92)",
-          0.25,
-        );
-        line(
-          "Fly any way you like. The sky is falling in.",
-          H * 0.22 + 62 * u,
-          14 * u,
-          "#6fe9ff",
-          0.32,
-        );
-        line(
-          "Light a sign in order · skim the hole for more",
-          H * 0.22 + 84 * u,
-          13 * u,
-          "rgba(255,255,255,.62)",
-          0.38,
-        );
-        if (daily)
-          line(
-            "Daily sky · " + DAY + " · the same stars for everyone",
-            H * 0.22 + 106 * u,
-            13 * u,
-            "#ffd23f",
-            0.45,
-          );
-        if (daily && ghosts.length)
-          line(
-            ghosts.length === 1 && ghosts[0].me
-              ? "Race your best flight"
-              : "Race today's top flights",
-            H * 0.22 + 126 * u,
-            13 * u,
-            "#3dffa8",
-            0.55,
-          );
         drawBoardPanel(cx, H * 0.66, u, 3, t - 0.5);
         {
-          const a = eOut(seg(t, 0.6, 0.3)),
-            bw = 150 * u,
-            by = H * 0.95 - 22 * u,
-            pl = RM ? 0.8 : 0.65 + 0.3 * Math.sin(time * 4);
-          g.globalAlpha = a;
-          panel(
-            cx - bw / 2,
-            by,
-            bw,
-            32 * u,
-            16 * u,
-            "rgba(255,210,63,.12)",
-            `rgba(255,210,63,${pl})`,
-          );
+          const a = eOut(seg(t, 0.6, 0.3));
+          g.globalAlpha = a * (RM ? 1 : 0.75 + 0.25 * Math.sin(time * 3));
+          g.shadowColor = "rgba(5,2,12,.9)";
+          g.shadowBlur = 8;
           spaced("0.14em");
-          text("TAP TO BEGIN", cx + 2 * u, by + 21 * u, 13 * u, "#ffe680", 700);
+          text("TAP TO LEAP", cx, H * 0.95, 15 * u, "#ffe680", 700);
+          g.shadowBlur = 0;
           spaced("0px");
           g.globalAlpha = 1;
         }
