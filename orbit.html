@@ -614,7 +614,7 @@
         peak = 0,
         bounceN = 0,
         zoneTop = 0,
-        ringR = 0,
+        high = 0,
         comet = 0,
         powN = 0,
         timeK = 1,
@@ -969,7 +969,7 @@
         peak = 0;
         bounceN = 0;
         zoneTop = 0;
-        ringR = 0;
+        high = 0;
         comet = 0;
         powN = 0;
         timeK = 1;
@@ -1607,7 +1607,7 @@ uniform vec2 uRes;
 uniform float uT, uS, uOX, uCy, uScroll, uScrollX, uHue, uDanger;
 uniform vec3 uC;
 uniform vec2 uR;
-uniform vec2 uG;
+uniform vec3 uG[3];
 uniform vec4 uA[20];
 uniform vec4 uB[20];
 uniform vec3 uH[3];
@@ -1685,11 +1685,14 @@ void main(){
   float below = smoothstep(8., -30., rim);
   float swirl = fbm(dir * (7. + min(uC.z, 400.) * .03) + vec2(0., rim * .012 - uT * .35));
   col += vec3(.46, .03, .95) * smoothstep(190., 0., rim) * swirl * swirl * .55 * (1. - below);
-  // The ring at your highest score: the hole's gas, but teal, wider and dimmer.
-  if (uG.x > 0.) {
-    float gr = rC - uG.x + (fbm(dir * (3. + uG.x * .012) + uT * .1) - .5) * 60.;
-    float gs = fbm(dir * (6. + uG.x * .035) + vec2(gr * .014 - uT * .12, uT * .05));
-    col += vec3(.07, .5, .46) * (exp(-abs(gr) / 34.) * gs * gs * 1.3 + exp(-abs(gr) / 6.) * gs * .3) * uG.y;
+  // Aurora rings, like the hole's gas but wider and dimmer: one per zone in its colour, and silver for your best.
+  for (int i = 0; i < 3; i++) {
+    vec3 G = uG[i];
+    if (G.z <= 0. || abs(rC - G.x) > 190.) continue;
+    float gr = rC - G.x + (fbm(dir * (3. + G.x * .012) + uT * .1 + G.y * 40.) - .5) * 60.;
+    float gs = fbm(dir * (6. + G.x * .035) + vec2(gr * .014 - uT * .12, uT * .05 + G.y * 23.));
+    vec3 gc = G.y < 0. ? vec3(.3, .33, .4) : .06 + pal(G.y) * .42;
+    col += gc * (exp(-abs(gr) / 34.) * gs * gs * 1.4 + exp(-abs(gr) / 6.) * gs * .3) * G.z * (1. - below);
   }
   col = mix(col, vec3(.002, 0., .006), below);
   col += vec3(1.5, .0, .62) * exp(-abs(rim) / 13.) * (.4 + .6 * swirl) * (1. + uDanger);
@@ -1777,6 +1780,26 @@ void main(){
       }
       let glErr = "";
       initGL();
+      // Where each aurora hangs. Height follows the score, so they sink as you climb and rise as you drop:
+      // the zone you are in, the next one up, and your highest score. Three of [radius, hue, strength].
+      function rings() {
+        const out = new Float32Array(9);
+        if (state !== "play") return out;
+        high = RM ? score : high + (score - high) * 0.06;
+        const put = (i, at, hue, k) => {
+            const R = hz + 250 + (at - high) * 10;
+            out[i * 3] = R;
+            out[i * 3 + 1] = hue;
+            out[i * 3 + 2] = k * clamp01((R - hz - 10) / 70);
+          },
+          z = Math.floor((high - 3) / 30);
+        for (let i = 0; i < 2; i++)
+          if (ZONES[z + i] && z + i > 0)
+            put(i, 3 + 30 * (z + i), ZONES[z + i][1] / 360, 1);
+        const top = Math.max(best, peak);
+        if (top) put(2, top, -1, peak > best ? 1 : 0.7);
+        return out;
+      }
       function drawGL() {
         if (!gx) return false;
         const { gl, u, A, B, Hh } = gx,
@@ -1848,7 +1871,7 @@ void main(){
           Math.cos(camRot * FARTURN),
           Math.sin(camRot * FARTURN),
         );
-        gl.uniform2f(u.uG, state === "play" ? ringR : 0, peak > best ? 1 : 0.6);
+        gl.uniform3fv(u.uG, rings());
         gl.uniform1f(u.uDanger, danger);
         gl.uniform4fv(u.uA, A);
         gl.uniform4fv(u.uB, B);
@@ -1926,19 +1949,20 @@ void main(){
           g.setLineDash([]);
           g.lineCap = "butt";
         }
-        // The ring at your highest score: it comes down to meet you as you climb.
-        const high = Math.max(best, peak);
-        if (state === "play" && high) {
-          const to = Math.max(hz, hz + 250 + (high - score) * 10);
-          ringR = ringR && !RM ? ringR + (to - ringR) * 0.06 : to;
-          // The shader draws it as gas.
-          if (!glOn) {
-            g.strokeStyle = "rgba(60,190,175,.25)";
-            g.lineWidth = 14;
-            g.beginPath();
-            g.arc(0, 0, ringR, 0, TAU);
-            g.stroke();
-          }
+        // The shader draws the auroras as gas.
+        if (!glOn) {
+          const q = rings();
+          g.lineWidth = 14;
+          for (let i = 0; i < 9; i += 3)
+            if (q[i + 2]) {
+              g.strokeStyle =
+                q[i + 1] < 0
+                  ? `rgba(170,180,200,${0.2 * q[i + 2]})`
+                  : `hsla(${q[i + 1] * 360},60%,55%,${0.3 * q[i + 2]})`;
+              g.beginPath();
+              g.arc(0, 0, q[i], 0, TAU);
+              g.stroke();
+            }
         }
         // Skim bands.
         if (state === "play") {
