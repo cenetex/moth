@@ -952,18 +952,6 @@
         }
         g.globalAlpha = 1;
       }
-      // Who is ahead right now, by score at the same moment of the run.
-      function raceRows() {
-        const gi = ghostAt();
-        const rows = ghosts.map((gh) => ({
-          name: gh.name,
-          col: gh.col,
-          out: gi >= gh.sc.length,
-          score: gi < 0 ? 0 : gh.sc[Math.min(gi, gh.sc.length - 1)],
-        }));
-        rows.push({ name: "you", col: "#ffffff", you: true, score });
-        return rows.sort((a, b) => b.score - a.score || (a.you ? -1 : 1));
-      }
 
       function reset() {
         if (!ghosting) buildGhosts();
@@ -2258,7 +2246,7 @@ void main(){
           g.fillRect(0, 0, W, H);
         }
         if (state === "play") drawHud(cx, u);
-        if (state !== "dead") drawTrack(u);
+        if (state === "play") drawTrack(u);
         if (banner > 0 && state === "play") {
           const a = Math.min(1, banner, (2.6 - banner) * 4),
             y = H * 0.3;
@@ -2400,28 +2388,7 @@ void main(){
           const y = yOf(best);
           g.fillStyle = "#3dffa8";
           g.fillRect(x - 9 * u, y - 1, 18 * u, 2);
-          if (y - y0 > 14 * u)
-            text(
-              "best " + best,
-              x - 13 * u,
-              y + 4 * u,
-              11 * u,
-              "#3dffa8",
-              700,
-              "right",
-            );
         }
-        spaced("0.12em");
-        text(
-          past ? "NEW BEST" : topRival > best ? "TOP" : "BEST",
-          x + 6 * u,
-          y0 - 26 * u,
-          9 * u,
-          past ? "#3dffa8" : "rgba(255,255,255,.6)",
-          700,
-          "right",
-        );
-        spaced("0px");
         text(
           past ? sc : goal,
           x + 6 * u,
@@ -2442,10 +2409,10 @@ void main(){
         }
       }
       // A power-up's symbol, upright on screen, lifted above (x, y) and drawn at size k.
-      function icon(kind, x, y, up, k) {
+      function icon(kind, x, y, up, k, rot = camRot) {
         g.save();
         g.translate(x, y);
-        g.rotate(-camRot);
+        g.rotate(-rot);
         g.translate(0, -up);
         g.scale(k, k);
         g.globalAlpha = 1;
@@ -2505,7 +2472,7 @@ void main(){
           g.shadowColor = hot;
           g.shadowBlur = 8;
           for (let i = 0; i < n; i++) {
-            const px = cx - ((n - 1) * gap) / 2 + i * gap - 12 * u;
+            const px = cx - ((n - 1) * gap) / 2 + i * gap;
             g.beginPath();
             g.moveTo(px, y - 9 * u);
             g.lineTo(px + 3.5 * u, y - 5 * u);
@@ -2514,89 +2481,15 @@ void main(){
             g.fill();
           }
           g.shadowBlur = 0;
-          text(
-            "×" + combo,
-            cx + ((n - 1) * gap) / 2 - 4 * u,
-            y,
-            14 * u,
-            hot,
-            800,
-            "left",
-          );
           y += 22 * u;
         }
-        {
-          const c = sign,
-            x = 16 * u;
-          if (c) {
-            spaced("0.16em");
-            text(
-              c.z.name.toUpperCase(),
-              x,
-              30 * u,
-              11 * u,
-              "#6fe9ff",
-              700,
-              "left",
-            );
-            spaced("0px");
-            for (let k = 0; k < c.n; k++) {
-              const lit = k < c.lit,
-                missed = c.lost > 0;
-              g.beginPath();
-              g.arc(x + 5 * u + k * 13 * u, 44 * u, 4 * u, 0, TAU);
-              if (lit) {
-                g.fillStyle = "#ffd23f";
-                g.fill();
-              } else {
-                g.strokeStyle = missed
-                  ? "rgba(255,92,138,.8)"
-                  : "rgba(170,235,255,.6)";
-                g.lineWidth = 1.5;
-                g.stroke();
-              }
-            }
-          }
-        }
-        const chips = [];
-        if (bounces)
-          chips.push([
-            bounces > 1 ? "BOUNCE ×" + bounces : "BOUNCE",
-            POWER.bounce[1],
-          ]);
-        if (comet || p.comet) chips.push(["COMET", POWER.comet[1]]);
-        if (slow) chips.push(["SLOW ×" + slow, POWER.slow[1]]);
-        if (chips.length) {
-          g.font = `700 ${12 * u}px ${FONT}`;
-          const ws = chips.map((c) => g.measureText(c[0]).width + 18 * u),
-            total = ws.reduce((a, b) => a + b + 6 * u, -6 * u);
-          let x = cx - total / 2;
-          chips.forEach((c, i) => {
-            panel(
-              x,
-              y - 14 * u,
-              ws[i],
-              20 * u,
-              10 * u,
-              "rgba(10,5,24,.6)",
-              c[1],
-            );
-            text(c[0], x + ws[i] / 2, y, 12 * u, c[1], 700);
-            x += ws[i] + 6 * u;
-          });
-          y += 26 * u;
-        }
-        if (!ghosts.length || startStep < 0) return;
-        const rows = raceRows(),
-          me = rows.findIndex((r) => r.you);
-        const msg =
-          me === 0
-            ? "▼ ahead of " + rows[1].name + " +" + (score - rows[1].score)
-            : "▲ " +
-              (rows[me - 1].score - score) +
-              " behind " +
-              rows[me - 1].name;
-        text(msg, cx, y, 13 * u, me === 0 ? "#3dffa8" : "#ffb02e", 600);
+        // Held power-ups, as symbols. A bounce is the ring around the moth.
+        const held = [];
+        if (comet || p.comet) held.push("comet");
+        if (slow) held.push("slow");
+        held.forEach((k, i) =>
+          icon(k, cx + (i - (held.length - 1) / 2) * 30 * u, y, 0, u, 0),
+        );
       }
       // The daily board as a panel. Returns the y of its bottom edge.
       function drawBoardPanel(cx, top, u, rows, t) {
@@ -2743,23 +2636,9 @@ void main(){
         );
         let y = top + 34 * u;
         g.globalAlpha = seg(t, 1, 0.2);
-        if (newBest) {
-          panel(
-            cx - 52 * u,
-            y - 15 * u,
-            104 * u,
-            22 * u,
-            11 * u,
-            "rgba(61,255,168,.16)",
-            "#3dffa8",
-          );
-          spaced("0.1em");
-          text("NEW BEST", cx + 2 * u, y, 12 * u, "#3dffa8", 800);
-          spaced("0px");
-        } else {
+        if (!newBest) {
           const bw = 180 * u,
-            k = clamp01(score / Math.max(1, best)) * eOut(seg(t, 0.2, 0.8)),
-            gap = best - score;
+            k = clamp01(score / Math.max(1, best)) * eOut(seg(t, 0.2, 0.8));
           panel(
             cx - bw / 2,
             y - 10 * u,
@@ -2770,52 +2649,20 @@ void main(){
           );
           if (k > 0.03)
             panel(cx - bw / 2, y - 10 * u, bw * k, 6 * u, 3 * u, "#ffd23f");
-          y += 16 * u;
-          text(
-            gap > 0 && gap <= Math.max(3, best * 0.15)
-              ? `Only ${gap} short of today's best`
-              : `${score} of ${best} · today's best`,
-            cx,
-            y,
-            13 * u,
-            "#ffd23f",
-          );
-        }
-        y += 24 * u;
-        text(why, cx, y, 14 * u, "rgba(255,255,255,.7)", 500);
-        y += 20 * u;
-        text(
-          `${hops} lights · best chain ×${maxCombo}`,
-          cx,
-          y,
-          13 * u,
-          "rgba(255,255,255,.5)",
-          500,
-        );
-        if (ghosts.length) {
-          const beat = ghosts.filter((gh) => score > gh.score).length;
-          y += 22 * u;
-          text(
-            beat === ghosts.length
-              ? "You beat every rival"
-              : `You beat ${beat} of ${ghosts.length} rivals`,
-            cx,
-            y,
-            14 * u,
-            beat ? "#3dffa8" : "#ffb02e",
-            600,
-          );
+          text(best, cx + bw / 2, y + 14 * u, 13 * u, "#ffd23f", 700, "right");
         }
         if (boardMsg) {
-          y += 22 * u;
+          y += 36 * u;
           text(boardMsg, cx, y, 13 * u, "#3dffa8", 600);
         }
         g.globalAlpha = 1;
-        y = drawBoardPanel(cx, y + 16 * u, u, 5, t - 1.1);
+        drawBoardPanel(cx, y + 40 * u, u, 5, t - 1.1);
         if (deadT > 0.45) {
           g.globalAlpha =
             (RM ? 0.85 : 0.6 + 0.3 * Math.sin(time * 5)) * seg(t, 0.45, 0.3);
-          text("tap to fly again", cx, y + 34 * u, 16 * u, "#fff", 500);
+          spaced("0.14em");
+          text("TAP TO LEAP", cx, H * 0.95, 15 * u, "#ffe680", 700);
+          spaced("0px");
           g.globalAlpha = 1;
         }
       }
