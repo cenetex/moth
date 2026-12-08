@@ -281,14 +281,15 @@
         } catch (e) {}
       }
 
+      // Sky hues run from teal to wine only: dim orange or yellow turns to mud.
       const ZONES = [
         ["", 232, 0],
-        ["EMBER", 12, -3],
-        ["DRIFT", 190, 2],
+        ["EMBER", 330, -3],
+        ["DRIFT", 205, 2],
         ["TWINS", 282, 5],
-        ["PULSAR", 205, 7],
+        ["PULSAR", 212, 7],
         ["HORIZON", 262, -5],
-        ["DEEP SKY", 150, 9],
+        ["DEEP SKY", 188, 9],
       ];
       const zoneOf = (i) => Math.min(6, Math.max(0, Math.floor((i - 1) / 10)));
       const GM = 3.5e6;
@@ -605,9 +606,9 @@
       const shrink = (d) =>
         0.5 + 0.5 * Math.max(0, Math.min(1, (d - hz) / 130));
       const POWER = {
-        bounce: ["BOUNCE", "#8affc1"],
-        wide: ["WIDE CATCH", "#7fd4ff"],
-        slow: ["SLOW TIME", "#c9a6ff"],
+        bounce: ["BOUNCE", "#3dffa8"],
+        wide: ["WIDE CATCH", "#2fe6ff"],
+        slow: ["SLOW TIME", "#b98cff"],
       };
       let picks = [],
         bounces = 0,
@@ -805,7 +806,7 @@
 
       // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
       const SIM = 102;
-      const GHOST_COLS = ["#7fd4ff", "#ff9ad5", "#b6ff8a", "#c9a6ff"];
+      const GHOST_COLS = ["#8fb8ff", "#a99bff", "#9aa6d8", "#c3a8e0"];
       let ghosting = false,
         ghosts = [],
         rivals = [],
@@ -859,7 +860,7 @@
               Object.assign({}, ghostCache.get(key), {
                 name: r.name,
                 me: !!r.me,
-                col: r.me ? "#ffe08a" : GHOST_COLS[ri % GHOST_COLS.length],
+                col: r.me ? "#ffd23f" : GHOST_COLS[ri % GHOST_COLS.length],
               }),
             );
             return;
@@ -884,7 +885,7 @@
             ghosts.push({
               name: r.name,
               me: !!r.me,
-              col: r.me ? "#ffe08a" : GHOST_COLS[ri % GHOST_COLS.length],
+              col: r.me ? "#ffd23f" : GHOST_COLS[ri % GHOST_COLS.length],
               xy,
               sc,
               score,
@@ -1077,7 +1078,7 @@
           y: n.y - n.r - 62,
           text: c.z.name.toUpperCase() + " COMPLETE +" + bonus,
           t: 0,
-          col: "#9fd0ff",
+          col: "#6fe9ff",
         });
         beep(523, 0.25, "triangle", 0.09);
         beep(659, 0.35, "triangle", 0.08);
@@ -1107,7 +1108,7 @@
               y: n.y - n.r - 14,
               text: c.z.name.toUpperCase() + " RESTARTS",
               t: 0,
-              col: "#ff9a9a",
+              col: "#ff5c8a",
             });
             beep(180, 0.3, "sawtooth", 0.07);
           }
@@ -1153,7 +1154,7 @@
               y: n.y - n.r - 62,
               text: "THE HOLE FALLS BACK",
               t: 0,
-              col: "#ffd76a",
+              col: "#ffe14a",
             });
             beep(784, 0.4, "triangle", 0.1);
           }
@@ -1171,13 +1172,13 @@
                   : "+") +
               gain,
             t: 0,
-            col: perfect ? "#ffe08a" : "#cfd6ff",
+            col: perfect ? "#ffd23f" : "#bff4ff",
           });
           burst(
             deep ? n.x : p.x,
             deep ? n.y : p.y,
             deep ? 40 : perfect ? 22 : 8,
-            perfect ? "#ffd76a" : "#aab4ff",
+            perfect ? "#ffe14a" : "#2fe6ff",
             perfect ? 260 : 140,
           );
           if (perfect) {
@@ -1199,7 +1200,7 @@
                 y: n.y - n.r - 40,
                 text: "NEW BEST",
                 t: 0,
-                col: "#8affc1",
+                col: "#3dffa8",
               });
             newBest = true;
           }
@@ -1213,7 +1214,7 @@
         why = reason;
         freeze = 0.1;
         danger = 0;
-        burst(p.x, p.y, 40, "#ff8a6a", 320);
+        burst(p.x, p.y, 40, "#ff3ca0", 320);
         beep(110, 0.5, "sawtooth", 0.12);
         if (ghosting) return;
         if (score > best) {
@@ -1360,7 +1361,7 @@
                 y: on.y - on.r - 14,
                 text: "BURNED OUT",
                 t: 0,
-                col: "#ff9a7a",
+                col: "#ff5c8a",
               });
               beep(120, 0.25, "triangle", 0.1);
               launch();
@@ -1497,7 +1498,7 @@
         nodes = nodes.filter((n) => {
           if (n === p.node || far(n.x, n.y) > hz + n.r * 0.2) return true;
           hz = Math.sqrt(hz * hz + EAT);
-          burst(n.x, n.y, 6, n.seen ? "#ffb347" : "#9fb0ff", 110);
+          burst(n.x, n.y, 6, n.seen ? "#ff9d1f" : "#2fe6ff", 110);
           if (eatT <= 0) {
             eatT = 0.35;
             beep(64, 0.22, "sine", 0.06);
@@ -1512,7 +1513,7 @@
                 y: p.y - 50,
                 text: c.z.name.toUpperCase() + " LOST",
                 t: 0,
-                col: "#ff9a9a",
+                col: "#ff5c8a",
               });
             c.lost++;
             for (const m of c.pts) m.con = null;
@@ -1587,36 +1588,36 @@ void main(){
     vec2 d = w - h.xy; float r = length(d) + .001;
     b -= d / r * (h.z * h.z * 3.2 / max(r, h.z * .6));
     open *= smoothstep(h.z * .92, h.z * 1.08, r);
-    add += vec3(1., .86, .62) * .9 * exp(-abs(r - h.z * 1.45) / (h.z * .11));
+    add += vec3(1., .5, .82) * .9 * exp(-abs(r - h.z * 1.45) / (h.z * .11));
     vec2 e = vec2(d.x, d.y * 3.4); float er = length(e), an = atan(e.y, e.x);
     float band = smoothstep(h.z * 1.7, h.z * 2.3, er) * smoothstep(h.z * 4.8, h.z * 3.1, er);
     float dop = .5 + .5 * cos(an - .5);
     float sw = .55 + .45 * vn(vec2(an * 3. - uT * 2.2, er * .2));
-    add += bb(3800. + 4200. * dop) * band * (.25 + dop) * sw * 1.2;
+    add += mix(vec3(.45, .08, 1.), vec3(1., .2, .6), dop) * band * (.25 + dop) * sw * 1.2;
   }
   vec2 dC = w - uC.xy; float rC = length(dC) + .001; vec2 dir = dC / rC; float sn = sin(uT * .06), cs = cos(uT * .06); dir = mat2(cs, sn, -sn, cs) * dir;
   b -= dC / rC * (1800. / max(rC - uC.z + 40., 14.));
   vec2 bp = vec2(b.x * uR.x + b.y * uR.y, b.y * uR.x - b.x * uR.y) + vec2(uScrollX, uScroll);
   float n1 = fbm(bp * .006 + vec2(0., uT * .01)), n2 = fbm(bp * .013 + vec2(40., -uT * .015));
-  vec3 col = vec3(.012, .014, .035);
-  col += pal(uHue) * pow(n1, 3.) * .45 + pal(uHue + .1) * pow(n2, 4.) * .4;
+  vec3 col = vec3(.008, .007, .026);
+  col += pal(uHue) * pow(n1, 3.) * .36 + pal(uHue - .08) * pow(n2, 4.) * .34;
   col += vec3(.9, .95, 1.) * (field(bp, 34.) + .6 * field(bp * 1.7 + 50., 34.));
   col = col * open + add;
   for (int i = 0; i < 20; i++) {
     vec4 A = uA[i]; vec4 B = uB[i]; if (A.w <= 0.) continue;
     vec2 d = w - A.xy; float r = length(d) + .001, R = A.z;
     if (B.x > .5) {
-      vec3 c = pow(bb(B.y), vec3(1.7));
+      vec3 c = pow(bb(B.y), vec3(2.6));
       float disc = smoothstep(R, R - 1.5, r);
       float mu = sqrt(max(0., 1. - r * r / (R * R)));
       float gran = .82 + .36 * fbm(d * .4 + vec2(uT * .4, float(i) * 7.));
       float rays = .72 + .28 * vn(vec2(atan(d.y, d.x) * 4., uT * .5 + float(i)));
-      vec3 s = c * (.5 + .8 * mu) * gran * disc * 1.05;
+      vec3 s = (c * (.75 + .7 * mu) + vec3(1., .55, .12) * pow(mu, 2.) * .8) * gran * disc;
       s += c * (R * R / (r * r + R * R * .6)) * .42 * rays * (1. - disc);
       s += c * .05 * A.w / (r + A.w * .2);
       col += s * B.w;
     } else {
-      vec3 tint = B.z > 3.5 ? vec3(1., .8, .35) : B.z > 1.5 ? vec3(.5, .85, 1.) : B.z > .5 ? vec3(1., .5, .3) : vec3(.45, .55, 1.);
+      vec3 tint = B.z > 3.5 ? vec3(1., .82, .15) : B.z > 1.5 ? vec3(.35, .75, 1.) : B.z > .5 ? vec3(.6, .35, 1.) : vec3(.03, .62, .85);
       col = mix(col, vec3(.015, .02, .045), smoothstep(R, R - 1.5, r) * .9);
       col += tint * .11 * A.w * A.w / (r * r + A.w * A.w * .5);
       col += tint * .25 * smoothstep(1.6, 0., abs(r - R));
@@ -1631,11 +1632,11 @@ void main(){
   float rim = rC - uC.z + (fbm(dir * 8. + uT * .3) - .5) * 9.;
   float below = smoothstep(8., -30., rim);
   float swirl = fbm(dir * (7. + min(uC.z, 400.) * .03) + vec2(0., rim * .012 - uT * .35));
-  col += vec3(.5, .2, .95) * smoothstep(190., 0., rim) * swirl * swirl * .55 * (1. - below);
+  col += vec3(.46, .03, .95) * smoothstep(190., 0., rim) * swirl * swirl * .55 * (1. - below);
   col = mix(col, vec3(.002, 0., .006), below);
-  col += vec3(.6, .22, 1.) * exp(-abs(rim) / 13.) * (.3 + .55 * swirl) * (1. + uDanger);
-  col += vec3(1., .82, .55) * exp(-abs(rim + 4.) / 3.5) * .55;
-  col += vec3(.35, .1, .55) * uDanger * .35 * smoothstep(-.2, 1., px.y / uRes.y);
+  col += vec3(1.5, .0, .62) * exp(-abs(rim) / 13.) * (.4 + .6 * swirl) * (1. + uDanger);
+  col += vec3(1., .3, .68) * exp(-abs(rim + 4.) / 3.) * .6;
+  col += vec3(.5, .03, .28) * uDanger * (1. - below) * .55 * smoothstep(-.2, 1., px.y / uRes.y);
   vec2 q = px / uRes - .5;
   col *= 1. - .55 * dot(q, q);
   col = 1. - exp(-col * 1.7);
@@ -1749,7 +1750,7 @@ void main(){
                 : n.r * 0.33) * q[2];
             A[i * 4 + 3] = n.r * q[2];
             B[i * 4] = lit ? 1 : 0;
-            B[i * 4 + 1] = (2600 + depth * 14000) * (0.55 + 0.45 * fade);
+            B[i * 4 + 1] = (2400 + depth * 4600) * (0.55 + 0.45 * fade);
             B[i * 4 + 2] =
               n.gold && !lit
                 ? 4
@@ -1833,12 +1834,8 @@ void main(){
         // The sign: a soft glowing figure, brighter with each star lit.
         if (sign) {
           const c = sign,
-            rgb = c.done
-              ? "255,214,130"
-              : c.lost
-                ? "190,90,120"
-                : "125,150,255",
-            k = c.done ? 2.8 : c.lost ? 0.6 : 1.3 + c.glow;
+            rgb = c.done ? "61,255,168" : c.lost ? "255,60,120" : "150,95,255",
+            k = c.done ? 2 : c.lost ? 0.6 : 1.3 + c.glow;
           g.lineJoin = g.lineCap = "round";
           g.beginPath();
           for (const f of c.z.f) {
@@ -1875,7 +1872,7 @@ void main(){
           }
           trace((a, b) => a.seen && b.seen);
           for (const w of [40, 24, 12]) {
-            g.strokeStyle = "rgba(255,205,110,.13)";
+            g.strokeStyle = `rgba(${c.done ? rgb : "255,176,46"},.13)`;
             g.lineWidth = w;
             g.stroke();
           }
@@ -1887,8 +1884,8 @@ void main(){
           g.lineWidth = 1;
           g.setLineDash([2, 9]);
           for (const [r, col] of [
-            [60, "255,154,213"],
-            [115, "138,255,193"],
+            [60, "255,60,170"],
+            [115, "185,140,255"],
           ]) {
             g.strokeStyle = `rgba(${col},.35)`;
             g.beginPath();
@@ -1923,7 +1920,7 @@ void main(){
             g.restore();
             continue;
           }
-          g.strokeStyle = "rgba(190,200,255,.12)";
+          g.strokeStyle = "rgba(90,225,255,.12)";
           g.lineWidth = 1;
           if (n.type === "drift") {
             g.beginPath();
@@ -1945,8 +1942,8 @@ void main(){
             gl.addColorStop(
               0,
               lit
-                ? `rgba(255,196,90,${0.42 + depth * 0.4})`
-                : "rgba(150,165,255,.16)",
+                ? `rgba(255,176,46,${0.42 + depth * 0.4})`
+                : "rgba(47,230,255,.16)",
             );
             gl.addColorStop(1, "rgba(0,0,0,0)");
             g.fillStyle = gl;
@@ -1957,7 +1954,7 @@ void main(){
           const pk = Math.min(1, n.pulse);
           if (lit && pk > 0.02 && !RM) {
             g.globalAlpha = pk * 0.6;
-            g.strokeStyle = "#ffe9a0";
+            g.strokeStyle = "#ffe680";
             g.lineWidth = 1 + 3 * pk;
             g.beginPath();
             g.arc(n.x, n.y, R + (1 - pk) * (n.r * 0.9 + 22), 0, TAU);
@@ -1965,14 +1962,14 @@ void main(){
             g.globalAlpha = 1;
           }
           if (lit && depth > 0.05) {
-            g.strokeStyle = "rgba(255,198,90,.18)";
+            g.strokeStyle = "rgba(255,176,46,.18)";
             g.lineWidth = 1;
             g.beginPath();
             g.arc(n.x, n.y, n.r, 0, TAU);
             g.stroke();
           }
           if (lit && depth > 0.35) {
-            g.strokeStyle = `rgba(255,214,120,${0.15 + depth * 0.3})`;
+            g.strokeStyle = `rgba(255,196,70,${0.15 + depth * 0.3})`;
             g.lineWidth = 1.5;
             g.beginPath();
             for (let a = 0; a < 10; a++) {
@@ -1984,21 +1981,33 @@ void main(){
             }
             g.stroke();
           }
-          g.strokeStyle = lit
-            ? "#ffc65a"
+          // A neon tube: a wide soft halo in the pure colour, the tube, then a pale hot core.
+          // Amber is yours, cyan is there to catch.
+          const tube = lit
+            ? "#ffa31a"
             : n.gold
-              ? "#ffd76a"
+              ? "#ffe14a"
               : n === nextN
-                ? "rgba(232,238,255,.95)"
-                : "rgba(190,200,255,.55)";
+                ? "#8df3ff"
+                : "#00dcff";
+          g.strokeStyle = tube;
           if (n.type !== "fade" || lit) {
-            g.globalAlpha = lit ? 0.22 : n === nextN ? 0.16 : 0.08;
-            g.lineWidth = lit ? 9 : 7;
-            g.beginPath();
-            g.arc(n.x, n.y, R, 0, TAU);
-            g.stroke();
-            g.globalAlpha = 1;
+            g.globalCompositeOperation = "lighter";
+            const on = lit ? 1 : n === nextN ? 1.1 : 0.85;
+            for (const [w, al] of [
+              [18, 0.05],
+              [11, 0.09],
+              [6, 0.16],
+            ]) {
+              g.globalAlpha = al * on;
+              g.lineWidth = w;
+              g.beginPath();
+              g.arc(n.x, n.y, R, 0, TAU);
+              g.stroke();
+            }
+            g.globalCompositeOperation = "source-over";
           }
+          g.globalAlpha = lit || n === nextN || n.gold ? 1 : 0.9;
           g.lineWidth = lit ? 3 : 2;
           if (n.gold && !lit) {
             g.beginPath();
@@ -2014,7 +2023,7 @@ void main(){
               g.stroke();
             }
           }
-          if (false) text("your best", n.x, n.y - n.r - 18, 12, "#8affc1", 600);
+          if (false) text("your best", n.x, n.y - n.r - 18, 12, "#3dffa8", 600);
           if (n.type === "fade" && !lit) g.setLineDash([7, 6]);
           g.beginPath();
           g.arc(
@@ -2025,11 +2034,14 @@ void main(){
             -1.571 + TAU * (n.type === "fade" ? Math.max(0.02, n.fade) : 1),
           );
           g.stroke();
+          g.strokeStyle = lit ? "#fff0cc" : n.gold ? "#fffbe0" : "#d9fbff";
+          g.globalAlpha = lit || n === nextN ? 0.9 : 0.3;
+          g.lineWidth = lit ? 1.2 : 0.8;
+          g.stroke();
+          g.globalAlpha = 1;
           g.setLineDash([]);
           if (!glOn) {
-            g.fillStyle = lit
-              ? "rgba(255,214,120,.9)"
-              : "rgba(210,220,255,.35)";
+            g.fillStyle = lit ? "rgba(255,196,70,.9)" : "rgba(210,220,255,.35)";
             g.beginPath();
             g.arc(n.x, n.y, lit ? Math.min(6, n.o * 0.4) : n.r * 0.35, 0, TAU);
             g.fill();
@@ -2052,7 +2064,7 @@ void main(){
             g.globalAlpha = 1;
           }
           const hot =
-            combo >= 5 ? "#9fd0ff" : combo >= 2 ? "#ffb347" : "#ffe9a0";
+            combo >= 5 ? "#fff1c0" : combo >= 2 ? "#ff8f1f" : "#ffd23f";
           g.globalCompositeOperation = "lighter";
           g.lineCap = "round";
           g.strokeStyle = hot;
@@ -2150,17 +2162,18 @@ void main(){
           g.beginPath();
           g.arc(0, 0, hz + 60, 0, TAU);
           g.fill();
-          g.strokeStyle = "rgba(255,210,140,.6)";
+          g.strokeStyle = "rgba(255,130,210,.7)";
           g.lineWidth = 2;
           g.beginPath();
           g.arc(0, 0, hz, 0, TAU);
           g.stroke();
         }
         g.restore();
-        if (danger > 0) {
+        // The shader draws its own danger glow, and keeps the hole black.
+        if (danger > 0 && !glOn) {
           const dg = g.createLinearGradient(0, H * 0.45, 0, H);
-          dg.addColorStop(0, "rgba(150,60,220,0)");
-          dg.addColorStop(1, `rgba(150,60,220,${danger * 0.4})`);
+          dg.addColorStop(0, "rgba(255,30,140,0)");
+          dg.addColorStop(1, `rgba(255,30,140,${danger * 0.26})`);
           g.fillStyle = dg;
           g.fillRect(0, 0, W, H);
         }
@@ -2192,13 +2205,13 @@ void main(){
             y = H * 0.3;
           g.globalAlpha = a;
           spaced("0.3em");
-          text("ZONE " + (zone + 1), cx, y - 34 * u, 11 * u, "#ffe08a", 700);
+          text("ZONE " + (zone + 1), cx, y - 34 * u, 11 * u, "#ffd23f", 700);
           spaced("0.2em");
           text(ZONES[zone][0], cx, y, 30 * u, "#fff", 800);
           const hw = g.measureText(ZONES[zone][0]).width / 2 + 14 * u,
             len = 46 * u * eOut(clamp01((2.6 - banner) * 2));
           spaced("0px");
-          g.strokeStyle = "rgba(255,224,138,.7)";
+          g.strokeStyle = "rgba(255,210,63,.7)";
           g.lineWidth = 1;
           g.beginPath();
           g.moveTo(cx - hw, y - 10 * u);
@@ -2299,8 +2312,8 @@ void main(){
         );
         if (y1 - fy > 1) {
           const fg = g.createLinearGradient(0, y1, 0, y0);
-          fg.addColorStop(0, "#ff9a3c");
-          fg.addColorStop(1, past ? "#8affc1" : "#ffe9a0");
+          fg.addColorStop(0, "#ff7a1a");
+          fg.addColorStop(1, past ? "#3dffa8" : "#ffe680");
           panel(x - 1.5 * u, fy, 3 * u, y1 - fy, 1.5 * u, fg);
         }
         const gi = ghostAt();
@@ -2326,7 +2339,7 @@ void main(){
         g.globalAlpha = 1;
         if (best > 0) {
           const y = yOf(best);
-          g.fillStyle = "#8affc1";
+          g.fillStyle = "#3dffa8";
           g.fillRect(x - 9 * u, y - 1, 18 * u, 2);
           if (y - y0 > 14 * u)
             text(
@@ -2334,7 +2347,7 @@ void main(){
               x - 13 * u,
               y + 4 * u,
               11 * u,
-              "#8affc1",
+              "#3dffa8",
               700,
               "right",
             );
@@ -2345,7 +2358,7 @@ void main(){
           x + 6 * u,
           y0 - 26 * u,
           9 * u,
-          past ? "#8affc1" : "rgba(255,255,255,.6)",
+          past ? "#3dffa8" : "rgba(255,255,255,.6)",
           700,
           "right",
         );
@@ -2355,12 +2368,12 @@ void main(){
           x + 6 * u,
           y0 - 10 * u,
           15 * u,
-          past ? "#8affc1" : "#ffe08a",
+          past ? "#3dffa8" : "#ffd23f",
           800,
           "right",
         );
         if (state === "play") {
-          g.shadowColor = "#ffe9a0";
+          g.shadowColor = "#ffe680";
           g.shadowBlur = 10;
           g.fillStyle = "#fff";
           g.beginPath();
@@ -2408,7 +2421,7 @@ void main(){
         }
       }
       function drawHud(cx, u) {
-        g.shadowColor = scoreK > 0.05 ? "#ffc65a" : "rgba(5,2,12,.8)";
+        g.shadowColor = scoreK > 0.05 ? "#ffb02e" : "rgba(5,2,12,.8)";
         g.shadowBlur = 8 + 16 * scoreK;
         text(score, cx, 62 * u, 50 * u * (1 + 0.3 * scoreK), "#fff", 800);
         g.shadowBlur = 0;
@@ -2416,7 +2429,7 @@ void main(){
         if (combo > 0) {
           const n = Math.min(combo, 8),
             gap = 11 * u,
-            hot = combo >= 5 ? "#9fd0ff" : combo >= 2 ? "#ffb347" : "#ffe9a0";
+            hot = combo >= 5 ? "#fff1c0" : combo >= 2 ? "#ff8f1f" : "#ffd23f";
           g.fillStyle = hot;
           g.shadowColor = hot;
           g.shadowBlur = 8;
@@ -2451,7 +2464,7 @@ void main(){
               x,
               30 * u,
               11 * u,
-              "#9fd0ff",
+              "#6fe9ff",
               700,
               "left",
             );
@@ -2462,12 +2475,12 @@ void main(){
               g.beginPath();
               g.arc(x + 5 * u + k * 13 * u, 44 * u, 4 * u, 0, TAU);
               if (lit) {
-                g.fillStyle = "#ffd98a";
+                g.fillStyle = "#ffd23f";
                 g.fill();
               } else {
                 g.strokeStyle = missed
-                  ? "rgba(255,120,120,.8)"
-                  : "rgba(207,214,255,.6)";
+                  ? "rgba(255,92,138,.8)"
+                  : "rgba(170,235,255,.6)";
                 g.lineWidth = 1.5;
                 g.stroke();
               }
@@ -2508,7 +2521,7 @@ void main(){
               (rows[me - 1].score - score) +
               " behind " +
               rows[me - 1].name;
-        text(msg, cx, y, 13 * u, me === 0 ? "#8affc1" : "#ffc65a", 600);
+        text(msg, cx, y, 13 * u, me === 0 ? "#3dffa8" : "#ffb02e", 600);
       }
       // The daily board as a panel. Returns the y of its bottom edge.
       function drawBoardPanel(cx, top, u, rows, t) {
@@ -2519,7 +2532,7 @@ void main(){
           rh = 26 * u,
           h = 36 * u + (list.length + (pinned ? 2 : 0)) * rh + 8 * u,
           x = cx - w / 2,
-          medal = ["#ffe08a", "#e8ecff", "#ffc65a"];
+          medal = ["#ffd23f", "#e8ecff", "#ffb02e"];
         g.globalAlpha = eOut(seg(t, 0, 0.3));
         panel(
           x,
@@ -2528,10 +2541,10 @@ void main(){
           h,
           14 * u,
           "rgba(10,5,24,.62)",
-          "rgba(255,224,138,.25)",
+          "rgba(255,210,63,.25)",
         );
         spaced("0.12em");
-        text("TODAY", x + 16 * u, top + 23 * u, 11 * u, "#ffe08a", 700, "left");
+        text("TODAY", x + 16 * u, top + 23 * u, 11 * u, "#ffd23f", 700, "left");
         spaced("0px");
         text(
           board.total + (board.total === 1 ? " flight" : " flights"),
@@ -2554,7 +2567,7 @@ void main(){
               w - 12 * u,
               rh - 4,
               8 * u,
-              "rgba(255,224,138,.16)",
+              "rgba(255,210,63,.16)",
             );
           text(rank, x + 18 * u + dx, y, 15 * u, col, 800, "left");
           text(
@@ -2571,7 +2584,7 @@ void main(){
             x + w - 16 * u + dx,
             y,
             15 * u,
-            me ? "#ffe08a" : "#fff",
+            me ? "#ffd23f" : "#fff",
             me ? 800 : 600,
             "right",
           );
@@ -2588,7 +2601,7 @@ void main(){
         );
         if (pinned) {
           row(list.length, "⋯", "", "", false, "rgba(255,255,255,.4)");
-          row(list.length + 1, "#" + board.rank, "You", best, true, "#8affc1");
+          row(list.length + 1, "#" + board.rank, "You", best, true, "#3dffa8");
         }
         g.globalAlpha = 1;
         return top + h;
@@ -2605,12 +2618,12 @@ void main(){
           RM ? 0.9 : 0.55 + 0.45 * Math.abs(Math.sin(time * 3)),
           "#fff3cf",
           2.6 * u,
-          "#ffc65a",
+          "#ffb02e",
         );
         const lg = g.createLinearGradient(0, H * 0.22 - 52 * u, 0, H * 0.22);
         lg.addColorStop(0, "#fff8dc");
-        lg.addColorStop(1, "#ffb347");
-        g.shadowColor = "#ff9a3c";
+        lg.addColorStop(1, "#ff9d1f");
+        g.shadowColor = "#ff7a1a";
         g.shadowBlur = 28 * u;
         spaced("0.22em");
         text(
@@ -2623,7 +2636,7 @@ void main(){
         );
         spaced("0px");
         g.shadowBlur = 0;
-        g.strokeStyle = "rgba(255,224,138,.55)";
+        g.strokeStyle = "rgba(255,210,63,.55)";
         g.lineWidth = 1;
         g.beginPath();
         g.moveTo(cx - 70 * u * k, H * 0.22 + 14 * u);
@@ -2647,7 +2660,7 @@ void main(){
           "Fly any way you like. The sky is falling in.",
           H * 0.22 + 62 * u,
           14 * u,
-          "#9fd0ff",
+          "#6fe9ff",
           0.32,
         );
         line(
@@ -2662,7 +2675,7 @@ void main(){
             "Daily sky · " + DAY + " · the same stars for everyone",
             H * 0.22 + 106 * u,
             13 * u,
-            "#ffe08a",
+            "#ffd23f",
             0.45,
           );
         if (daily && ghosts.length)
@@ -2672,7 +2685,7 @@ void main(){
               : "Race today's top flights",
             H * 0.22 + 126 * u,
             13 * u,
-            "#8affc1",
+            "#3dffa8",
             0.55,
           );
         drawBoardPanel(cx, H * 0.66, u, 3, t - 0.5);
@@ -2688,11 +2701,11 @@ void main(){
             bw,
             32 * u,
             16 * u,
-            "rgba(255,224,138,.12)",
-            `rgba(255,224,138,${pl})`,
+            "rgba(255,210,63,.12)",
+            `rgba(255,210,63,${pl})`,
           );
           spaced("0.14em");
-          text("TAP TO BEGIN", cx + 2 * u, by + 21 * u, 13 * u, "#ffe9a0", 700);
+          text("TAP TO BEGIN", cx + 2 * u, by + 21 * u, 13 * u, "#ffe680", 700);
           spaced("0px");
           g.globalAlpha = 1;
         }
@@ -2710,7 +2723,7 @@ void main(){
           cx,
           top,
           84 * u * pop,
-          done && newBest ? "#8affc1" : "#fff",
+          done && newBest ? "#3dffa8" : "#fff",
           800,
         );
         let y = top + 34 * u;
@@ -2722,11 +2735,11 @@ void main(){
             104 * u,
             22 * u,
             11 * u,
-            "rgba(138,255,193,.16)",
-            "#8affc1",
+            "rgba(61,255,168,.16)",
+            "#3dffa8",
           );
           spaced("0.1em");
-          text("NEW BEST", cx + 2 * u, y, 12 * u, "#8affc1", 800);
+          text("NEW BEST", cx + 2 * u, y, 12 * u, "#3dffa8", 800);
           spaced("0px");
         } else {
           const bw = 180 * u,
@@ -2741,7 +2754,7 @@ void main(){
             "rgba(255,255,255,.14)",
           );
           if (k > 0.03)
-            panel(cx - bw / 2, y - 10 * u, bw * k, 6 * u, 3 * u, "#ffe08a");
+            panel(cx - bw / 2, y - 10 * u, bw * k, 6 * u, 3 * u, "#ffd23f");
           y += 16 * u;
           text(
             gap > 0 && gap <= Math.max(3, best * 0.15)
@@ -2750,7 +2763,7 @@ void main(){
             cx,
             y,
             13 * u,
-            "#ffe08a",
+            "#ffd23f",
           );
         }
         y += 24 * u;
@@ -2774,13 +2787,13 @@ void main(){
             cx,
             y,
             14 * u,
-            beat ? "#8affc1" : "#ffc65a",
+            beat ? "#3dffa8" : "#ffb02e",
             600,
           );
         }
         if (boardMsg) {
           y += 22 * u;
-          text(boardMsg, cx, y, 13 * u, "#8affc1", 600);
+          text(boardMsg, cx, y, 13 * u, "#3dffa8", 600);
         }
         g.globalAlpha = 1;
         y = drawBoardPanel(cx, y + 16 * u, u, 5, t - 1.1);
