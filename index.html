@@ -2695,16 +2695,12 @@ void main(){
         g.shadowColor = "#ff7a1a";
         g.shadowBlur = 28 * u;
         spaced("0.22em");
-        text(
-          "MOTH",
-          cx + 7 * u,
-          H * 0.22,
-          68 * u * (1 + 0.15 * (1 - eBack(k))),
-          lg,
-          800,
-        );
-        spaced("0px");
+        // Safari misplaces the glow of gradient text, so plain text casts it.
+        const size = 68 * u * (1 + 0.15 * (1 - eBack(k)));
+        text("MOTH", cx + 7 * u, H * 0.22, size, "#ff9d1f", 800);
         g.shadowBlur = 0;
+        text("MOTH", cx + 7 * u, H * 0.22, size, lg, 800);
+        spaced("0px");
         g.restore();
         {
           const a = eOut(seg(t, 0.6, 0.3));
