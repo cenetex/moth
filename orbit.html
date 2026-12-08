@@ -485,6 +485,18 @@
           addStar(x, y, -1, 0, rand(19, 23));
         }
       }
+      // For each star eaten, a loose one drifts in at the rim, so there is always sky to fly to.
+      function refill() {
+        for (let t = 0; t < 30; t++) {
+          const a = rand(0, TAU),
+            d = RIM - rand(0, 60),
+            x = Math.cos(a) * d,
+            y = Math.sin(a) * d;
+          if (stars.some((s) => Math.hypot(s.x - x, s.y - y) < 116)) continue;
+          addStar(x, y, -1, 0, rand(19, 23));
+          return;
+        }
+      }
       function reset() {
         stars = [];
         cons = {};
@@ -627,7 +639,7 @@
           conDone++;
           const bonus = c.n + conDone * 2;
           score += bonus;
-          hz = Math.max(HZ0 - 4, hz - 10);
+          hz = Math.max(HZ0 - 4, hz - 4);
           bounce = 1;
           if (conDone === 12) {
             score += 100;
@@ -705,16 +717,21 @@
           return;
         }
         runT += dt;
-        // The hole grows on its own, and a little more with every star it eats.
-        hz += (2 + Math.min(runT, 120) * 0.05) * dt;
+        // Every star falls slowly toward the hole, faster close in and as the run goes on.
+        const rush = 1 + runT / 150;
         for (const s of stars) {
+          s.d -= (2 + 150 / (Math.max(0, s.d - hz) + 30)) * rush * dt;
+          s.x = Math.cos(s.th) * s.d;
+          s.y = Math.sin(s.th) * s.d;
           s.r = sizeOf(s);
           s.o += (Math.min(s.ot, s.r) - s.o) * Math.min(1, dt * 8);
           s.pulse = Math.max(0, s.pulse - dt * 2.5);
         }
         for (const s of stars.filter((s) => s.d < hz + s.r * 0.4)) {
           stars.splice(stars.indexOf(s), 1);
-          hz += 25 / hz;
+          // Only eating makes the hole grow: each star adds the same small area.
+          hz = Math.sqrt(hz * hz + 260);
+          refill();
           burst(s.x, s.y, 16, s.seen ? "#ffb347" : "#9fb0ff", 120);
           beep(90, 0.3, "triangle", 0.09);
           if (!s.seen && s.con >= 0) {
@@ -906,6 +923,8 @@
         g.lineJoin = g.lineCap = "round";
         for (const id in cons) {
           const c = cons[id];
+          c.cx = c.pts.reduce((m, q) => m + q.x, 0) / c.n;
+          c.cy = c.pts.reduce((m, q) => m + q.y, 0) / c.n;
           if (
             Math.abs(c.cx - cam.x) > vw + 260 ||
             Math.abs(c.cy - cam.y) > vh + 260
@@ -964,7 +983,7 @@
             text(
               c.z.name.toUpperCase(),
               c.cx,
-              c.cy + 235,
+              Math.max(...c.pts.map((q) => q.y)) + 56,
               13,
               `rgba(${rgb},.6)`,
               700,
@@ -1348,7 +1367,7 @@
             500,
           );
           text(
-            "The black hole grows as it eats the stars",
+            "The stars are falling in, and each one feeds the hole",
             cx,
             H * 0.82 + 22 * u,
             13 * u,
