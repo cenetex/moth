@@ -229,10 +229,12 @@
         matchMedia("(prefers-reduced-motion: reduce)").matches
       );
 
-      // The view's turn: spring rate, top speed (radians a second), and the far sky's share.
+      // The view's turn: spring rate, top speed (radians a second), the far sky's share,
+      // and how far the hole drifts first (radians).
       const TURN = 5,
         TURNMAX = 1.5,
-        FARTURN = 0.25;
+        FARTURN = 0.25,
+        DRIFT = 0.35;
       const rand = (a, b) => a + Math.random() * (b - a);
       const speed = () => Math.min(110 + hops * 3, 220);
 
@@ -1467,8 +1469,10 @@
           let off = (-Math.atan2(face.y, face.x) - HPI - rotTo) % TAU;
           if (off > Math.PI) off -= TAU;
           if (off < -Math.PI) off += TAU;
-          // Small differences are left alone.
-          if (Math.abs(off) > 0.1) rotTo += off;
+          // The hole drifts a little to the side before the view turns, and then the view turns
+          // only enough to keep it there. A sign is set upright.
+          const slack = inSign ? 0 : DRIFT;
+          rotTo += off - Math.max(-slack, Math.min(slack, off));
         }
         turnView(dt);
         // On a sign, the whole figure is eased into frame.
