@@ -329,7 +329,8 @@
       let picks = [],
         bounces = 0,
         wide = 0,
-        slow = 0;
+        slow = 0,
+        gift = -12;
       let holes = [],
         shX = 0,
         shY = 0;
@@ -435,7 +436,7 @@
         acc = 0;
 
       // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
-      const SIM = 5;
+      const SIM = 6;
       const GHOST_COLS = ["#7fd4ff", "#ff9ad5", "#b6ff8a", "#c9a6ff"];
       let ghosting = false,
         ghosts = [],
@@ -589,6 +590,7 @@
         bounces = 0;
         wide = 0;
         slow = 0;
+        gift = -12;
         banner = 0;
         runT = 0;
         stepN = 0;
@@ -698,7 +700,10 @@
           maxCombo = Math.max(maxCombo, combo);
           log.push(deep ? "D" : perfect ? "C" : ".");
           const skip = p.from ? Math.max(0, n.i - p.from.i - 1) : 0;
-          if (skip > 0) grant(["bounce", "wide", "slow"][n.i % 3], n);
+          if (skip > 0 && hops - gift >= 12) {
+            gift = hops;
+            grant(["bounce", "wide", "slow"][n.i % 3], n);
+          }
           const gain = 1 + combo + skip * 2;
           score += gain;
           scoreK = 1;
