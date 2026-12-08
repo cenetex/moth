@@ -33,15 +33,22 @@ function play(aim) {
   return vm.runInContext(
     `(function (day, aim) {
     DAY = day; daily = true; reset();
-    for (let s = 0; s < 60 * 240 && state !== 'dead'; s++) {
+    for (let s = 0; s < 60 * 600 && state !== 'dead'; s++) {
       if (p.node && hops < 40) {
-        const n = nodes.find(m => !m.seen && !m.gone && m.i > p.node.i);
-        const tx = -dsin(p.ang) * p.dir, ty = dcos(p.ang) * p.dir, dx = n.x - p.x, dy = n.y - p.y;
-        if ((tx * dx + ty * dy) / Math.sqrt(dx * dx + dy * dy) > aim) tap();
+        const tx = -dsin(p.ang) * p.dir, ty = dcos(p.ang) * p.dir, home = far(p.x, p.y);
+        if (nodes.some(n => {
+          const dx = n.x - p.x, dy = n.y - p.y, d = far(dx, dy);
+          return !n.seen && !n.gone && n !== p.node && d < 300 && far(n.x, n.y) > home && (tx * dx + ty * dy) / d > aim;
+        })) tap();
       }
       step();
     }
-    return { taps: taps.slice(), score, lights: hops, dead: state === 'dead' };
+    const run = { taps: taps.slice(), score, lights: hops, dead: state === 'dead' };
+    run.ghost = JSON.stringify([flown.xy.slice(0, 600), flown.xy.length]);
+    ghostCache.clear();
+    reset();
+    run.rebuilt = JSON.stringify([ghosts[0].xy.slice(0, 600), ghosts[0].xy.length]);
+    return run;
   })`,
     ctx,
   )(day, aim);
@@ -62,6 +69,8 @@ const post = (port, body) =>
     good.score,
     "replay must match the played score",
   );
+  // A ghost recorded in flight must match the same run worked out from its taps.
+  assert.strictEqual(good.ghost, good.rebuilt, "ghosts must match");
 
   await new Promise((r) => server.listen(0, r));
   const port = server.address().port;

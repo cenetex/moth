@@ -5,7 +5,7 @@
     <title>Moth</title>
     <meta
       name="claude:search"
-      content="Moth is a one-button arcade game on a single page. A moth circles a star; tap or press space to leap along its path to the next star while a black hole below drags the constellations in. Light every star of a constellation before it is taken. Landing dead centre builds a combo and makes the star burn hotter. Higher up there are dying embers, drifting stars, binary twins, pulsars and black holes that bend your flight. The sky is drawn by a shader with nebulae and gravitational lensing. Everyone gets the same stars each day and can race the top scores."
+      content="Moth is a one-button arcade game on a single page. A moth circles a star; tap or press space to leap to the next one while a black hole pulls the whole sky in. Light the twelve signs of the zodiac star by star, land dead centre to build a combo, and skim the hole for double or triple points. Fall in and you bounce, but each bounce costs more. Everyone gets the same sky each day and can race the top scores."
     />
     <meta name="moth:api" content="" />
     <meta
@@ -121,7 +121,6 @@
         hops;
       let buf = 0,
         freeze = 0,
-        scoreK = 0,
         danger = 0,
         hb = 0,
         trailT = 0,
@@ -142,7 +141,7 @@
       };
       const keys = () =>
         daily
-          ? ["moth.daily." + DAY, "moth.dailyHops." + DAY]
+          ? ["moth.open.daily." + DAY, "moth.open.dailyHops." + DAY]
           : ["moth.best", "moth.bestHops"];
       function loadBest() {
         const k = keys();
@@ -203,7 +202,6 @@
       }
       function submitRun() {
         if (!API || !daily || !score) return;
-        boardMsg = "Sending your flight…";
         fetch(API + "/score", {
           method: "POST",
           headers: { "content-type": "text/plain" },
@@ -217,7 +215,7 @@
             }
             if (b.error) throw 0;
             gotBoard(b);
-            boardMsg = b.rank ? `You are #${b.rank} of ${b.total} today` : "";
+            boardMsg = "";
           })
           .catch(() => {
             boardMsg = "Board not reachable";
@@ -229,11 +227,20 @@
         matchMedia("(prefers-reduced-motion: reduce)").matches
       );
 
+      // The view's turn: spring rate, top speed (radians a second), the far sky's share,
+      // and how far the hole drifts first (radians).
+      const TURN = 5,
+        TURNMAX = 1.5,
+        FARTURN = 0.25,
+        DRIFT = 0.35;
       const rand = (a, b) => a + Math.random() * (b - a);
-      const speed = () => Math.min(110 + hops * 3, 220);
+      // How far the climb has come. Zones, speed and difficulty follow the score, so a bounce sends you back.
+      const climb = (more = 0) => (score + more) / 3;
+      const speed = () => Math.min(110 + climb() * 3, 220);
 
       const glc = document.getElementById("gl");
       let GLS = 1,
+        sharp = 1,
         gx = null;
       function resize() {
         dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -241,7 +248,7 @@
         H = innerHeight;
         cv.width = W * dpr;
         cv.height = H * dpr;
-        GLS = Math.min(dpr, 1.25);
+        GLS = Math.min(dpr, 1.25) * sharp;
         glc.width = Math.round(W * GLS);
         glc.height = Math.round(H * GLS);
         S = Math.min(W / 400, H / 640);
@@ -275,133 +282,507 @@
         } catch (e) {}
       }
 
+      // Sky hues run from teal to wine only: dim orange or yellow turns to mud.
       const ZONES = [
         ["", 232, 0],
-        ["EMBER", 12, -3],
-        ["DRIFT", 190, 2],
+        ["EMBER", 330, -3],
+        ["DRIFT", 205, 2],
         ["TWINS", 282, 5],
-        ["PULSAR", 205, 7],
+        ["PULSAR", 212, 7],
         ["HORIZON", 262, -5],
-        ["DEEP SKY", 150, 9],
+        ["DEEP SKY", 188, 9],
       ];
       const zoneOf = (i) => Math.min(6, Math.max(0, Math.floor((i - 1) / 10)));
       const GM = 3.5e6;
-      // The black hole below: a disc of radius HR whose top edge sits at tide.
-      const HR = 420;
-      const CON = [
-        "Lyra",
-        "Orion",
-        "Cygnus",
-        "Draco",
-        "Vela",
-        "Carina",
-        "Corvus",
-        "Aquila",
-        "Lupus",
-        "Hydra",
-        "Pavo",
-        "Ara",
-        "Crux",
-        "Auriga",
-        "Perseus",
-        "Cetus",
+      // The open sky. The black hole sits at the origin and every star falls toward it.
+      const LEASH = 225,
+        EAT = 40,
+        SPACE = 230,
+        FLY = 0.75;
+      let hz = 44,
+        front = 0,
+        idN = 0,
+        push = 0,
+        camX = 0,
+        camRot = 0,
+        rotTo = 0,
+        rotV = 0,
+        fr = 0,
+        frV = 0,
+        frX = 0,
+        frY = 0,
+        bgX = 0,
+        bgY = 0,
+        sign = null,
+        signN = 0,
+        signAt = 3,
+        signsDone = 0,
+        eatT = 0;
+      // The zodiac. p: stars, from the real figures, north up. o: the order to light them. e: which stars join. f: filled parts.
+      const ZODIAC = [
+        {
+          name: "Aries",
+          o: [0, 1, 2, 3],
+          p: [
+            [-180, -50],
+            [10, -40],
+            [110, 30],
+            [130, 120],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [2, 3],
+          ],
+          f: [],
+        },
+        {
+          name: "Taurus",
+          o: [1, 0, 4, 2, 3, 5],
+          p: [
+            [-190, -130],
+            [-200, 20],
+            [-20, 30],
+            [70, 80],
+            [10, -60],
+            [150, 150],
+          ],
+          e: [
+            [0, 4],
+            [4, 3],
+            [3, 2],
+            [2, 1],
+            [3, 5],
+          ],
+          f: [[4, 3, 2]],
+        },
+        {
+          name: "Gemini",
+          o: [4, 2, 0, 1, 3, 5],
+          p: [
+            [-60, -170],
+            [-150, -100],
+            [30, -60],
+            [-50, -10],
+            [140, 40],
+            [60, 130],
+          ],
+          e: [
+            [0, 2],
+            [2, 4],
+            [1, 3],
+            [3, 5],
+            [0, 1],
+            [2, 3],
+          ],
+          f: [[0, 1, 3, 2]],
+        },
+        {
+          name: "Cancer",
+          o: [2, 1, 0, 3, 4],
+          p: [
+            [0, 10],
+            [10, -85],
+            [20, -185],
+            [-110, 110],
+            [110, 140],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [0, 3],
+            [0, 4],
+          ],
+          f: [],
+        },
+        {
+          name: "Leo",
+          o: [4, 3, 2, 1, 0, 7, 6, 5],
+          p: [
+            [140, 110],
+            [120, 10],
+            [60, -70],
+            [70, -170],
+            [155, -205],
+            [-110, -40],
+            [-200, 70],
+            [-90, 70],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [2, 3],
+            [3, 4],
+            [2, 5],
+            [5, 6],
+            [6, 7],
+            [7, 0],
+            [5, 7],
+          ],
+          f: [
+            [0, 1, 2, 5, 7],
+            [5, 6, 7],
+          ],
+        },
+        {
+          name: "Virgo",
+          o: [5, 2, 1, 0, 6, 3, 4],
+          p: [
+            [30, 170],
+            [40, 75],
+            [60, -20],
+            [-20, -70],
+            [-60, -150],
+            [190, -80],
+            [-90, 70],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [2, 3],
+            [3, 4],
+            [2, 5],
+            [3, 6],
+            [6, 0],
+          ],
+          f: [[0, 1, 2, 3, 6]],
+        },
+        {
+          name: "Libra",
+          o: [3, 0, 1, 2, 4],
+          p: [
+            [80, 20],
+            [-20, -110],
+            [-110, 0],
+            [70, 140],
+            [-130, 130],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [2, 0],
+            [2, 4],
+            [0, 3],
+          ],
+          f: [[0, 1, 2]],
+        },
+        {
+          name: "Scorpius",
+          o: [0, 1, 2, 3, 4, 5, 6, 7, 8],
+          p: [
+            [150, -180],
+            [170, -90],
+            [180, 10],
+            [60, -50],
+            [20, 40],
+            [-10, 130],
+            [-90, 190],
+            [-180, 150],
+            [-170, 55],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [1, 3],
+            [3, 4],
+            [4, 5],
+            [5, 6],
+            [6, 7],
+            [7, 8],
+          ],
+          f: [],
+        },
+        {
+          name: "Sagittarius",
+          o: [7, 6, 0, 1, 2, 3, 4, 5],
+          p: [
+            [-5, -20],
+            [45, -110],
+            [95, -10],
+            [180, 60],
+            [70, 120],
+            [-80, 110],
+            [-100, -40],
+            [-185, 50],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [0, 2],
+            [2, 3],
+            [3, 4],
+            [4, 2],
+            [4, 5],
+            [5, 0],
+            [0, 6],
+            [6, 7],
+            [7, 5],
+          ],
+          f: [
+            [0, 1, 2],
+            [2, 3, 4],
+            [0, 2, 4, 5],
+            [0, 6, 7, 5],
+          ],
+        },
+        {
+          name: "Capricornus",
+          o: [0, 1, 2, 3, 4, 5],
+          p: [
+            [180, -100],
+            [150, -5],
+            [40, 130],
+            [-70, 110],
+            [-180, -40],
+            [0, -40],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [2, 3],
+            [3, 4],
+            [4, 5],
+            [5, 0],
+          ],
+          f: [[0, 1, 2, 3, 4, 5]],
+        },
+        {
+          name: "Aquarius",
+          o: [0, 1, 6, 2, 3, 4, 5],
+          p: [
+            [200, 80],
+            [150, -30],
+            [40, -100],
+            [-55, -130],
+            [-100, 0],
+            [-60, 130],
+            [50, 30],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [2, 3],
+            [3, 4],
+            [4, 5],
+            [2, 6],
+          ],
+          f: [],
+        },
+        {
+          name: "Pisces",
+          o: [3, 2, 1, 0, 4, 5, 6, 7],
+          p: [
+            [-190, 150],
+            [-150, 20],
+            [-110, -90],
+            [-50, -180],
+            [-70, 110],
+            [50, 70],
+            [140, 20],
+            [190, -75],
+          ],
+          e: [
+            [0, 1],
+            [1, 2],
+            [2, 3],
+            [0, 4],
+            [4, 5],
+            [5, 6],
+            [6, 7],
+          ],
+          f: [],
+        },
       ];
-      const conOf = (i) => Math.floor((i - 1) / 5);
-      let conLit = {},
-        topI = 0;
-      // Where to draw a star: ones already passed are dragged in and shrink as the hole nears.
-      function suck(n) {
-        const dx = n.x - 200,
-          dy = n.y - tide - HR,
-          d = Math.sqrt(dx * dx + dy * dy),
-          gap = d - HR;
-        if (gap > 170 || n === p.node || !(n.seen || n.i < topI))
-          return [n.x, n.y, 1, gap];
-        const f = 1 - Math.max(0, gap) / 170,
-          f2 = f * f,
-          sw = (n.i % 2 ? 1 : -1) * f2 * 46;
-        return [
-          n.x - (dx / d) * f2 * 70 - (dy / d) * sw,
-          n.y - (dy / d) * f2 * 70 + (dx / d) * sw,
-          1 - 0.65 * f2,
-          gap,
-        ];
+      const suck = (n) => [n.x, n.y, 1, 1];
+      const far = (x, y) => Math.sqrt(x * x + y * y);
+      // The stars of a sign that may be lit now: either end to begin, then one at a time along it.
+      function need(c) {
+        const o = c.z.o;
+        if (c.done || c.lost) return [];
+        return c.lit
+          ? [c.dir > 0 ? o[c.lit] : o[c.n - 1 - c.lit]]
+          : [o[0], o[c.n - 1]];
       }
+      // Stars shrink as they near the hole.
+      const shrink = (d) =>
+        0.5 + 0.5 * Math.max(0, Math.min(1, (d - hz) / 130));
       const POWER = {
-        bounce: ["BOUNCE", "#8affc1"],
-        wide: ["WIDE CATCH", "#7fd4ff"],
-        slow: ["SLOW TIME", "#c9a6ff"],
+        comet: ["COMET", "#3dffa8"],
+        slow: ["SLOW TIME", "#3dffa8"],
       };
       let picks = [],
-        bounces = 0,
-        wide = 0,
+        peak = 0,
+        bounceN = 0,
+        zoneTop = 0,
+        high = 0,
+        comet = 0,
+        powN = 0,
+        timeK = 1,
         slow = 0,
-        wallHit = 0,
         gift = -12;
       let holes = [],
         shX = 0,
         shY = 0;
-      function addNode() {
-        const a = nodes[nodes.length - 1],
-          i = a.i + 1,
-          z = zoneOf(i);
-        const d = Math.min(i, 40) / 40,
-          roll = rnd(),
+      function mkNode(x, y, r, o) {
+        const n = Object.assign(
+          {
+            i: idN++,
+            x,
+            y,
+            bx: x,
+            by: y,
+            d: far(x, y),
+            base: r,
+            r,
+            seen: false,
+            pulse: 0,
+            gold: false,
+            type: "plain",
+            fade: 1,
+            con: null,
+            k: 0,
+          },
+          o,
+        );
+        n.o = n.ot = n.r;
+        nodes.push(n);
+        return n;
+      }
+      const clearOf = (x, y, q) =>
+        !nodes.some((m) => far(m.bx - x, m.by - y) < q);
+      // One ring of stars, added far outside the view.
+      function addShell() {
+        const step = 110,
+          lanes = Math.max(
+            6,
+            Math.round((TAU * (hz + 380) * step) / (SPACE * SPACE)),
+          ),
+          off = rr(0, TAU),
+          z = zoneOf(climb(4)),
+          d = Math.min(climb(4), 40) / 40,
           kinds = ["fade", "drift", "twin", "pulsar"];
-        const type =
-          z === 0 || z === 5 || roll > 0.7
-            ? "plain"
-            : z < 5
-              ? kinds[z - 1]
-              : kinds[Math.min(3, Math.floor((roll / 0.7) * 4))];
-        let x;
-        do {
-          x = rr(90, 310);
-        } while (Math.abs(x - a.bx) < 50);
-        const y = a.by - rr(130, 170 + 40 * d),
-          r = 46 - 18 * d + rr(-3, 3),
-          gold = rnd() < 0.07 && i > 4;
-        // A black hole beside the path bends every leap that passes it.
-        if (rnd() < (z === 5 ? 0.6 : z > 5 ? 0.25 : 0)) {
-          const side = rnd() < 0.5 ? -1 : 1,
-            hy = (a.by + y) / 2,
-            hx = Math.min(
-              360,
-              Math.max(40, (a.bx + x) / 2 + side * rr(75, 115)),
-            );
-          const clear = (qx, qy, q) =>
-            (hx - qx) * (hx - qx) + (hy - qy) * (hy - qy) > (q + 70) * (q + 70);
-          if (clear(a.bx, a.by, a.r) && clear(x, y, r))
-            holes.push({ x: hx, y: hy, r: 15 });
-        }
-        const mk = (o) => {
-          const n = Object.assign(
-            {
-              i,
-              x,
-              bx: x,
-              y,
-              by: y,
-              r,
-              seen: false,
-              pulse: 0,
-              gold: false,
+        front += step;
+        for (let k = 0; k < lanes; k++) {
+          const th = off + ((k + rr(-0.3, 0.3)) * TAU) / lanes,
+            R = front + rr(-35, 35),
+            x = dcos(th) * R,
+            y = dsin(th) * R,
+            r = 46 - 18 * d + rr(-3, 3),
+            roll = rnd(),
+            gold = rnd() < 0.05 && hops > 3,
+            ph = rr(0, TAU),
+            pw = rnd();
+          if (!clearOf(x, y, 120)) continue;
+          const type =
+            z === 0 || z === 5 || roll > 0.6
+              ? "plain"
+              : z < 5
+                ? kinds[z - 1]
+                : kinds[Math.min(3, Math.floor((roll / 0.6) * 4))];
+          if ((z === 5 && roll < 0.2) || (z > 5 && roll > 0.93)) {
+            holes.push({ x, y, r: 15 });
+            continue;
+          }
+          if (type === "twin") {
+            mkNode(x, y, r * 0.8, { type, ph, tw: 48 });
+            mkNode(x, y, r * 0.8, { type, ph: ph + Math.PI, tw: 48 });
+          } else if (type === "drift")
+            mkNode(x, y, r, {
               type,
-              fade: 1,
-            },
-            o,
-          );
-          n.o = n.ot = n.r;
-          nodes.push(n);
+              ph,
+              amp: rr(25, 45),
+              sp: rr(0.9, 1.5),
+              gold,
+            });
+          else if (type === "pulsar") mkNode(x, y, r, { type, ph, gold });
+          else {
+            const n = mkNode(x, y, r, { type, gold });
+            // Now and then a plain star ahead of the moth holds a power-up in its heart.
+            if (
+              type === "plain" &&
+              !gold &&
+              pw < 0.3 &&
+              hops >= 4 &&
+              hops - gift >= 9 &&
+              x * p.x + y * p.y > 0.88 * far(x, y) * far(p.x, p.y) &&
+              !nodes.some(
+                (m) => m.power && !m.seen && far(m.x - p.x, m.y - p.y) < 1000,
+              )
+            )
+              n.power = ["comet", "slow"][powN++ % 2];
+          }
+        }
+      }
+      // A zodiac sign drifts in ahead of the moth. It falls as one piece, so it keeps its shape.
+      function addSign() {
+        const pd = far(p.x, p.y),
+          th = datan2(p.y, p.x) + rr(-0.35, 0.35),
+          R = pd + 620,
+          cx = dcos(th) * R,
+          cy = dsin(th) * R,
+          z = ZODIAC[(signAt0 + signN++) % 12],
+          // Turned so the figure stands upright with the hole below it.
+          ct = dcos(th + HPI) * 0.85,
+          st = dsin(th + HPI) * 0.85,
+          pts = z.p.map((q) => [
+            cx + q[0] * ct - q[1] * st,
+            cy + q[0] * st + q[1] * ct,
+          ]);
+        nodes = nodes.filter(
+          (m) =>
+            m === p.node ||
+            m.seen ||
+            !pts.some((q) => far(m.bx - q[0], m.by - q[1]) < 125),
+        );
+        sign = {
+          z,
+          cx,
+          cy,
+          n: z.p.length,
+          lit: 0,
+          lost: 0,
+          dir: 1,
+          done: false,
         };
-        if (type === "twin") {
-          const ph = rr(0, TAU);
-          mk({ r: r * 0.85, ph, tw: 48 });
-          mk({ r: r * 0.85, ph: ph + Math.PI, tw: 48 });
-        } else if (type === "drift")
-          mk({ amp: rr(25, 50), ph: rr(0, TAU), sp: rr(0.9, 1.5), gold });
-        else if (type === "pulsar") mk({ ph: rr(0, TAU), r0: r, gold });
-        else mk({ gold });
+        const rad = Math.max(16, 19 - climb() * 0.05);
+        sign.pts = pts.map((q, k) => mkNode(q[0], q[1], rad, { con: sign, k }));
+      }
+      let signAt0 = 0;
+      // Move every star toward the hole by the same small step. A sign moves as one.
+      function fall(q) {
+        let sx = 0,
+          sy = 0,
+          whole = false;
+        if (sign) {
+          // Near the hole a sign breaks up, and each star falls on its own.
+          const d = far(sign.cx, sign.cy) || 1;
+          whole = d > hz + 180;
+          sx = (-sign.cx / d) * q;
+          sy = (-sign.cy / d) * q;
+          if (whole) {
+            sign.cx += sx;
+            sign.cy += sy;
+          }
+        }
+        front -= q;
+        const drop = (o, kx, ky) => {
+          const d = far(o[kx], o[ky]) || 1;
+          o[kx] -= (o[kx] / d) * q;
+          o[ky] -= (o[ky] / d) * q;
+        };
+        for (const n of nodes) {
+          const ox = n.bx,
+            oy = n.by;
+          if (whole && n.con === sign) {
+            n.bx += sx;
+            n.by += sy;
+          } else drop(n, "bx", "by");
+          n.x += n.bx - ox;
+          n.y += n.by - oy;
+        }
+        for (const h of holes) drop(h, "x", "y");
+        // In flight the moth is carried too, so a leap stays a straight line across the sky.
+        if (!p.node) drop(p, "x", "y");
       }
       // Where a leap made now would go, bent by any black hole nearby.
       function aimPath() {
@@ -416,11 +797,7 @@
         for (const h of holes)
           if ((h.x - x) * (h.x - x) + (h.y - y) * (h.y - y) < 90000)
             near = true;
-        for (
-          let i = 0;
-          i < 40 && len < (near ? 230 : bounces ? 150 : 62);
-          i++
-        ) {
+        for (let i = 0; i < 40 && len < (near ? 230 : 62); i++) {
           for (const h of holes) {
             const hx = h.x - x,
               hy = h.y - y,
@@ -433,7 +810,6 @@
           }
           x += vx * STEP;
           y += vy * STEP;
-          if (bounces && ((x < 5 && vx < 0) || (x > 395 && vx > 0))) vx = -vx;
           len += Math.sqrt(vx * vx + vy * vy) * STEP;
           if (len > 10) pts.push(x, y);
         }
@@ -448,41 +824,51 @@
         acc = 0;
 
       // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
-      const SIM = 8;
-      const GHOST_COLS = ["#7fd4ff", "#ff9ad5", "#b6ff8a", "#c9a6ff"];
+      const SIM = 106;
+      const GHOST_COLS = ["#8fb8ff", "#a99bff", "#9aa6d8", "#c3a8e0"];
       let ghosting = false,
         ghosts = [],
         rivals = [],
         serverGhosts = [],
         startStep = -1;
-      const ghostKey = () => "moth.ghost." + DAY + ".v" + SIM;
-      function ownGhost() {
+      const ghostKey = () => "moth.open.ghost." + DAY + ".v" + SIM;
+      let ownMem = "[]";
+      // Your five best runs today, best first.
+      function ownGhosts() {
         try {
-          const o = JSON.parse(store(ghostKey()) || "null");
-          return o && Array.isArray(o.taps) ? o : null;
+          const o = JSON.parse(store(ghostKey()) || ownMem);
+          return Array.isArray(o) ? o.filter((r) => Array.isArray(r.taps)) : [];
         } catch (e) {
-          return null;
+          return [];
         }
       }
       function saveOwnGhost() {
         if (!daily || !score) return;
-        const o = ownGhost();
-        if (!o || score > o.score)
-          store(ghostKey(), JSON.stringify({ score, taps }));
+        const list = ownGhosts();
+        list.push({ score, taps: taps.slice() });
+        // Flown just now, so there is no need to work it out again.
+        ghostCache.set(DAY + taps.join(), { ...flown, score });
+        list.sort((a, b) => b.score - a.score);
+        // Kept in memory too, for pages that may not store anything.
+        ownMem = JSON.stringify(list.slice(0, 5));
+        store(ghostKey(), ownMem);
         setRivals();
       }
-      // Rivals are the day's top runs plus your own best. Each is only a list of tap times.
+      // Each rival is only a list of tap times. The hole is the same centre for every run,
+      // so each run can be shown round it, even though its stars fell differently.
       function setRivals() {
-        const own = ownGhost();
         rivals = serverGhosts.filter((r) => r.name !== myName).slice(0, 3);
-        if (own)
+        ownGhosts().forEach((r, i) =>
           rivals.push({
-            name: "your best",
-            score: own.score,
-            taps: own.taps,
-            me: true,
-          });
+            name: i ? "run " + (i + 1) : "your best",
+            score: r.score,
+            taps: r.taps,
+            me: !i,
+          }),
+        );
       }
+      const ghostCache = new Map();
+      let flown = { xy: [], sc: [] };
       // Re-play each rival on today's sky and keep where it was at every step.
       function buildGhosts() {
         ghosts = [];
@@ -490,11 +876,22 @@
         const keep = [time, hueCur, boardMsg];
         ghosting = true;
         rivals.forEach((r, ri) => {
+          const key = DAY + r.taps.join();
+          if (ghostCache.has(key)) {
+            ghosts.push(
+              Object.assign({}, ghostCache.get(key), {
+                name: r.name,
+                me: !!r.me,
+                col: r.me ? "#ffd23f" : GHOST_COLS[ri % GHOST_COLS.length],
+              }),
+            );
+            return;
+          }
           reset();
           const xy = [],
             sc = [];
           let i = 0;
-          for (let s = 0; s < 18000 && state !== "dead"; s++) {
+          for (let s = 0; s < 7200 && state !== "dead"; s++) {
             while (i < r.taps.length && r.taps[i] === s) {
               act();
               i++;
@@ -510,105 +907,79 @@
             ghosts.push({
               name: r.name,
               me: !!r.me,
-              col: r.me ? "#ffe08a" : GHOST_COLS[ri % GHOST_COLS.length],
+              col: r.me ? "#ffd23f" : GHOST_COLS[ri % GHOST_COLS.length],
               xy,
               sc,
               score,
             });
+          if (sc.length) ghostCache.set(key, ghosts[ghosts.length - 1]);
         });
         ghosting = false;
         [time, hueCur, boardMsg] = keep;
       }
       const ghostAt = () => stepN - startStep - 1;
+      // Past runs, faint and small, far back in the sky: each circles the hole at half its real height.
       function drawGhosts() {
         if (state === "ready" || startStep < 0) return;
-        const gi = ghostAt();
+        const k = ghostAt();
+        const at = (gh, j) => {
+          const x = gh.xy[j * 2],
+            y = gh.xy[j * 2 + 1],
+            d = far(x, y) || 1,
+            r = hz + 14 + Math.max(0, d - hz) * 0.5;
+          return [(x / d) * r, (y / d) * r];
+        };
         for (const [li, gh] of ghosts.entries()) {
-          const n = gh.sc.length,
-            k = Math.min(gi, n - 1);
-          if (k < 0) continue;
-          const x = gh.xy[k * 2],
-            y = gh.xy[k * 2 + 1],
-            out = gi >= n;
-          if (Math.abs(y - camY) > 700) continue;
-          g.globalAlpha = out ? 0.45 : 0.8;
+          const n = gh.sc.length;
+          if (k < 0 || k >= n) continue;
+          const a = (gh.me ? 0.75 : 0.5) * Math.min(1, (n - k) / 30);
           g.strokeStyle = gh.col;
-          g.fillStyle = gh.col;
-          g.lineWidth = 2;
-          if (out) {
+          g.lineWidth = 1.5;
+          let q = at(gh, k);
+          if (far(q[0] - camX, q[1] - camY) > Math.hypot(W, H) / S / 2 + 120)
+            continue;
+          q = at(gh, Math.max(0, k - 40));
+          for (let j = Math.max(k & 1, k - 38); j <= k; j += 2) {
+            const r = at(gh, j);
+            g.globalAlpha = a * 0.6 * (1 - (k - j) / 40);
             g.beginPath();
-            g.moveTo(x - 6, y - 6);
-            g.lineTo(x + 6, y + 6);
-            g.moveTo(x + 6, y - 6);
-            g.lineTo(x - 6, y + 6);
+            g.moveTo(q[0], q[1]);
+            g.lineTo(r[0], r[1]);
             g.stroke();
-          } else {
-            g.beginPath();
-            for (let j = Math.max(0, k - 12); j <= k; j++)
-              g.lineTo(gh.xy[j * 2], gh.xy[j * 2 + 1]);
-            g.stroke();
-            const j = Math.max(0, k - 2),
-              hx = x - gh.xy[j * 2],
-              hy = y - gh.xy[j * 2 + 1];
-            drawMoth(
-              x,
-              y,
-              hx || hy ? Math.atan2(hy, hx) : -HPI,
-              RM ? 0.8 : 0.4 + 0.5 * Math.abs(Math.sin(time * 16 + li)),
-              gh.col,
-              0.9,
-            );
+            q = r;
           }
-          text(
-            out ? gh.name + " · " + gh.score : gh.name,
-            x,
-            y - 16 - li * 11,
-            11,
+          const o = at(gh, Math.max(0, k - 2));
+          g.globalAlpha = a;
+          drawMoth(
+            q[0],
+            q[1],
+            Math.atan2(q[1] - o[1], q[0] - o[0]),
+            RM ? 0.8 : 0.35 + 0.6 * Math.abs(Math.sin(time * 10 + li * 2)),
             gh.col,
-            600,
+            0.75,
           );
-          g.globalAlpha = 1;
         }
-      }
-      // Who is ahead right now, by score at the same moment of the run.
-      function raceRows() {
-        const gi = ghostAt();
-        const rows = ghosts.map((gh) => ({
-          name: gh.name,
-          col: gh.col,
-          out: gi >= gh.sc.length,
-          score: gi < 0 ? 0 : gh.sc[Math.min(gi, gh.sc.length - 1)],
-        }));
-        rows.push({ name: "you", col: "#ffffff", you: true, score });
-        return rows.sort((a, b) => b.score - a.score || (a.you ? -1 : 1));
+        g.globalAlpha = 1;
       }
 
       function reset() {
         if (!ghosting) buildGhosts();
         startStep = -1;
+        if (!ghosting) flown = { xy: [], sc: [] };
         rnd = daily ? seeded("moth " + DAY) : Math.random;
         log = [];
         maxCombo = 0;
-        nodes = [
-          {
-            i: 0,
-            x: 200,
-            bx: 200,
-            y: 0,
-            by: 0,
-            r: 46,
-            o: 46,
-            ot: 46,
-            seen: true,
-            pulse: 0,
-            fade: 1,
-          },
-        ];
+        nodes = [];
         zone = 0;
         holes = [];
         picks = [];
-        bounces = 0;
-        wide = 0;
+        peak = 0;
+        bounceN = 0;
+        zoneTop = 0;
+        high = 0;
+        comet = 0;
+        powN = 0;
+        timeK = 1;
         slow = 0;
         gift = -12;
         banner = 0;
@@ -616,27 +987,39 @@
         stepN = 0;
         taps = [];
         boardMsg = "";
-        while (nodes.length < 10) addNode();
+        hz = 44;
+        idN = 0;
+        push = 0;
+        sign = null;
+        signN = 0;
+        signAt = 3;
+        signsDone = 0;
+        eatT = 0;
+        score = 0;
+        hops = 0;
+        signAt0 = Math.floor(rr(0, 12));
+        const s0 = mkNode(0, -(hz + 250), 46, { seen: true });
         p = {
-          node: nodes[0],
+          node: s0,
           rad: 46,
           left: false,
           ang: Math.PI / 2,
           dir: 1,
-          x: 200,
-          y: 46,
+          x: s0.x,
+          y: s0.y + 46,
           vx: 0,
           vy: 0,
           fly: 0,
           from: null,
         };
+        front = 30;
+        while (front < hz + 1000) addShell();
         score = 0;
         combo = 0;
         hops = 0;
-        tide = 340;
-        conLit = {};
-        topI = 0;
-        camY = 0;
+        camX = 0;
+        camRot = rotTo = rotV = fr = frV = 0;
+        camY = s0.y + 5;
         deadT = 0;
         parts = [];
         pops = [];
@@ -645,7 +1028,6 @@
         newBest = false;
         buf = 0;
         freeze = 0;
-        scoreK = 0;
         danger = 0;
         why = "";
         state = "ready";
@@ -674,27 +1056,53 @@
         p.vy = dcos(p.ang) * p.dir * v;
         p.from = p.node;
         p.node = null;
+        p.comet = comet ? 2 : 0;
+        comet = 0;
         p.fly = 0;
         p.left = false;
         beep(240 + speed() * 0.4, 0.06, "triangle", 0.06);
       }
 
-      // A power-up, thrown out of the sun you reach by skipping one on the way.
+      // A power-up, thrown out of a star when the moth flies through its glowing heart.
       function grant(kind, n) {
-        if (kind === "bounce") {
-          bounces = 5;
-        } else if (kind === "wide") wide = 3;
+        if (kind === "comet") comet = 1;
         else slow = 4;
         picks.push({ x: n.x, y: n.y, kind, t: 0 });
         pops.push({
           x: n.x,
-          y: n.y - n.r - 36,
+          y: n.y,
+          up: n.r + 40,
           text: POWER[kind][0],
           t: 0,
           col: POWER[kind][1],
         });
         beep(660, 0.12, "triangle", 0.1);
         beep(990, 0.2, "sine", 0.08);
+      }
+      // Light a star, and finish its sign if it was the last one.
+      function lightSign(n) {
+        const c = n.con;
+        n.seen = true;
+        if (!c || c.lost) return;
+        if (!c.lit) c.dir = n.k === c.z.o[0] ? 1 : -1;
+        if (++c.lit < c.n) return;
+        c.done = true;
+        signsDone++;
+        const bonus = c.n + signsDone * 2;
+        score += bonus;
+        peak = Math.max(peak, score);
+        push += 90;
+        pops.push({
+          x: n.x,
+          y: n.y,
+          up: n.r + 66,
+          text: c.z.name.toUpperCase(),
+          t: 0,
+          col: "#6fe9ff",
+        });
+        beep(523, 0.25, "triangle", 0.09);
+        beep(659, 0.35, "triangle", 0.08);
+        beep(784, 0.5, "sine", 0.08);
       }
       function land(n, perfect, cr, dx, dy) {
         p.node = n;
@@ -705,79 +1113,82 @@
         n.o = n.r;
         const deep = Math.abs(cr) < n.r * 0.2;
         n.pulse = deep ? 2 : 1;
-        if (!n.seen) {
-          n.seen = true;
-          hops++;
-          if (bounces > 0) bounces--;
-          if (wide > 0) wide--;
-          if (slow > 0) slow--;
-          if (zoneOf(n.i) > zone) {
-            zone = zoneOf(n.i);
-            banner = 2.6;
-            beep(523, 0.5, "triangle", 0.08);
-            beep(784, 0.6, "sine", 0.06);
+        const c = n.con;
+        let wrong = false;
+        if (c && !n.seen && !need(c).includes(n.k)) {
+          if (c.lit) {
+            wrong = true;
+            // Out of order: the whole sign goes dark again.
+            c.lit = 0;
+            for (const m of c.pts) m.seen = false;
+            combo = 0;
+            shake = 8;
+            pops.push({
+              x: n.x,
+              y: n.y,
+              up: n.r + 14,
+              text: c.z.name.toUpperCase() + " RESTARTS",
+              t: 0,
+              col: "#ff5c8a",
+            });
+            beep(180, 0.3, "sawtooth", 0.07);
           }
+        }
+        const ok = !c || need(c).includes(n.k);
+        if (!n.seen && n.paid) {
+          // Lit again after a restart: it counts for the sign, not for points.
+          if (ok) lightSign(n);
+          beep(330, 0.1, "sine", 0.08);
+        } else if (!n.seen && (ok || !wrong)) {
+          n.paid = true;
+          if (ok) lightSign(n);
+          hops++;
+          if (slow > 0) slow--;
           if (!perfect && combo >= 3) beep(150, 0.22, "triangle", 0.08);
           combo = perfect ? combo + 1 : 0;
           maxCombo = Math.max(maxCombo, combo);
           log.push(deep ? "D" : perfect ? "C" : ".");
-          const skip = p.from ? Math.max(0, n.i - p.from.i - 1) : 0;
-          if (skip > 0 && hops - gift >= 12) {
-            gift = hops;
-            grant(["bounce", "wide", "slow"][n.i % 3], n);
+          // A long leap past nearer stars counts as a skip.
+          const skip = p.fly <= FLY && p.fly * speed() * 2.5 > 330 ? 1 : 0;
+          if (n.power) {
+            const heart = Math.abs(cr) < n.r * 0.45;
+            gift = heart ? hops : hops - 4;
+            if (heart) grant(n.power, n);
           }
-          topI = Math.max(topI, n.i);
-          const c = conOf(n.i);
-          conLit[c] = (conLit[c] || 0) + 1;
-          if (conLit[c] === 5) {
-            // A whole constellation lit before the hole took it: points, and the hole falls back.
-            score += 5;
-            tide += 60;
-            pops.push({
-              x: 200,
-              y: n.y - n.r - 62,
-              text: CON[c % CON.length].toUpperCase() + " COMPLETE +5",
-              t: 0,
-              col: "#9fd0ff",
-            });
-            beep(523, 0.25, "triangle", 0.09);
-            beep(659, 0.35, "triangle", 0.08);
-            beep(784, 0.5, "sine", 0.08);
-          }
-          const gain = 1 + combo + skip * 2;
+          const gap = far(n.x, n.y) - hz,
+            mult = gap < 60 ? 3 : gap < 115 ? 2 : 1,
+            gain = (1 + combo + skip * 2) * mult;
           score += gain;
-          scoreK = 1;
+          peak = Math.max(peak, score);
+          findZone();
           freeze = deep ? 0.08 : perfect ? 0.04 : 0;
           if (n.gold && perfect) {
-            tide += 140;
+            push += 140;
             pops.push({
               x: n.x,
-              y: n.y - n.r - 62,
+              y: n.y,
+              up: n.r + 66,
               text: "THE HOLE FALLS BACK",
               t: 0,
-              col: "#ffd76a",
+              col: "#ffe14a",
             });
             beep(784, 0.4, "triangle", 0.1);
           }
           pops.push({
             x: n.x,
-            y: n.y - n.r - 14,
-            text:
-              (skip
-                ? "SKIP +"
-                : perfect
-                  ? deep
-                    ? "DEEP +"
-                    : "CENTRE +"
-                  : "+") + gain,
+            y: n.y,
+            up: n.r + 14,
+            text: score,
+            size: deep ? 34 : perfect ? 28 : 22,
             t: 0,
-            col: perfect ? "#ffe08a" : "#cfd6ff",
+            col:
+              score > best && best ? "#3dffa8" : perfect ? "#ffd23f" : "#fff",
           });
           burst(
             deep ? n.x : p.x,
             deep ? n.y : p.y,
             deep ? 40 : perfect ? 22 : 8,
-            perfect ? "#ffd76a" : "#aab4ff",
+            perfect ? "#ffe14a" : "#2fe6ff",
             perfect ? 260 : 140,
           );
           if (perfect) {
@@ -793,18 +1204,60 @@
             beep(f * 1.5, 0.2, "triangle", 0.04);
           } else beep(262, 0.16, "sine", 0.1);
           if (score > best) {
-            if (!newBest && best > 0)
-              pops.push({
-                x: n.x,
-                y: n.y - n.r - 40,
-                text: "NEW BEST",
-                t: 0,
-                col: "#8affc1",
-              });
             newBest = true;
           }
         } else beep(196, 0.1, "sine", 0.07);
-        while (nodes[nodes.length - 1].y > n.y - 1400) addNode();
+      }
+
+      // Touch a star and fly on. A sign star out of turn is left as it is.
+      function brush(n, cr, dx, dy) {
+        if (!n.seen && (!n.con || need(n.con).includes(n.k)))
+          land(n, true, cr, dx, dy);
+        p.node = null;
+        p.from = n;
+        p.left = false;
+        p.fly = 0;
+      }
+      // The zone the score belongs to. Only a first arrival is announced.
+      function findZone() {
+        const z = zoneOf(climb());
+        if (z > zoneTop) {
+          zoneTop = z;
+          banner = 2.6;
+          beep(523, 0.5, "triangle", 0.08);
+          beep(784, 0.6, "sine", 0.06);
+        } else if (z < zone) beep(196, 0.6, "sine", 0.08);
+        zone = z;
+      }
+      const toll = () => 2 * bounceN + 1;
+      // A black hole throws the moth back, along (ux, uy) from its centre.
+      // Each bounce costs more than the last: 1, 3, 5, 7 and so on.
+      function bounceOff(ux, uy, v) {
+        score -= toll();
+        bounceN++;
+        findZone();
+        const k = p.vx * ux + p.vy * uy;
+        if (k < 0) {
+          p.vx -= 2 * k * ux;
+          p.vy -= 2 * k * uy;
+        }
+        const q = Math.sqrt(p.vx * p.vx + p.vy * p.vy) || 1;
+        p.vx *= v / q;
+        p.vy *= v / q;
+        p.fly = 0;
+        shake = 12;
+        pops.push({
+          x: p.x,
+          y: p.y,
+          up: 24,
+          text: score,
+          size: 28,
+          t: 0,
+          col: "#ff5cae",
+        });
+        burst(p.x, p.y, 30, "#ff3ca0", 300);
+        beep(330, 0.3, "triangle", 0.14);
+        beep(660, 0.35, "sine", 0.1);
       }
 
       function die(reason) {
@@ -812,9 +1265,11 @@
         deadT = 0;
         shake = 14;
         why = reason;
+        // A run is worth the most it ever held.
+        score = peak;
         freeze = 0.1;
         danger = 0;
-        burst(p.x, p.y, 40, "#ff8a6a", 320);
+        burst(p.x, p.y, 40, "#ff3ca0", 320);
         beep(110, 0.5, "sawtooth", 0.12);
         if (ghosting) return;
         if (score > best) {
@@ -874,15 +1329,46 @@
         }
       });
 
+      function turnView(dt) {
+        // A damped spring: slow in, slow out, no overshoot, and a new target never jerks it.
+        const lag = (2 * TURNMAX) / TURN,
+          pull = Math.max(-lag, Math.min(lag, rotTo - camRot));
+        rotV += (TURN * TURN * pull - 2 * TURN * rotV) * dt;
+        camRot += rotV * dt;
+      }
+
       function update(dt) {
-        CATCH = Math.max(10, 20 - hops * 0.25) + (wide > 0 ? 22 : 0);
+        const real = dt;
+        timeK += ((slow > 0 ? 0.6 : 1) - timeK) * Math.min(1, dt * 6);
+        dt *= timeK;
+        CATCH = Math.max(10, 20 - climb() * 0.25);
         time += dt;
-        scoreK = Math.max(0, scoreK - dt * 5);
         shake *= Math.pow(0.002, dt);
         banner = Math.max(0, banner - dt);
         hueCur += (ZONES[zone][1] - hueCur) * Math.min(1, dt * 1.5);
         if (state === "play") runT += dt;
+        if (state === "play") {
+          const v = 36 + Math.min(climb(), 60) * 1.5,
+            gap = far(p.x, p.y) - hz;
+          // The sky falls as fast as the dark used to rise, and the hole is never far behind.
+          // A sign you have begun holds the sky up while you finish it.
+          const held = sign && sign.lit && !sign.done;
+          let q = v * (held ? 0.4 : 1);
+          q += Math.max(0, gap - (held ? LEASH + 220 : LEASH)) * 4;
+          q *= dt;
+          if (push > 0) {
+            const k = Math.min(push, 300 * dt);
+            push -= k;
+            q -= k;
+          }
+          fall(q);
+          while (front < far(p.x, p.y) + 800) addShell();
+        }
         for (const n of nodes) {
+          n.d = far(n.x, n.y);
+          if (!(n.type === "pulsar" && !n.seen)) n.r = n.base * shrink(n.d);
+          if (!n.seen) n.ot = n.r;
+          else if (n.ot > n.r) n.ot = n.r;
           n.pulse = Math.max(0, n.pulse - dt * 2.5);
           n.o += (n.ot - n.o) * Math.min(1, dt * 9);
           if (n.type === "drift") n.x = n.bx + dsin(runT * n.sp + n.ph) * n.amp;
@@ -891,7 +1377,7 @@
             n.x = n.bx + dcos(a) * n.tw;
             n.y = n.by + dsin(a) * n.tw;
           } else if (n.type === "pulsar" && !n.seen) {
-            n.r = n.r0 * (1 + 0.28 * dsin(runT * 4 + n.ph));
+            n.r = n.base * shrink(n.d) * (1 + 0.28 * dsin(runT * 4 + n.ph));
             n.o = n.ot = n.r;
           }
         }
@@ -905,7 +1391,6 @@
         }
         pops = pops.filter((q) => (q.t += dt) < 1);
         picks = picks.filter((k) => (k.t += dt) < 0.9);
-        wallHit = Math.max(0, wallHit - dt * 3);
         if (state === "dead") {
           deadT += dt;
           return;
@@ -918,8 +1403,7 @@
 
         if (p.node) {
           p.rad += (p.node.ot - p.rad) * Math.min(1, dt * 9);
-          p.ang +=
-            p.dir * Math.min(speed() / p.rad, 4.5) * (slow > 0 ? 0.55 : 1) * dt;
+          p.ang += p.dir * Math.min(speed() / p.rad, 4.5) * dt;
           p.x = p.node.x + dcos(p.ang) * p.rad;
           p.y = p.node.y + dsin(p.ang) * p.rad;
           const on = p.node;
@@ -929,10 +1413,11 @@
               on.gone = true;
               pops.push({
                 x: on.x,
-                y: on.y - on.r - 14,
+                y: on.y,
+                up: on.r + 14,
                 text: "BURNED OUT",
                 t: 0,
-                col: "#ff9a7a",
+                col: "#ff5c8a",
               });
               beep(120, 0.25, "triangle", 0.1);
               launch();
@@ -944,50 +1429,57 @@
             const hx = h.x - p.x,
               hy = h.y - p.y,
               d2 = hx * hx + hy * hy;
-            if (d2 < h.r * h.r) return die("Fell past the horizon");
+            if (d2 < h.r * h.r) {
+              if (score < toll()) return die("Fell past the horizon");
+              const d = Math.sqrt(d2) || 1;
+              bounceOff(-hx / d, -hy / d, Math.sqrt(p.vx * p.vx + p.vy * p.vy));
+              p.x = h.x - (hx / d) * (h.r + 2);
+              p.y = h.y - (hy / d) * (h.r + 2);
+              continue;
+            }
             if (d2 < 78400) {
               const k = ((GM / Math.max(d2, 900)) * dt) / Math.sqrt(d2);
               p.vx += hx * k;
               p.vy += hy * k;
             }
           }
+          // Miss, and the hole reels the moth back in: the leap bends, then falls.
+          if (p.fly > FLY) {
+            const fd = far(p.x, p.y) || 1,
+              pullK = Math.min(1, Math.min(4, (p.fly - FLY) * 5) * dt);
+            if (p.fly - dt <= FLY) {
+              combo = 0;
+              p.comet = 0;
+              beep(300, 0.5, "sine", 0.06);
+              beep(150, 0.7, "triangle", 0.06);
+            }
+            p.vx += ((-p.x / fd) * 620 - p.vx) * pullK;
+            p.vy += ((-p.y / fd) * 620 - p.vy) * pullK;
+          }
           p.x += p.vx * dt;
           p.y += p.vy * dt;
-          // With a bounce the side walls throw the moth back; without one it flies off into the dark.
-          if (bounces && ((p.x < 5 && p.vx < 0) || (p.x > 395 && p.vx > 0))) {
-            p.x = p.x < 200 ? 5 : 395;
-            p.vx = -p.vx;
-            p.fly = 0;
-            shake = 6;
-            wallHit = 1;
-            pops.push({
-              x: p.x < 200 ? 44 : 356,
-              y: p.y - 18,
-              text: "BOUNCE",
-              t: 0,
-              col: POWER.bounce[1],
-            });
-            burst(p.x, p.y, 16, POWER.bounce[1], 220);
-            beep(330, 0.18, "triangle", 0.12);
-            beep(660, 0.22, "sine", 0.08);
-          }
           const v = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
           for (const n of nodes) {
             if (n.gone) continue;
             const dx = p.x - n.x,
-              dy = p.y - n.y;
+              dy = p.y - n.y,
+              cat = n.con ? Math.min(CATCH, 9) : CATCH;
             if (n === p.from && !p.left) {
-              if (dx * dx + dy * dy > (n.r + CATCH + 4) * (n.r + CATCH + 4))
+              if (dx * dx + dy * dy > (n.r + cat + 4) * (n.r + cat + 4))
                 p.left = true;
               continue;
             }
-            if (dx * dx + dy * dy <= (n.r + CATCH) * (n.r + CATCH)) {
+            if (dx * dx + dy * dy <= (n.r + cat) * (n.r + cat)) {
               const cr = (dx * p.vy - dy * p.vx) / v;
-              land(n, Math.abs(cr) < n.r * 0.35, cr, dx, dy);
+              // A comet flies through stars, lighting them.
+              if (p.comet) {
+                if (n.seen || (n.con && !need(n.con).includes(n.k))) continue;
+                p.comet--;
+                brush(n, cr, dx, dy);
+              } else land(n, Math.abs(cr) < n.r * 0.35, cr, dx, dy);
               break;
             }
           }
-          if (!p.node && p.fly > 2.2) return die("Lost in the dark");
         }
         trailT += dt;
         if (trailT >= 1 / 60) {
@@ -997,23 +1489,111 @@
         }
 
         if (state === "play") {
-          tide -= (36 + Math.min(hops, 60) * 1.5) * dt;
-          tide = Math.min(tide, p.y + 260);
-          const hx = p.x - 200,
-            hy = p.y - tide - HR,
-            hd = Math.sqrt(hx * hx + hy * hy);
-          if (hd < HR + 4) return die("The black hole took you");
-          danger = Math.max(0, 1 - (hd - HR) / 90);
+          const hd = far(p.x, p.y);
+          if (hd < hz + 6) {
+            if (score < toll()) return die("The black hole took you");
+            const ux = p.x / hd,
+              uy = p.y / hd;
+            if (p.node) {
+              p.from = p.node;
+              p.node = null;
+            }
+            p.left = false;
+            p.x = ux * (hz + 12);
+            p.y = uy * (hz + 12);
+            p.vx = -ux;
+            p.vy = -uy;
+            bounceOff(ux, uy, speed() * 2.5);
+          }
+          danger = Math.max(0, Math.min(1, 1 - (hd - hz) / 90));
           hb -= dt;
           if (danger > 0.5 && hb <= 0) {
             hb = 0.5;
             beep(70, 0.14, "sine", 0.16);
           }
         }
-        const ty = p.node ? p.node.y : p.y;
-        camY += (ty - camY) * Math.min(1, dt * 5);
-        while (nodes.length > 12 && nodes[0].y > tide + 300) nodes.shift();
-        while (holes.length && holes[0].y > tide + 300) holes.shift();
+        // The camera rests on the star and keeps it near the middle.
+        const on = p.node || p,
+          od = far(on.x, on.y) || 1,
+          ck = Math.min(1, dt * 5);
+        // The view turns to keep the hole below. It starts in flight, when there is nothing to aim,
+        // and holds still while circling, inside a sign, and on a close pass of the hole.
+        const inSign =
+            sign && (p.node || p.fly > FLY ? on : p.from || p).con === sign,
+          face = inSign ? { x: sign.cx, y: sign.cy } : on;
+        if (p.node || (!inSign && od > hz + 120)) {
+          let off = (-Math.atan2(face.y, face.x) - HPI - rotTo) % TAU;
+          if (off > Math.PI) off -= TAU;
+          if (off < -Math.PI) off += TAU;
+          // The hole drifts a little to the side before the view turns, and then the view turns
+          // only enough to keep it there. A sign is set upright.
+          const slack = inSign ? 0 : DRIFT;
+          rotTo += off - Math.max(-slack, Math.min(slack, off));
+        }
+        turnView(real);
+        // On a sign, the whole figure is eased into frame.
+        const framed = sign && on.con === sign;
+        if (framed) {
+          frX = sign.cx;
+          frY = sign.cy;
+        }
+        frV += (TURN * TURN * ((framed ? 0.85 : 0) - fr) - 2 * TURN * frV) * dt;
+        fr += frV * dt;
+        const mx = ((on.x - (on.x / od) * 5) * (1 - fr) + frX * fr - camX) * ck,
+          my = ((on.y - (on.y / od) * 5) * (1 - fr) + frY * fr - camY) * ck,
+          // The far sky turns only a little, so the eye has something steady.
+          bt = camRot * (1 - FARTURN);
+        camX += mx;
+        camY += my;
+        bgX += mx * Math.cos(bt) - my * Math.sin(bt);
+        bgY += mx * Math.sin(bt) + my * Math.cos(bt);
+        if (state !== "play") return;
+        // The hole eats what reaches it. Each star adds the same small area, so it grows very slowly.
+        eatT -= dt;
+        nodes = nodes.filter((n) => {
+          if (n === p.node || far(n.x, n.y) > hz + n.r * 0.2) return true;
+          hz = Math.sqrt(hz * hz + EAT);
+          burst(n.x, n.y, 6, n.seen ? "#ff9d1f" : "#2fe6ff", 110);
+          if (eatT <= 0) {
+            eatT = 0.35;
+            beep(64, 0.22, "sine", 0.06);
+          }
+          n.eaten = true;
+          const c = n.con;
+          if (c && !n.seen && !c.done) {
+            // One unlit star gone and the sign is lost. The rest become plain stars.
+            if (c.lit)
+              pops.push({
+                x: p.x,
+                y: p.y,
+                up: 50,
+                text: c.z.name.toUpperCase() + " LOST",
+                t: 0,
+                col: "#ff5c8a",
+              });
+            c.lost++;
+            for (const m of c.pts) m.con = null;
+            sign = null;
+            signAt = hops + 3;
+          }
+          return false;
+        });
+        // Loose stars that drift onto a sign are swept aside.
+        if (sign)
+          nodes = nodes.filter(
+            (n) =>
+              n.con ||
+              n === p.node ||
+              n === p.from ||
+              !sign.pts.some((m) => far(m.x - n.bx, m.y - n.by) < 88),
+          );
+        holes = holes.filter((h) => far(h.x, h.y) > hz);
+        if (sign) {
+          if (!nodes.some((n) => n.con === sign)) {
+            sign = null;
+            signAt = hops + 4;
+          }
+        } else if (hops >= signAt && p.node) addSign();
       }
 
       function text(s, x, y, size, col, weight = 600, align = "center") {
@@ -1031,21 +1611,22 @@ precision highp float;
 precision mediump float;
 #endif
 uniform vec2 uRes;
-uniform float uT, uS, uOX, uCy, uScroll, uHue, uTide, uDanger;
-uniform vec4 uA[10];
-uniform vec4 uB[10];
+uniform float uT, uS, uOX, uCy, uScroll, uScrollX, uHue, uDanger;
+uniform vec3 uC;
+uniform vec2 uR;
+uniform vec3 uG[2];
+uniform vec2 uV;
+uniform vec4 uA[20];
+uniform vec4 uB[20];
+uniform vec3 uK[20];
 uniform vec3 uH[3];
 uniform vec3 uM;
 float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
   return mix(mix(h21(i), h21(i + vec2(1., 0.)), f.x), mix(h21(i + vec2(0., 1.)), h21(i + vec2(1., 1.)), f.x), f.y); }
 float fbm(vec2 p){ float a = .5, s = 0.; for (int i = 0; i < 4; i++) { s += a * vn(p); p = p * 2.03 + vec2(17., 9.); a *= .5; } return s; }
-// Colour of a black body at K kelvin: red dwarfs near 3000, blue giants above 10000.
-vec3 bb(float K){ float t = K / 100.; vec3 c;
-  c.r = t <= 66. ? 1. : clamp(1.2929362 * pow(t - 60., -.1332048), 0., 1.);
-  c.g = t <= 66. ? clamp(.3900816 * log(t) - .6318414, 0., 1.) : clamp(1.1298909 * pow(t - 60., -.0755148), 0., 1.);
-  c.b = t >= 66. ? 1. : (t <= 19. ? 0. : clamp(.5432068 * log(t - 10.) - 1.1962541, 0., 1.));
-  return c; }
+// The far clouds are soft, so three octaves are enough.
+float fbm3(vec2 p){ return .5 * vn(p) + .25 * vn(p * 2.03 + vec2(17., 9.)) + .125 * vn(p * 4.1209 + vec2(51.51, 27.27)) + .03125; }
 vec3 pal(float h){ return .5 + .5 * cos(6.2832 * (h - vec3(0., .33, .67))); }
 float field(vec2 p, float sc){ vec2 q = p / sc, i = floor(q), f = fract(q); float r = h21(i);
   if (r < .7) return 0.;
@@ -1055,46 +1636,74 @@ float field(vec2 p, float sc){ vec2 q = p / sc, i = floor(q), f = fract(q); floa
 void main(){
   vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
   vec2 w = vec2((px.x - uOX) / uS, (px.y - uCy) / uS);
+  vec2 dC = w - uC.xy; float rC = length(dC) + .001;
+  // Deep in the hole everything is black.
+  if (rC < uC.z - 130.) { gl_FragColor = vec4(vec3(.0034, 0., .0102) + (h21(px + uT) - .5) / 255., 1.); return; }
   vec2 b = w; float open = 1.; vec3 add = vec3(0.);
   for (int i = 0; i < 3; i++) {
     vec3 h = uH[i]; if (h.z <= 0.) continue;
     vec2 d = w - h.xy; float r = length(d) + .001;
     b -= d / r * (h.z * h.z * 3.2 / max(r, h.z * .6));
     open *= smoothstep(h.z * .92, h.z * 1.08, r);
-    add += vec3(1., .86, .62) * .9 * exp(-abs(r - h.z * 1.45) / (h.z * .11));
-    vec2 e = vec2(d.x, d.y * 3.4); float er = length(e), an = atan(e.y, e.x);
+    add += vec3(1., .5, .82) * .9 * exp(-abs(r - h.z * 1.45) / (h.z * .11));
+    vec2 e = vec2(d.x, d.y * 3.4); float er = length(e);
+    if (er > h.z * 4.8 || er < h.z * 1.7) continue;
+    float an = atan(e.y, e.x);
     float band = smoothstep(h.z * 1.7, h.z * 2.3, er) * smoothstep(h.z * 4.8, h.z * 3.1, er);
     float dop = .5 + .5 * cos(an - .5);
     float sw = .55 + .45 * vn(vec2(an * 3. - uT * 2.2, er * .2));
-    add += bb(3800. + 4200. * dop) * band * (.25 + dop) * sw * 1.2;
+    add += mix(vec3(.45, .08, 1.), vec3(1., .2, .6), dop) * band * (.25 + dop) * sw * 1.2;
   }
-  vec2 dC = w - vec2(200., uTide + 420.); float rC = length(dC), aC = atan(dC.x, -dC.y);
-  b -= dC / rC * (1800. / max(rC - 380., 14.));
-  vec2 bp = vec2(b.x, b.y + uScroll);
-  float n1 = fbm(bp * .006 + vec2(0., uT * .01)), n2 = fbm(bp * .013 + vec2(40., -uT * .015));
-  vec3 col = vec3(.012, .014, .035);
-  col += pal(uHue) * pow(n1, 3.) * .45 + pal(uHue + .1) * pow(n2, 4.) * .4;
+  vec2 dir = dC / rC; float sn = sin(uT * .06), cs = cos(uT * .06); dir = mat2(cs, sn, -sn, cs) * dir;
+  b -= dC / rC * (1800. / max(rC - uC.z + 40., 14.));
+  vec2 bp = vec2(b.x * uR.x + b.y * uR.y, b.y * uR.x - b.x * uR.y) + vec2(uScrollX, uScroll);
+  float n1 = fbm3(bp * .006 + vec2(0., uT * .01)), n2 = fbm3(bp * .013 + vec2(40., -uT * .015));
+  vec3 col = vec3(.008, .007, .026);
+  col += pal(uHue) * n1 * n1 * n1 * .36 + pal(uHue - .08) * n2 * n2 * n2 * n2 * .34;
   col += vec3(.9, .95, 1.) * (field(bp, 34.) + .6 * field(bp * 1.7 + 50., 34.));
+  // Auroras: curtains hung round the hole, behind the stars. A crisp hem below, rays that fade upward,
+  // and gaps, so each reads as weather and not as a drawn ring. They turn with the stars.
+  vec2 ad = vec2(dC.x * uV.x + dC.y * uV.y, dC.y * uV.x - dC.x * uV.y) / rC;
+  for (int i = 0; i < 2; i++) {
+    vec3 G = uG[i];
+    float far = rC - G.x;
+    if (G.z <= 0. || far < -110. || far > 360.) continue;
+    float sd = G.y * 40.;
+    float fold = (vn(ad * 2.2 + sd + uT * .05) - .5) * 90. + (vn(ad * 5. + sd - uT * .07) - .5) * 24.;
+    float h = far - fold;
+    float ray = .6 * vn(ad * 12. + sd + uT * .12) + .4 * vn(ad * 34. - sd - uT * .18);
+    ray = smoothstep(.1, .95, ray);
+    float veil = .22 + .78 * smoothstep(.2, .65, vn(ad * 1.9 + sd * 2. - uT * .03));
+    float rise = smoothstep(-34., 16., h);
+    float body = rise * rise * exp(-max(h - 8., 0.) / (34. + 100. * ray)) * (.35 + .65 * ray);
+    vec3 hem = pow(pal(G.y), vec3(1.5)), top = pow(pal(G.y < .6 ? G.y + .2 : G.y - .17), vec3(1.5));
+    col += mix(hem, top, smoothstep(0., 130., h)) * body * veil * G.z;
+  }
   col = col * open + add;
-  for (int i = 0; i < 10; i++) {
-    vec4 A = uA[i]; vec4 B = uB[i]; if (A.w <= 0.) continue;
+  for (int i = 0; i < 20; i++) {
+    vec4 A = uA[i]; if (A.w <= 0.) break;
+    vec4 B = uB[i]; vec3 c = uK[i];
     vec2 d = w - A.xy; float r = length(d) + .001, R = A.z;
     if (B.x > .5) {
-      vec3 c = pow(bb(B.y), vec3(1.7));
-      float disc = smoothstep(R, R - 1.5, r);
-      float mu = sqrt(max(0., 1. - r * r / (R * R)));
-      float gran = .82 + .36 * fbm(d * .4 + vec2(uT * .4, float(i) * 7.));
-      float rays = .72 + .28 * vn(vec2(atan(d.y, d.x) * 4., uT * .5 + float(i)));
-      vec3 s = c * (.5 + .8 * mu) * gran * disc * 1.05;
-      s += c * (R * R / (r * r + R * R * .6)) * .42 * rays * (1. - disc);
-      s += c * .05 * A.w / (r + A.w * .2);
+      float disc = smoothstep(R, R - 1.5, r), rays = .86;
+      // Rays only show close by. Further out they even out to their mean.
+      if (r < R * 8.) rays += .28 * (vn(vec2(atan(d.y, d.x) * 4., uT * .5 + float(i))) - .5) * smoothstep(8., 5., r / R);
+      vec3 s = c * (R * R / (r * r + R * R * .6) * .75 * rays * (1. - disc) + .05 * A.w / (r + A.w * .2));
+      if (r < R) {
+        float mu = sqrt(1. - r * r / (R * R));
+        s += (c * (.75 + .7 * mu) + vec3(1., .55, .12) * mu * mu * .8) * (.82 + .36 * fbm(d * .4 + vec2(uT * .4, float(i) * 7.))) * disc;
+      }
       col += s * B.w;
     } else {
-      vec3 tint = B.z > 3.5 ? vec3(1., .8, .35) : B.z > 1.5 ? vec3(.5, .85, 1.) : B.z > .5 ? vec3(1., .5, .3) : vec3(.45, .55, 1.);
+      float e = abs(r - R);
       col = mix(col, vec3(.015, .02, .045), smoothstep(R, R - 1.5, r) * .9);
-      col += tint * .11 * A.w * A.w / (r * r + A.w * A.w * .5);
-      col += tint * .25 * smoothstep(1.6, 0., abs(r - R));
-      if (B.z > 1.5 && B.z < 2.5) {
+      col += c * .07 * A.w * A.w / (r * r + A.w * A.w * .5);
+      if (e < 110.) {
+        col += c * (1.1 * exp(-e / 2.2) + .5 * exp(-e / 8.) + .12 * exp(-e / 22.));
+        col += vec3(.8) * smoothstep(1.3, 0., e);
+        if (B.z > 4.5) col += vec3(.1, 1., .55) * (.7 + .3 * sin(uT * 5.)) * exp(-e / 7.);
+      }
+      if (B.z > 1.5 && B.z < 2.5 && r < A.w * 16.) {
         float beam = pow(abs(cos(atan(d.y, d.x) + uT * 4.)), 48.);
         col += vec3(.55, .85, 1.) * beam * exp(-r / (A.w * 2.4));
       }
@@ -1102,14 +1711,18 @@ void main(){
   }
   vec2 md = w - uM.xy;
   col += vec3(1., .9, .6) * uM.z * 26. / (dot(md, md) + 42.);
-  float rim = rC - 420. + sin(aC * 28. + uT * 2.) * 1.5 + (fbm(vec2(aC * 24., uT * .3)) - .5) * 5.;
-  float below = smoothstep(8., -30., rim);
-  float swirl = fbm(vec2(aC * 46. - uT * .5, rim * .03 + uT * .2));
-  col += vec3(.5, .2, .95) * smoothstep(190., 0., rim) * swirl * swirl * .55 * (1. - below);
+  // The hole's gas, and only near it.
+  float below = 0.;
+  if (rC < uC.z + 210.) {
+  float rim = rC - uC.z + (fbm(dir * 8. + uT * .3) - .5) * 9.;
+  below = smoothstep(8., -30., rim);
+  float swirl = fbm(dir * (7. + min(uC.z, 400.) * .03) + vec2(0., rim * .012 - uT * .35));
+  col += vec3(.46, .03, .95) * smoothstep(190., 0., rim) * swirl * swirl * .55 * (1. - below);
   col = mix(col, vec3(.002, 0., .006), below);
-  col += vec3(.6, .22, 1.) * exp(-abs(rim) / 13.) * (.3 + .55 * swirl) * (1. + uDanger);
-  col += vec3(1., .82, .55) * exp(-abs(rim + 4.) / 3.5) * .55;
-  col += vec3(.35, .1, .55) * uDanger * .35 * smoothstep(-.2, 1., px.y / uRes.y);
+  col += vec3(1.5, .0, .62) * exp(-abs(rim) / 13.) * (.4 + .6 * swirl) * (1. + uDanger);
+  col += vec3(1., .3, .68) * exp(-abs(rim + 4.) / 3.) * .6;
+  }
+  col += vec3(.5, .03, .28) * uDanger * (1. - below) * .55 * smoothstep(-.2, 1., px.y / uRes.y);
   vec2 q = px / uRes - .5;
   col *= 1. - .55 * dot(q, q);
   col = 1. - exp(-col * 1.7);
@@ -1161,10 +1774,15 @@ void main(){
             "uCy",
             "uScroll",
             "uHue",
-            "uTide",
+            "uScrollX",
+            "uC",
+            "uR",
+            "uG",
+            "uV",
             "uDanger",
             "uA",
             "uB",
+            "uK",
             "uH",
             "uM",
           ])
@@ -1172,8 +1790,9 @@ void main(){
           gx = {
             gl,
             u,
-            A: new Float32Array(40),
-            B: new Float32Array(40),
+            A: new Float32Array(80),
+            B: new Float32Array(80),
+            K: new Float32Array(60),
             Hh: new Float32Array(9),
             err: "",
           };
@@ -1189,62 +1808,168 @@ void main(){
       }
       let glErr = "";
       initGL();
+      // A height in points, as a distance from the hole. It follows the score, so what marks a height
+      // sinks as you climb and rises as you drop.
+      const heightOf = (at) => hz + 250 + (at - high) * 10;
+      // Each zone begins at an aurora. Two of [radius, hue, strength]: your zone's, and the next one up.
+      function rings() {
+        const out = new Float32Array(6);
+        if (state !== "play") return out;
+        high = RM ? score : high + (score - high) * 0.03;
+        const z = Math.floor((high - 3) / 30);
+        for (let i = 0; i < 2; i++) {
+          const q = z + i,
+            at = 3 + 30 * q;
+          if (q < 1 || !ZONES[q]) continue;
+          out[i * 3] = heightOf(at);
+          out[i * 3 + 1] = ZONES[q][1] / 360;
+          out[i * 3 + 2] =
+            (0.38 + 0.4 * Math.exp(-Math.abs(at - high) / 8)) *
+            clamp01((out[i * 3] - hz - 110) / 120);
+        }
+        return out;
+      }
+      // Your highest score: a thin ring of stardust.
+      const DUST = Array.from({ length: 260 }, (_, i) => [
+        Math.cos(i * 2.39996),
+        Math.sin(i * 2.39996),
+        ((i * 7919) % 101) / 101 - 0.5,
+        0.7 + 1.1 * (((i * 31) % 17) / 17),
+      ]);
+      function drawBest() {
+        const top = Math.max(best, peak);
+        if (state !== "play" || !top) return;
+        const R = heightOf(top),
+          fade = clamp01((R - hz - 30) / 80);
+        g.fillStyle = peak > best ? "#9dffd6" : "#dfe8ff";
+        // Only the dots in view.
+        const edge = Math.hypot(W, H) / S / 2 + 20;
+        if (!fade || Math.abs(Math.hypot(camX, camY) - R) > edge) return;
+        for (let i = 0; i < 260; i++) {
+          const q = DUST[i],
+            x = q[0] * (R + q[2] * 26),
+            y = q[1] * (R + q[2] * 26);
+          if (Math.abs(x - camX) > edge || Math.abs(y - camY) > edge) continue;
+          const tw = RM
+            ? 0.6
+            : 0.5 + 0.5 * Math.sin(time * (1 + q[2]) + i * 1.7);
+          g.globalAlpha = fade * (0.12 + 0.5 * tw) * (1 - Math.abs(q[2]));
+          g.beginPath();
+          g.arc(x, y, q[3], 0, TAU);
+          g.fill();
+        }
+        g.globalAlpha = 1;
+      }
+      // Colour of a black body at K kelvin: red dwarfs near 3000, blue giants above 10000.
+      function blackbody(K) {
+        const t = K / 100,
+          hot = t > 66;
+        return [
+          hot ? 1.2929362 * Math.pow(t - 60, -0.1332048) : 1,
+          hot
+            ? 1.1298909 * Math.pow(t - 60, -0.0755148)
+            : 0.3900816 * Math.log(t) - 0.6318414,
+          hot ? 1 : t <= 19 ? 0 : 0.5432068 * Math.log(t - 10) - 1.1962541,
+        ].map((v) => Math.pow(clamp01(v), 2.6));
+      }
+      // Glow of an unlit star, by kind.
+      const TINT = {
+        0: [0.03, 0.62, 0.85],
+        1: [0.6, 0.35, 1],
+        2: [0.35, 0.75, 1],
+        4: [1, 0.82, 0.15],
+        5: [0.06, 1, 0.5],
+      };
+      const near = [];
       function drawGL() {
         if (!gx) return false;
-        const { gl, u, A, B, Hh } = gx;
+        const { gl, u, A, B, K, Hh } = gx,
+          rc = Math.cos(camRot),
+          rs = Math.sin(camRot),
+          vx = (x, y) => (x - camX) * rc - (y - camY) * rs,
+          vy = (x, y) => (x - camX) * rs + (y - camY) * rc;
         gl.viewport(0, 0, glc.width, glc.height);
         A.fill(0);
         B.fill(0);
         Hh.fill(0);
-        nodes
-          .filter((n) => !n.gone && Math.abs(n.y - camY) < 760)
-          .sort((a, b) => Math.abs(a.y - camY) - Math.abs(b.y - camY))
-          .slice(0, 10)
+        // Stars in view, nearest first. Those past the edge dim out before they drop.
+        const edge = Math.hypot(W, H) / S / 2;
+        near.length = 0;
+        for (const n of nodes) {
+          n.cd = Math.hypot(n.x - camX, n.y - camY);
+          if (!n.gone && n.cd < edge + 220) near.push(n);
+        }
+        near
+          .sort((a, b) => a.cd - b.cd)
+          .slice(0, 20)
           .forEach((n, i) => {
+            const dim = clamp01((edge + 220 - n.cd) / 120);
             const lit = n.seen,
               depth = Math.max(0, 1 - n.o / n.r),
               fade = n.type === "fade" && n.i > 0 ? Math.max(0, n.fade) : 1;
             const q = suck(n);
-            A[i * 4] = q[0];
-            A[i * 4 + 1] = q[1] - camY;
+            A[i * 4] = vx(q[0], q[1]);
+            A[i * 4 + 1] = vy(q[0], q[1]);
             A[i * 4 + 2] =
               (lit
                 ? Math.max(4, n.o * 0.5) * (1 + n.pulse * 0.2)
-                : n.r * 0.33) * q[2];
+                : n.r * (n.power ? 0.45 : 0.33)) * q[2];
             A[i * 4 + 3] = n.r * q[2];
             B[i * 4] = lit ? 1 : 0;
-            B[i * 4 + 1] = (2600 + depth * 14000) * (0.55 + 0.45 * fade);
+            B[i * 4 + 1] = (2400 + depth * 4600) * (0.55 + 0.45 * fade);
             B[i * 4 + 2] =
-              n.gold && !lit
-                ? 4
-                : n.type === "pulsar"
-                  ? 2
-                  : n.type === "fade"
-                    ? 1
-                    : 0;
-            B[i * 4 + 3] = 0.3 + 0.7 * fade;
+              n.power && !lit
+                ? 5
+                : n.gold && !lit
+                  ? 4
+                  : n.type === "pulsar"
+                    ? 2
+                    : n.type === "fade"
+                      ? 1
+                      : 0;
+            B[i * 4 + 3] = (0.3 + 0.7 * fade) * dim;
+            const c = lit ? blackbody(B[i * 4 + 1]) : TINT[B[i * 4 + 2]];
+            for (let j = 0; j < 3; j++) K[i * 3 + j] = c[j] * (lit ? 1 : dim);
           });
-        holes
-          .filter((h) => Math.abs(h.y - camY) < 760)
+        [...holes]
+          .sort(
+            (a, b) =>
+              Math.hypot(a.x - camX, a.y - camY) -
+              Math.hypot(b.x - camX, b.y - camY),
+          )
           .slice(0, 3)
           .forEach((h, i) => {
-            Hh[i * 3] = h.x;
-            Hh[i * 3 + 1] = h.y - camY;
+            Hh[i * 3] = vx(h.x, h.y);
+            Hh[i * 3 + 1] = vy(h.x, h.y);
             Hh[i * 3 + 2] = h.r;
           });
         gl.uniform2f(u.uRes, glc.width, glc.height);
         gl.uniform1f(u.uT, time % 3600);
         gl.uniform1f(u.uS, S * GLS);
-        gl.uniform1f(u.uOX, (OX + shX) * GLS);
-        gl.uniform1f(u.uCy, (H * 0.62 + shY) * GLS);
-        gl.uniform1f(u.uScroll, (camY * 0.3) % 8192);
+        gl.uniform1f(u.uOX, (W / 2 + shX) * GLS);
+        gl.uniform1f(u.uCy, (H * 0.52 + shY) * GLS);
+        gl.uniform1f(u.uScroll, (bgY * 0.3) % 8192);
         gl.uniform1f(u.uHue, hueCur / 360);
-        gl.uniform1f(u.uTide, tide - camY);
+        gl.uniform1f(u.uScrollX, (bgX * 0.3) % 8192);
+        gl.uniform3f(u.uC, vx(0, 0), vy(0, 0), hz);
+        gl.uniform2f(
+          u.uR,
+          Math.cos(camRot * FARTURN),
+          Math.sin(camRot * FARTURN),
+        );
+        gl.uniform3fv(u.uG, rings());
+        gl.uniform2f(u.uV, rc, rs);
         gl.uniform1f(u.uDanger, danger);
         gl.uniform4fv(u.uA, A);
         gl.uniform4fv(u.uB, B);
+        gl.uniform3fv(u.uK, K);
         gl.uniform3fv(u.uH, Hh);
-        gl.uniform3f(u.uM, p.x, p.y - camY, state === "dead" ? 0 : 1);
+        gl.uniform3f(
+          u.uM,
+          vx(p.x, p.y),
+          vy(p.x, p.y),
+          state === "dead" ? 0 : 1,
+        );
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         return true;
       }
@@ -1264,7 +1989,7 @@ void main(){
           g.fillRect(0, 0, W, H);
           g.fillStyle = "#fff";
           for (const st of stars) {
-            const y = (((st.y * H - camY * S * 0.25 * st.z) % H) + H) % H;
+            const y = (((st.y * H - bgY * S * 0.25 * st.z) % H) + H) % H;
             g.globalAlpha =
               0.15 + 0.5 * st.z * (0.6 + 0.4 * Math.sin(time * 2 + st.x * 40));
             g.fillRect(st.x * W, y, 1.5 * st.z + 0.5, 1.5 * st.z + 0.5);
@@ -1273,72 +1998,84 @@ void main(){
         g.globalAlpha = 1;
 
         g.save();
-        g.translate(OX + shX, H * 0.62 + shY);
+        g.translate(W / 2 + shX, H * 0.52 + shY);
         g.scale(S, S);
-        g.translate(0, -camY);
+        g.rotate(camRot);
+        g.translate(-camX, -camY);
 
-        {
-          const on = bounces && state === "play",
-            a = on ? 0.16 + 0.05 * Math.sin(time * 5) + 0.3 * wallHit : 0.05,
-            rgb = on ? "138,255,193" : "190,200,255";
-          for (const sd of [0, 1]) {
-            const x0 = sd ? 400 : 0,
-              x1 = sd ? 372 : 28,
-              wg = g.createLinearGradient(x0, 0, x1, 0);
-            wg.addColorStop(0, `rgba(${rgb},${a})`);
-            wg.addColorStop(1, `rgba(${rgb},0)`);
-            g.fillStyle = wg;
-            g.fillRect(Math.min(x0, x1), camY - 900, 28, 1800);
+        drawGhosts();
+        // The sign: a figure drawn in dotted lines, violet, then amber where both stars are lit.
+        if (sign) {
+          const c = sign,
+            rgb = c.done ? "61,255,168" : c.lost ? "255,60,120" : "176,130,255";
+          g.lineCap = "round";
+          g.setLineDash([0, 11]);
+          for (const e of c.z.e) {
+            const a = c.pts[e[0]],
+              b = c.pts[e[1]];
+            if (a.eaten || b.eaten) continue;
+            // Each line stops short of the rings at its ends.
+            const len = far(b.x - a.x, b.y - a.y) || 1,
+              ux = (b.x - a.x) / len,
+              uy = (b.y - a.y) / len;
+            if (len < a.r + b.r + 24) continue;
+            const lit = a.seen && b.seen,
+              col = lit && !c.done ? "255,176,46" : rgb,
+              al = lit ? 1 : c.lost ? 0.35 : 0.7;
+            g.beginPath();
+            g.moveTo(a.x + ux * (a.r + 9), a.y + uy * (a.r + 9));
+            g.lineTo(b.x - ux * (b.r + 9), b.y - uy * (b.r + 9));
+            for (const [w, k] of [
+              [lit ? 11 : 9, 0.2],
+              [lit ? 4.5 : 3.5, 1],
+            ]) {
+              g.strokeStyle = `rgba(${col},${al * k})`;
+              g.lineWidth = w;
+              g.stroke();
+            }
           }
-          g.strokeStyle = `rgba(${rgb},${on ? 0.8 : 0.12})`;
-          g.lineWidth = on ? 2.5 + 4 * wallHit : 1.5;
-          g.beginPath();
-          g.moveTo(0, camY - 900);
-          g.lineTo(0, camY + 900);
-          g.moveTo(400, camY - 900);
-          g.lineTo(400, camY + 900);
-          g.stroke();
+          g.setLineDash([]);
+          g.lineCap = "butt";
         }
-
-        const nextN =
-          p.node && state !== "dead"
-            ? nodes.find((m) => !m.seen && !m.gone && m.i > p.node.i)
-            : null;
-        // Constellation lines: gold where both stars are lit, faint for the figure still to finish.
-        for (let j = 1; j < nodes.length; j++) {
-          const a = nodes[j - 1],
-            b = nodes[j];
-          if (a.i < 1 || conOf(a.i) !== conOf(b.i) || a.gone || b.gone)
-            continue;
-          if (b.y > camY + 520 || a.y < camY - 720) continue;
-          const lit = a.seen && b.seen,
-            c = conOf(a.i),
-            whole = conLit[c] === 5;
-          if (!lit && (c !== conOf(topI + 1) || state === "ready")) continue;
-          const qa = suck(a),
-            qb = suck(b);
-          const near = Math.min(qa[3], qb[3]);
-          if (near < 0) continue;
-          const dx = qb[0] - qa[0],
-            dy = qb[1] - qa[1],
-            d = Math.sqrt(dx * dx + dy * dy) || 1,
-            ra = (a.seen ? a.o : a.r) * qa[2] + 7,
-            rb = (b.seen ? b.o : b.r) * qb[2] + 7;
-          if (d < ra + rb) continue;
-          g.strokeStyle = whole ? "#9fd0ff" : lit ? "#ffd98a" : "#cfd6ff";
-          g.globalAlpha =
-            (whole ? 0.85 : lit ? 0.55 : 0.2) * Math.min(1, near / 60);
-          g.lineWidth = whole ? 2 : 1.3;
-          if (!lit) g.setLineDash([3, 7]);
-          g.beginPath();
-          g.moveTo(qa[0] + (dx / d) * ra, qa[1] + (dy / d) * ra);
-          g.lineTo(qb[0] - (dx / d) * rb, qb[1] - (dy / d) * rb);
-          g.stroke();
+        // The shader draws the auroras as gas.
+        if (!glOn) {
+          const q = rings();
+          g.lineWidth = 14;
+          for (let i = 0; i < 6; i += 3)
+            if (q[i + 2]) {
+              g.strokeStyle = `hsla(${q[i + 1] * 360},60%,55%,${0.3 * q[i + 2]})`;
+              g.beginPath();
+              g.arc(0, 0, q[i], 0, TAU);
+              g.stroke();
+            }
+        }
+        drawBest();
+        // Skim bands.
+        if (state === "play") {
+          g.lineWidth = 1;
+          g.setLineDash([2, 9]);
+          for (const [r, col] of [
+            [60, "255,60,170"],
+            [115, "185,140,255"],
+          ]) {
+            g.strokeStyle = `rgba(${col},.35)`;
+            g.beginPath();
+            g.arc(0, 0, hz + r, 0, TAU);
+            g.stroke();
+          }
           g.setLineDash([]);
         }
         g.globalAlpha = 1;
         for (const n of nodes) {
-          if (n.y < camY - 700 || n.y > camY + 500) continue;
+          if (
+            Math.hypot(n.x - camX, n.y - camY) >
+            Math.hypot(W, H) / S / 2 + 120
+          )
+            continue;
+          const nextN =
+            state === "play" && n.con && !n.seen && need(n.con).includes(n.k)
+              ? n
+              : null;
           const sq = suck(n);
           if (sq[3] < 0 && sq[2] < 1) continue;
           g.save();
@@ -1354,7 +2091,7 @@ void main(){
             g.restore();
             continue;
           }
-          g.strokeStyle = "rgba(190,200,255,.12)";
+          g.strokeStyle = "rgba(90,225,255,.12)";
           g.lineWidth = 1;
           if (n.type === "drift") {
             g.beginPath();
@@ -1376,8 +2113,8 @@ void main(){
             gl.addColorStop(
               0,
               lit
-                ? `rgba(255,196,90,${0.42 + depth * 0.4})`
-                : "rgba(150,165,255,.16)",
+                ? `rgba(255,176,46,${0.42 + depth * 0.4})`
+                : "rgba(47,230,255,.16)",
             );
             gl.addColorStop(1, "rgba(0,0,0,0)");
             g.fillStyle = gl;
@@ -1388,7 +2125,7 @@ void main(){
           const pk = Math.min(1, n.pulse);
           if (lit && pk > 0.02 && !RM) {
             g.globalAlpha = pk * 0.6;
-            g.strokeStyle = "#ffe9a0";
+            g.strokeStyle = "#ffe680";
             g.lineWidth = 1 + 3 * pk;
             g.beginPath();
             g.arc(n.x, n.y, R + (1 - pk) * (n.r * 0.9 + 22), 0, TAU);
@@ -1396,14 +2133,14 @@ void main(){
             g.globalAlpha = 1;
           }
           if (lit && depth > 0.05) {
-            g.strokeStyle = "rgba(255,198,90,.18)";
+            g.strokeStyle = "rgba(255,176,46,.18)";
             g.lineWidth = 1;
             g.beginPath();
             g.arc(n.x, n.y, n.r, 0, TAU);
             g.stroke();
           }
           if (lit && depth > 0.35) {
-            g.strokeStyle = `rgba(255,214,120,${0.15 + depth * 0.3})`;
+            g.strokeStyle = `rgba(255,196,70,${0.15 + depth * 0.3})`;
             g.lineWidth = 1.5;
             g.beginPath();
             for (let a = 0; a < 10; a++) {
@@ -1415,27 +2152,45 @@ void main(){
             }
             g.stroke();
           }
-          g.strokeStyle = lit
-            ? "#ffc65a"
-            : n.gold
-              ? "#ffd76a"
-              : n === nextN
-                ? "rgba(232,238,255,.95)"
-                : "rgba(190,200,255,.55)";
+          // The heart of the star burns; the ring around it is only its reach, so it stays faint.
+          // Amber is yours, cyan is there to catch.
+          const tube = lit
+            ? "#ffa31a"
+            : n.power
+              ? POWER[n.power][1]
+              : n.gold
+                ? "#ffe14a"
+                : n === nextN
+                  ? "#8df3ff"
+                  : "#00dcff";
+          g.strokeStyle = tube;
           if (n.type !== "fade" || lit) {
-            g.globalAlpha = lit ? 0.22 : n === nextN ? 0.16 : 0.08;
-            g.lineWidth = lit ? 9 : 7;
-            g.beginPath();
-            g.arc(n.x, n.y, R, 0, TAU);
-            g.stroke();
-            g.globalAlpha = 1;
+            g.globalCompositeOperation = "lighter";
+            const on =
+              n === p.node ? 0.4 : n === nextN ? 0.8 : lit ? 0.4 : 0.25;
+            for (const [w, al] of [
+              [18, 0.05],
+              [11, 0.09],
+              [6, 0.16],
+            ]) {
+              g.globalAlpha = al * on;
+              g.lineWidth = w;
+              g.beginPath();
+              g.arc(n.x, n.y, R, 0, TAU);
+              g.stroke();
+            }
+            g.globalCompositeOperation = "source-over";
           }
-          g.lineWidth = lit ? 3 : 2;
+          const reach =
+            n === nextN || (n.power && !lit) ? 0.8 : lit || n.gold ? 0.6 : 0.42;
+          g.globalAlpha = reach;
+          g.lineWidth = 1.5;
           if (n.gold && !lit) {
             g.beginPath();
             g.arc(n.x, n.y, n.r + 6 + Math.sin(time * 4) * 2, 0, TAU);
             g.stroke();
           }
+          if (n.power && !lit) icon(n.power, n.x, n.y, 0, (n.r * 0.45) / 13);
           if (n === nextN && state === "play") {
             const br = n.r + 10 + (RM ? 0 : Math.sin(time * 5) * 2),
               sp = RM ? 0 : time * 0.8;
@@ -1445,8 +2200,7 @@ void main(){
               g.stroke();
             }
           }
-          if (!lit && state === "play" && bestHops > 0 && n.i === bestHops)
-            text("your best", n.x, n.y - n.r - 18, 12, "#8affc1", 600);
+          if (false) text("your best", n.x, n.y - n.r - 18, 12, "#3dffa8", 600);
           if (n.type === "fade" && !lit) g.setLineDash([7, 6]);
           g.beginPath();
           g.arc(
@@ -1454,15 +2208,13 @@ void main(){
             n.y,
             R,
             -1.571,
-            -1.571 +
-              TAU * (n.type === "fade" && n.i > 0 ? Math.max(0.02, n.fade) : 1),
+            -1.571 + TAU * (n.type === "fade" ? Math.max(0.02, n.fade) : 1),
           );
           g.stroke();
+          g.globalAlpha = 1;
           g.setLineDash([]);
           if (!glOn) {
-            g.fillStyle = lit
-              ? "rgba(255,214,120,.9)"
-              : "rgba(210,220,255,.35)";
+            g.fillStyle = lit ? "rgba(255,196,70,.9)" : "rgba(210,220,255,.35)";
             g.beginPath();
             g.arc(n.x, n.y, lit ? Math.min(6, n.o * 0.4) : n.r * 0.35, 0, TAU);
             g.fill();
@@ -1484,8 +2236,13 @@ void main(){
             }
             g.globalAlpha = 1;
           }
-          const hot =
-            combo >= 5 ? "#9fd0ff" : combo >= 2 ? "#ffb347" : "#ffe9a0";
+          const hot = p.comet
+            ? POWER.comet[1]
+            : combo >= 5
+              ? "#fff1c0"
+              : combo >= 2
+                ? "#ff8f1f"
+                : "#ffd23f";
           g.globalCompositeOperation = "lighter";
           g.lineCap = "round";
           g.strokeStyle = hot;
@@ -1495,7 +2252,7 @@ void main(){
               q1 = trail[i];
             if (Math.abs(q1.x - q0.x) + Math.abs(q1.y - q0.y) > 60) continue;
             g.globalAlpha = a * a * 0.5;
-            g.lineWidth = 1 + 7 * a;
+            g.lineWidth = 1 + (p.comet ? 14 : 7) * a;
             g.beginPath();
             g.moveTo(q0.x, q0.y);
             g.lineTo(q1.x, q1.y);
@@ -1503,9 +2260,7 @@ void main(){
           }
           g.globalCompositeOperation = "source-over";
           g.lineCap = "butt";
-          g.globalAlpha = p.node
-            ? 1
-            : Math.max(0.15, Math.min(1, 1 - (p.fly - 1.4) / 0.8));
+          g.globalAlpha = p.node ? 1 : 1;
           const head = p.node ? p.ang + p.dir * HPI : Math.atan2(p.vy, p.vx),
             flap = RM
               ? 0.8
@@ -1522,17 +2277,9 @@ void main(){
             hot,
           );
           g.globalAlpha = 1;
-          if (bounces) {
-            g.strokeStyle = POWER.bounce[1];
-            g.lineWidth = 1.5;
-            g.beginPath();
-            g.arc(p.x, p.y, 19 + Math.sin(time * 6), 0, TAU);
-            g.stroke();
-          }
         }
 
         drawPicks();
-        drawGhosts();
         g.globalCompositeOperation = "lighter";
         g.lineCap = "round";
         for (const q of parts) {
@@ -1552,45 +2299,52 @@ void main(){
         g.shadowBlur = 6;
         for (const q of pops) {
           g.globalAlpha = 1 - q.t;
+
+          g.save();
+          // Text is lifted above its star on screen, whichever way the sky is turned.
+          g.translate(q.x, q.y);
+          g.rotate(-camRot);
           text(
             q.text,
-            q.x,
-            q.y - (1 - Math.pow(1 - q.t, 3)) * 40,
-            18 * Math.min(1, 0.5 + q.t / 0.3),
+            0,
+            -(q.up || 0) - (1 - Math.pow(1 - q.t, 3)) * 40,
+            (q.size || 18) * Math.min(1, 0.5 + q.t / 0.3),
             q.col,
             800,
           );
+          g.restore();
         }
         g.shadowBlur = 0;
         g.globalAlpha = 1;
 
         if (!glOn) {
           const hg = g.createRadialGradient(
-            200,
-            tide + HR,
-            HR - 40,
-            200,
-            tide + HR,
-            HR + 60,
+            0,
+            0,
+            Math.max(0, hz - 40),
+            0,
+            0,
+            hz + 60,
           );
           hg.addColorStop(0, "#020006");
           hg.addColorStop(0.4, "rgba(24,6,46,.9)");
           hg.addColorStop(1, "rgba(120,50,220,0)");
           g.fillStyle = hg;
           g.beginPath();
-          g.arc(200, tide + HR, HR + 60, 0, TAU);
+          g.arc(0, 0, hz + 60, 0, TAU);
           g.fill();
-          g.strokeStyle = "rgba(255,210,140,.6)";
+          g.strokeStyle = "rgba(255,130,210,.7)";
           g.lineWidth = 2;
           g.beginPath();
-          g.arc(200, tide + HR, HR, 0, TAU);
+          g.arc(0, 0, hz, 0, TAU);
           g.stroke();
         }
         g.restore();
-        if (danger > 0) {
+        // The shader draws its own danger glow, and keeps the hole black.
+        if (danger > 0 && !glOn) {
           const dg = g.createLinearGradient(0, H * 0.45, 0, H);
-          dg.addColorStop(0, "rgba(150,60,220,0)");
-          dg.addColorStop(1, `rgba(150,60,220,${danger * 0.4})`);
+          dg.addColorStop(0, "rgba(255,30,140,0)");
+          dg.addColorStop(1, `rgba(255,30,140,${danger * 0.26})`);
           g.fillStyle = dg;
           g.fillRect(0, 0, W, H);
         }
@@ -1616,19 +2370,19 @@ void main(){
           g.fillRect(0, 0, W, H);
         }
         if (state === "play") drawHud(cx, u);
-        if (state !== "dead") drawTrack(u);
+        if (state === "play") drawTrack(u);
         if (banner > 0 && state === "play") {
           const a = Math.min(1, banner, (2.6 - banner) * 4),
             y = H * 0.3;
           g.globalAlpha = a;
           spaced("0.3em");
-          text("ZONE " + (zone + 1), cx, y - 34 * u, 11 * u, "#ffe08a", 700);
+          text("ZONE " + (zone + 1), cx, y - 34 * u, 11 * u, "#ffd23f", 700);
           spaced("0.2em");
           text(ZONES[zone][0], cx, y, 30 * u, "#fff", 800);
           const hw = g.measureText(ZONES[zone][0]).width / 2 + 14 * u,
             len = 46 * u * eOut(clamp01((2.6 - banner) * 2));
           spaced("0px");
-          g.strokeStyle = "rgba(255,224,138,.7)";
+          g.strokeStyle = "rgba(255,210,63,.7)";
           g.lineWidth = 1;
           g.beginPath();
           g.moveTo(cx - hw, y - 10 * u);
@@ -1729,8 +2483,8 @@ void main(){
         );
         if (y1 - fy > 1) {
           const fg = g.createLinearGradient(0, y1, 0, y0);
-          fg.addColorStop(0, "#ff9a3c");
-          fg.addColorStop(1, past ? "#8affc1" : "#ffe9a0");
+          fg.addColorStop(0, "#ff7a1a");
+          fg.addColorStop(1, past ? "#3dffa8" : "#ffe680");
           panel(x - 1.5 * u, fy, 3 * u, y1 - fy, 1.5 * u, fg);
         }
         const gi = ghostAt();
@@ -1756,41 +2510,20 @@ void main(){
         g.globalAlpha = 1;
         if (best > 0) {
           const y = yOf(best);
-          g.fillStyle = "#8affc1";
+          g.fillStyle = "#3dffa8";
           g.fillRect(x - 9 * u, y - 1, 18 * u, 2);
-          if (y - y0 > 14 * u)
-            text(
-              "best " + best,
-              x - 13 * u,
-              y + 4 * u,
-              11 * u,
-              "#8affc1",
-              700,
-              "right",
-            );
         }
-        spaced("0.12em");
-        text(
-          past ? "NEW BEST" : topRival > best ? "TOP" : "BEST",
-          x + 6 * u,
-          y0 - 26 * u,
-          9 * u,
-          past ? "#8affc1" : "rgba(255,255,255,.6)",
-          700,
-          "right",
-        );
-        spaced("0px");
         text(
           past ? sc : goal,
           x + 6 * u,
           y0 - 10 * u,
           15 * u,
-          past ? "#8affc1" : "#ffe08a",
+          past ? "#3dffa8" : "#ffd23f",
           800,
           "right",
         );
         if (state === "play") {
-          g.shadowColor = "#ffe9a0";
+          g.shadowColor = "#ffe680";
           g.shadowBlur = 10;
           g.fillStyle = "#fff";
           g.beginPath();
@@ -1799,146 +2532,65 @@ void main(){
           g.shadowBlur = 0;
         }
       }
+      // A power-up's symbol, upright on screen, lifted above (x, y) and drawn at size k.
+      function icon(kind, x, y, up, k, rot = camRot) {
+        g.save();
+        g.translate(x, y);
+        g.rotate(-rot);
+        g.translate(0, -up);
+        g.scale(k, k);
+        g.globalAlpha = 1;
+        g.strokeStyle = "#e6fff3";
+        g.shadowColor = POWER[kind][1];
+        g.shadowBlur = 10;
+        g.lineWidth = 2;
+        g.lineCap = g.lineJoin = "round";
+        g.beginPath();
+        if (kind === "comet") {
+          g.arc(3, -3, 3, 0, TAU);
+          g.moveTo(0, 0);
+          g.lineTo(-7, 7);
+          g.moveTo(-1, -4);
+          g.lineTo(-7, 2);
+          g.moveTo(4, 1);
+          g.lineTo(-2, 7);
+        } else {
+          g.moveTo(-5, -6);
+          g.lineTo(5, -6);
+          g.lineTo(-5, 6);
+          g.lineTo(5, 6);
+          g.closePath();
+        }
+        g.stroke();
+        g.restore();
+      }
       function drawPicks() {
         for (const o of picks) {
-          const col = POWER[o.kind][1],
-            a = eOut(clamp01(o.t / 0.9)),
-            y = o.y + (p.y - o.y) * a * a - Math.sin(a * Math.PI) * 46,
-            k = { x: o.x + (p.x - o.x) * a * a, kind: o.kind };
-          g.strokeStyle = col;
-          g.fillStyle = col;
-          g.lineWidth = 2;
-          g.globalAlpha = 0.25;
-          g.beginPath();
-          g.arc(k.x, y, 16, 0, TAU);
-          g.fill();
-          g.globalAlpha = 1;
-          g.beginPath();
-          g.arc(k.x, y, 13, 0, TAU);
-          g.stroke();
-          g.beginPath();
-          if (k.kind === "bounce") {
-            g.moveTo(k.x - 6, y + 2);
-            g.lineTo(k.x, y - 5);
-            g.lineTo(k.x + 6, y + 2);
-            g.moveTo(k.x - 6, y + 7);
-            g.lineTo(k.x + 6, y + 7);
-          } else if (k.kind === "wide") {
-            g.arc(k.x, y, 3, 0, TAU);
-            g.moveTo(k.x + 8, y);
-            g.arc(k.x, y, 8, 0, TAU);
-          } else {
-            g.moveTo(k.x - 5, y - 6);
-            g.lineTo(k.x + 5, y - 6);
-            g.lineTo(k.x - 5, y + 6);
-            g.lineTo(k.x + 5, y + 6);
-            g.closePath();
-          }
-          g.stroke();
+          const a = eOut(clamp01(o.t / 0.9));
+          icon(
+            o.kind,
+            o.x + (p.x - o.x) * a * a,
+            o.y + (p.y - o.y) * a * a,
+            Math.sin(a * Math.PI) * 46,
+            1.2,
+          );
         }
       }
       function drawHud(cx, u) {
-        g.shadowColor = scoreK > 0.05 ? "#ffc65a" : "rgba(5,2,12,.8)";
-        g.shadowBlur = 8 + 16 * scoreK;
-        text(score, cx, 62 * u, 50 * u * (1 + 0.3 * scoreK), "#fff", 800);
-        g.shadowBlur = 0;
-        let y = 84 * u;
-        if (combo > 0) {
-          const n = Math.min(combo, 8),
-            gap = 11 * u,
-            hot = combo >= 5 ? "#9fd0ff" : combo >= 2 ? "#ffb347" : "#ffe9a0";
-          g.fillStyle = hot;
-          g.shadowColor = hot;
-          g.shadowBlur = 8;
-          for (let i = 0; i < n; i++) {
-            const px = cx - ((n - 1) * gap) / 2 + i * gap - 12 * u;
-            g.beginPath();
-            g.moveTo(px, y - 9 * u);
-            g.lineTo(px + 3.5 * u, y - 5 * u);
-            g.lineTo(px, y - 1 * u);
-            g.lineTo(px - 3.5 * u, y - 5 * u);
-            g.fill();
-          }
-          g.shadowBlur = 0;
-          text(
-            "×" + combo,
-            cx + ((n - 1) * gap) / 2 - 4 * u,
-            y,
-            14 * u,
-            hot,
-            800,
-            "left",
-          );
-          y += 22 * u;
-        }
-        {
-          const c = conOf(topI + 1),
-            x = 16 * u;
-          spaced("0.16em");
-          text(
-            CON[c % CON.length].toUpperCase(),
-            x,
-            30 * u,
-            11 * u,
-            "#9fd0ff",
-            700,
-            "left",
-          );
-          spaced("0px");
-          for (let k = 0; k < 5; k++) {
-            const i = c * 5 + 1 + k,
-              n = nodes.find((m) => m.i === i),
-              lit = !!n && n.seen,
-              missed = i < topI && !lit;
-            g.beginPath();
-            g.arc(x + 5 * u + k * 13 * u, 44 * u, 4 * u, 0, TAU);
-            if (lit) {
-              g.fillStyle = "#ffd98a";
-              g.fill();
-            } else {
-              g.strokeStyle = missed
-                ? "rgba(255,120,120,.8)"
-                : "rgba(207,214,255,.6)";
-              g.lineWidth = 1.5;
-              g.stroke();
-            }
-          }
-        }
-        const chips = [];
-        if (bounces) chips.push(["BOUNCE ×" + bounces, POWER.bounce[1]]);
-        if (wide) chips.push(["WIDE ×" + wide, POWER.wide[1]]);
-        if (slow) chips.push(["SLOW ×" + slow, POWER.slow[1]]);
-        if (chips.length) {
-          g.font = `700 ${12 * u}px ${FONT}`;
-          const ws = chips.map((c) => g.measureText(c[0]).width + 18 * u),
-            total = ws.reduce((a, b) => a + b + 6 * u, -6 * u);
-          let x = cx - total / 2;
-          chips.forEach((c, i) => {
-            panel(
-              x,
-              y - 14 * u,
-              ws[i],
-              20 * u,
-              10 * u,
-              "rgba(10,5,24,.6)",
-              c[1],
-            );
-            text(c[0], x + ws[i] / 2, y, 12 * u, c[1], 700);
-            x += ws[i] + 6 * u;
-          });
-          y += 26 * u;
-        }
-        if (!ghosts.length || startStep < 0) return;
-        const rows = raceRows(),
-          me = rows.findIndex((r) => r.you);
-        const msg =
-          me === 0
-            ? "▼ ahead of " + rows[1].name + " +" + (score - rows[1].score)
-            : "▲ " +
-              (rows[me - 1].score - score) +
-              " behind " +
-              rows[me - 1].name;
-        text(msg, cx, y, 13 * u, me === 0 ? "#8affc1" : "#ffc65a", 600);
+        // Held power-ups, as symbols.
+        const held = [];
+        if (comet || p.comet) held.push("comet");
+        if (slow) held.push("slow");
+        held.forEach((k, i) =>
+          icon(
+            k,
+            cx + (i - (held.length - 1) / 2) * 34 * u,
+            40 * u,
+            0,
+            1.2 * u,
+            0,
+          ),
+        );
       }
       // The daily board as a panel. Returns the y of its bottom edge.
       function drawBoardPanel(cx, top, u, rows, t) {
@@ -1949,7 +2601,7 @@ void main(){
           rh = 26 * u,
           h = 36 * u + (list.length + (pinned ? 2 : 0)) * rh + 8 * u,
           x = cx - w / 2,
-          medal = ["#ffe08a", "#e8ecff", "#ffc65a"];
+          medal = ["#ffd23f", "#e8ecff", "#ffb02e"];
         g.globalAlpha = eOut(seg(t, 0, 0.3));
         panel(
           x,
@@ -1958,10 +2610,10 @@ void main(){
           h,
           14 * u,
           "rgba(10,5,24,.62)",
-          "rgba(255,224,138,.25)",
+          "rgba(255,210,63,.25)",
         );
         spaced("0.12em");
-        text("TODAY", x + 16 * u, top + 23 * u, 11 * u, "#ffe08a", 700, "left");
+        text("TODAY", x + 16 * u, top + 23 * u, 11 * u, "#ffd23f", 700, "left");
         spaced("0px");
         text(
           board.total + (board.total === 1 ? " flight" : " flights"),
@@ -1984,7 +2636,7 @@ void main(){
               w - 12 * u,
               rh - 4,
               8 * u,
-              "rgba(255,224,138,.16)",
+              "rgba(255,210,63,.16)",
             );
           text(rank, x + 18 * u + dx, y, 15 * u, col, 800, "left");
           text(
@@ -2001,7 +2653,7 @@ void main(){
             x + w - 16 * u + dx,
             y,
             15 * u,
-            me ? "#ffe08a" : "#fff",
+            me ? "#ffd23f" : "#fff",
             me ? 800 : 600,
             "right",
           );
@@ -2018,7 +2670,7 @@ void main(){
         );
         if (pinned) {
           row(list.length, "⋯", "", "", false, "rgba(255,255,255,.4)");
-          row(list.length + 1, "#" + board.rank, "You", best, true, "#8affc1");
+          row(list.length + 1, "#" + board.rank, "You", best, true, "#3dffa8");
         }
         g.globalAlpha = 1;
         return top + h;
@@ -2035,12 +2687,12 @@ void main(){
           RM ? 0.9 : 0.55 + 0.45 * Math.abs(Math.sin(time * 3)),
           "#fff3cf",
           2.6 * u,
-          "#ffc65a",
+          "#ffb02e",
         );
         const lg = g.createLinearGradient(0, H * 0.22 - 52 * u, 0, H * 0.22);
         lg.addColorStop(0, "#fff8dc");
-        lg.addColorStop(1, "#ffb347");
-        g.shadowColor = "#ff9a3c";
+        lg.addColorStop(1, "#ff9d1f");
+        g.shadowColor = "#ff7a1a";
         g.shadowBlur = 28 * u;
         spaced("0.22em");
         text(
@@ -2053,76 +2705,15 @@ void main(){
         );
         spaced("0px");
         g.shadowBlur = 0;
-        g.strokeStyle = "rgba(255,224,138,.55)";
-        g.lineWidth = 1;
-        g.beginPath();
-        g.moveTo(cx - 70 * u * k, H * 0.22 + 14 * u);
-        g.lineTo(cx + 70 * u * k, H * 0.22 + 14 * u);
-        g.stroke();
         g.restore();
-        const line = (s, y, size, col, at) => {
-          const a = eOut(seg(t, at, 0.3));
-          g.globalAlpha = a;
-          text(s, cx, y + (1 - a) * 8 * u, size, col, 500);
-          g.globalAlpha = 1;
-        };
-        line(
-          "Tap to leap from star to star",
-          H * 0.22 + 40 * u,
-          17 * u,
-          "rgba(255,255,255,.92)",
-          0.25,
-        );
-        line(
-          "Finish each constellation before the black hole takes it",
-          H * 0.22 + 62 * u,
-          14 * u,
-          "#9fd0ff",
-          0.32,
-        );
-        line(
-          "Deeper hits burn hotter · skip a star for a power-up",
-          H * 0.22 + 84 * u,
-          13 * u,
-          "rgba(255,255,255,.62)",
-          0.38,
-        );
-        if (daily)
-          line(
-            "Daily sky · " + DAY + " · the same stars for everyone",
-            H * 0.22 + 106 * u,
-            13 * u,
-            "#ffe08a",
-            0.45,
-          );
-        if (daily && ghosts.length)
-          line(
-            ghosts.length === 1 && ghosts[0].me
-              ? "Race your best flight"
-              : "Race today's top flights",
-            H * 0.22 + 126 * u,
-            13 * u,
-            "#8affc1",
-            0.55,
-          );
-        drawBoardPanel(cx, H * 0.66, u, 3, t - 0.5);
         {
-          const a = eOut(seg(t, 0.6, 0.3)),
-            bw = 150 * u,
-            by = H * 0.95 - 22 * u,
-            pl = RM ? 0.8 : 0.65 + 0.3 * Math.sin(time * 4);
-          g.globalAlpha = a;
-          panel(
-            cx - bw / 2,
-            by,
-            bw,
-            32 * u,
-            16 * u,
-            "rgba(255,224,138,.12)",
-            `rgba(255,224,138,${pl})`,
-          );
+          const a = eOut(seg(t, 0.6, 0.3));
+          g.globalAlpha = a * (RM ? 1 : 0.75 + 0.25 * Math.sin(time * 3));
+          g.shadowColor = "rgba(5,2,12,.9)";
+          g.shadowBlur = 8;
           spaced("0.14em");
-          text("TAP TO BEGIN", cx + 2 * u, by + 21 * u, 13 * u, "#ffe9a0", 700);
+          text("TAP TO LEAP", cx, H * 0.95, 15 * u, "#ffe680", 700);
+          g.shadowBlur = 0;
           spaced("0px");
           g.globalAlpha = 1;
         }
@@ -2140,28 +2731,14 @@ void main(){
           cx,
           top,
           84 * u * pop,
-          done && newBest ? "#8affc1" : "#fff",
+          done && newBest ? "#3dffa8" : "#fff",
           800,
         );
         let y = top + 34 * u;
         g.globalAlpha = seg(t, 1, 0.2);
-        if (newBest) {
-          panel(
-            cx - 52 * u,
-            y - 15 * u,
-            104 * u,
-            22 * u,
-            11 * u,
-            "rgba(138,255,193,.16)",
-            "#8affc1",
-          );
-          spaced("0.1em");
-          text("NEW BEST", cx + 2 * u, y, 12 * u, "#8affc1", 800);
-          spaced("0px");
-        } else {
+        if (!newBest) {
           const bw = 180 * u,
-            k = clamp01(score / Math.max(1, best)) * eOut(seg(t, 0.2, 0.8)),
-            gap = best - score;
+            k = clamp01(score / Math.max(1, best)) * eOut(seg(t, 0.2, 0.8));
           panel(
             cx - bw / 2,
             y - 10 * u,
@@ -2171,68 +2748,72 @@ void main(){
             "rgba(255,255,255,.14)",
           );
           if (k > 0.03)
-            panel(cx - bw / 2, y - 10 * u, bw * k, 6 * u, 3 * u, "#ffe08a");
-          y += 16 * u;
-          text(
-            gap > 0 && gap <= Math.max(3, best * 0.15)
-              ? `Only ${gap} short of today's best`
-              : `${score} of ${best} · today's best`,
-            cx,
-            y,
-            13 * u,
-            "#ffe08a",
-          );
-        }
-        y += 24 * u;
-        text(why, cx, y, 14 * u, "rgba(255,255,255,.7)", 500);
-        y += 20 * u;
-        text(
-          `${hops} lights · best chain ×${maxCombo}`,
-          cx,
-          y,
-          13 * u,
-          "rgba(255,255,255,.5)",
-          500,
-        );
-        if (ghosts.length) {
-          const beat = ghosts.filter((gh) => score > gh.score).length;
-          y += 22 * u;
-          text(
-            beat === ghosts.length
-              ? "You beat every rival"
-              : `You beat ${beat} of ${ghosts.length} rivals`,
-            cx,
-            y,
-            14 * u,
-            beat ? "#8affc1" : "#ffc65a",
-            600,
-          );
+            panel(cx - bw / 2, y - 10 * u, bw * k, 6 * u, 3 * u, "#ffd23f");
+          text(best, cx + bw / 2, y + 14 * u, 13 * u, "#ffd23f", 700, "right");
         }
         if (boardMsg) {
-          y += 22 * u;
-          text(boardMsg, cx, y, 13 * u, "#8affc1", 600);
+          y += 36 * u;
+          text(boardMsg, cx, y, 13 * u, "#3dffa8", 600);
         }
         g.globalAlpha = 1;
-        y = drawBoardPanel(cx, y + 16 * u, u, 5, t - 1.1);
+        drawBoardPanel(cx, y + 40 * u, u, 5, t - 1.1);
         if (deadT > 0.45) {
           g.globalAlpha =
             (RM ? 0.85 : 0.6 + 0.3 * Math.sin(time * 5)) * seg(t, 0.45, 0.3);
-          text("tap to fly again", cx, y + 34 * u, 16 * u, "#fff", 500);
+          spaced("0.14em");
+          text("TAP TO LEAP", cx, H * 0.95, 15 * u, "#ffe680", 700);
+          spaced("0px");
           g.globalAlpha = 1;
         }
       }
 
       let last = 0;
       function step() {
+        const on = state !== "dead";
         update(STEP);
         stepN++;
+        if (on && startStep >= 0) {
+          flown.xy.push(p.x, p.y);
+          flown.sc.push(score);
+        }
+      }
+      // On a slow phone the sky is drawn with fewer pixels. If that does not help, it goes back.
+      let paceN = 0,
+        paceT = 0,
+        paceWas = 0,
+        paceEnd = !gx;
+      function pace(d) {
+        if (paceEnd || state !== "play") return;
+        if (d > 0.2) {
+          paceN = paceT = 0;
+          return;
+        }
+        paceT += d;
+        if (++paceN < 90) return;
+        const avg = paceT / paceN;
+        paceN = paceT = 0;
+        if (paceWas && avg > paceWas * 0.92) {
+          sharp = Math.min(1, sharp / 0.8);
+          paceEnd = true;
+        } else if (avg > 1 / 50 && sharp > 0.65) {
+          paceWas = avg;
+          sharp *= 0.8;
+        } else {
+          paceWas = 0;
+          return;
+        }
+        resize();
       }
       function frame(t) {
+        if (last) pace((t - last) / 1000);
         let d = Math.min(0.1, (t - last) / 1000 || 0);
         last = t;
         scrT += d;
-        if (freeze > 0) freeze -= d;
-        else {
+        if (freeze > 0) {
+          freeze -= d;
+          // A deep hit stops the moth, but the turn glides on.
+          turnView(Math.min(d, 0.05));
+        } else {
           acc += d;
           while (acc >= STEP) {
             step();
@@ -2242,6 +2823,7 @@ void main(){
         draw();
         requestAnimationFrame(frame);
       }
+      setRivals();
       reset();
       loadBoard();
       try {
