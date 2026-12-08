@@ -26,7 +26,7 @@ const REPLAY = new vm.Script(`(function (day, list) {
     while (i < list.length && list[i] === s) { tap(); i++; }
     step();
   }
-  return { dead: state === 'dead', score: score, lights: hops, used: i };
+  return { dead: state === 'dead', score: score, lights: hops, used: i, sim: SIM };
 })`);
 
 function replay(day, taps) {
@@ -103,7 +103,7 @@ const dayOk = (day) => {
     Number.isFinite(t) && Math.abs(Date.now() - t - 12 * 3600e3) <= 36 * 3600e3
   );
 };
-const fileOf = (day) => path.join(DATA, day + ".json");
+const fileOf = (day) => path.join(DATA, `${day}.v${SIMV}.json`);
 const boards = new Map();
 function load(day) {
   if (!boards.has(day)) {
@@ -122,6 +122,10 @@ function save(day) {
   fs.writeFileSync(tmp, JSON.stringify(boards.get(day)));
   fs.renameSync(tmp, fileOf(day));
 }
+// The game's simulation version. Boards are kept per version, because taps
+// recorded under one set of rules do not re-play under another.
+const SIMV = replay(new Date().toISOString().slice(0, 10), [0]).sim;
+
 function view(day, id) {
   const rows = Object.entries(load(day))
     .map(([k, v]) => ({ k, ...v }))
@@ -134,6 +138,10 @@ function view(day, id) {
     top: rows
       .slice(0, TOP)
       .map((r) => ({ name: nameOf(r.k), score: r.score, lights: r.lights })),
+    ghosts: rows
+      .filter((r) => Array.isArray(r.taps))
+      .slice(0, 3)
+      .map((r) => ({ name: nameOf(r.k), score: r.score, taps: r.taps })),
   };
 }
 
@@ -192,6 +200,7 @@ function submit(req, res) {
       )
         return send(res, 400, { error: "bad taps" });
     }
+    if (m.v !== SIMV) return send(res, 409, { error: "version", sim: SIMV });
     let run;
     try {
       run = replay(day, taps);
@@ -202,7 +211,7 @@ function submit(req, res) {
     const b = load(day),
       old = b[id];
     if (run.score > 0 && (!old || run.score > old.score)) {
-      b[id] = { score: run.score, lights: run.lights, t: Date.now() };
+      b[id] = { score: run.score, lights: run.lights, t: Date.now(), taps };
       save(day);
     }
     send(res, 200, {
@@ -230,9 +239,17 @@ const server = http.createServer((req, res) => {
   }
   if (req.method === "GET" && url.pathname === "/api/board") {
     const day = url.searchParams.get("day");
-    return dayOk(day)
-      ? send(res, 200, view(day))
-      : send(res, 400, { error: "bad day" });
+    if (!dayOk(day)) return send(res, 400, { error: "bad day" });
+    if (+url.searchParams.get("v") !== SIMV)
+      return send(res, 200, {
+        day,
+        total: 0,
+        rank: 0,
+        top: [],
+        ghosts: [],
+        stale: true,
+      });
+    return send(res, 200, view(day));
   }
   if (req.method === "POST" && url.pathname === "/api/score")
     return submit(req, res);

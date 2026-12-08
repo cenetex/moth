@@ -187,16 +187,19 @@
         myName = store("moth.name") || "";
       function gotBoard(b) {
         board = b;
+        serverGhosts = Array.isArray(b.ghosts) ? b.ghosts : [];
         if (b.name) {
           myName = b.name;
           store("moth.name", myName);
         }
+        setRivals();
+        if (state === "ready") reset();
       }
       function loadBoard() {
         board = null;
         boardMsg = "";
         if (!API || !daily) return;
-        fetch(API + "/board?day=" + DAY)
+        fetch(API + "/board?day=" + DAY + "&v=" + SIM)
           .then((r) => r.json())
           .then(gotBoard)
           .catch(() => {});
@@ -207,10 +210,14 @@
         fetch(API + "/score", {
           method: "POST",
           headers: { "content-type": "text/plain" },
-          body: JSON.stringify({ day: DAY, id: pid, taps }),
+          body: JSON.stringify({ day: DAY, id: pid, taps, v: SIM }),
         })
           .then((r) => r.json())
           .then((b) => {
+            if (b.error === "version") {
+              boardMsg = "New version out: reload to post scores";
+              return;
+            }
             if (b.error) throw 0;
             gotBoard(b);
             boardMsg = b.rank ? `You are #${b.rank} of ${b.total} today` : "";
@@ -219,28 +226,8 @@
             boardMsg = "Board not reachable";
           });
       }
-      function drawBoard(cx, y, u, rows) {
-        if (!API || !daily) return;
-        if (boardMsg) text(boardMsg, cx, y, 14 * u, "#8affc1", 600);
-        if (!board || !board.top.length) return;
-        board.top.slice(0, rows).forEach((r, i) => {
-          const me = r.name === myName,
-            col = me ? "#ffe08a" : "rgba(255,255,255,.75)",
-            yy = y + (24 + i * 20) * u;
-          text(
-            `${i + 1}. ${r.name}`,
-            cx - 120 * u,
-            yy,
-            14 * u,
-            col,
-            me ? 700 : 500,
-            "left",
-          );
-          text(r.score, cx + 120 * u, yy, 14 * u, col, me ? 700 : 500, "right");
-        });
-      }
       const rr = (a, b) => a + rnd() * (b - a);
-      const PILL = { x: 12, y: 12, w: 148, h: 32 };
+      const PILL = { x: 12, y: 12, w: 164, h: 44 };
       const inPill = (e) =>
         e.clientX >= PILL.x &&
         e.clientX <= PILL.x + PILL.w &&
@@ -248,6 +235,7 @@
         e.clientY <= PILL.y + PILL.h;
       function toggleMode() {
         daily = !daily;
+        setRivals();
         store("moth.mode", daily ? "daily" : "free");
         loadBest();
         reset();
@@ -305,7 +293,7 @@
 
       let ac;
       function beep(f, d = 0.14, type = "sine", vol = 0.12) {
-        if (!ac) return;
+        if (!ac || ghosting) return;
         try {
           const o = ac.createOscillator(),
             ga = ac.createGain(),
@@ -333,6 +321,15 @@
       ];
       const zoneOf = (i) => Math.min(6, Math.max(0, Math.floor((i - 1) / 10)));
       const GM = 3.5e6;
+      const POWER = {
+        bounce: ["BOUNCE", "#8affc1"],
+        wide: ["WIDE CATCH", "#7fd4ff"],
+        slow: ["SLOW TIME", "#c9a6ff"],
+      };
+      let picks = [],
+        bounces = 0,
+        wide = 0,
+        slow = 0;
       let holes = [],
         shX = 0,
         shY = 0;
@@ -368,6 +365,32 @@
             (hx - qx) * (hx - qx) + (hy - qy) * (hy - qy) > (q + 70) * (q + 70);
           if (clear(a.bx, a.by, a.r) && clear(x, y, r))
             holes.push({ x: hx, y: hy, r: 15 });
+        }
+        // A power-up sits just off the straight line, so taking it costs the centre hit.
+        if (i > 5 && rnd() < 0.17) {
+          const t = rr(0.4, 0.6),
+            side = rnd() < 0.5 ? -1 : 1,
+            off = rr(26, 40) * side,
+            lx = x - a.bx,
+            ly = y - a.by,
+            ll = Math.sqrt(lx * lx + ly * ly),
+            kr = rnd();
+          const kx = Math.min(
+              380,
+              Math.max(20, a.bx + lx * t - (ly / ll) * off),
+            ),
+            ky = a.by + ly * t + (lx / ll) * off;
+          if (
+            holes.every(
+              (h) => (h.x - kx) * (h.x - kx) + (h.y - ky) * (h.y - ky) > 4900,
+            )
+          )
+            picks.push({
+              x: kx,
+              y: ky,
+              kind: kr < 0.45 ? "bounce" : kr < 0.75 ? "wide" : "slow",
+              got: false,
+            });
         }
         const mk = (o) => {
           const n = Object.assign(
@@ -437,7 +460,137 @@
         taps = [],
         acc = 0;
 
+      // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
+      const SIM = 4;
+      const GHOST_COLS = ["#7fd4ff", "#ff9ad5", "#b6ff8a", "#c9a6ff"];
+      let ghosting = false,
+        ghosts = [],
+        rivals = [],
+        serverGhosts = [],
+        startStep = -1;
+      const ghostKey = () => "moth.ghost." + DAY + ".v" + SIM;
+      function ownGhost() {
+        try {
+          const o = JSON.parse(store(ghostKey()) || "null");
+          return o && Array.isArray(o.taps) ? o : null;
+        } catch (e) {
+          return null;
+        }
+      }
+      function saveOwnGhost() {
+        if (!daily || !score) return;
+        const o = ownGhost();
+        if (!o || score > o.score)
+          store(ghostKey(), JSON.stringify({ score, taps }));
+        setRivals();
+      }
+      // Rivals are the day's top runs plus your own best. Each is only a list of tap times.
+      function setRivals() {
+        const own = ownGhost();
+        rivals = serverGhosts.filter((r) => r.name !== myName).slice(0, 3);
+        if (own)
+          rivals.push({
+            name: "your best",
+            score: own.score,
+            taps: own.taps,
+            me: true,
+          });
+      }
+      // Re-play each rival on today's sky and keep where it was at every step.
+      function buildGhosts() {
+        ghosts = [];
+        if (!daily || !rivals.length) return;
+        const keep = [time, hueCur, copyT, boardMsg];
+        ghosting = true;
+        rivals.forEach((r, ri) => {
+          reset();
+          const xy = [],
+            sc = [];
+          let i = 0;
+          for (let s = 0; s < 18000 && state !== "dead"; s++) {
+            while (i < r.taps.length && r.taps[i] === s) {
+              act();
+              i++;
+            }
+            update(STEP);
+            stepN++;
+            if (startStep >= 0) {
+              xy.push(p.x, p.y);
+              sc.push(score);
+            }
+          }
+          if (sc.length)
+            ghosts.push({
+              name: r.name,
+              me: !!r.me,
+              col: r.me ? "#ffe08a" : GHOST_COLS[ri % GHOST_COLS.length],
+              xy,
+              sc,
+              score,
+            });
+        });
+        ghosting = false;
+        [time, hueCur, copyT, boardMsg] = keep;
+      }
+      const ghostAt = () => stepN - startStep - 1;
+      function drawGhosts() {
+        if (state === "ready" || startStep < 0) return;
+        const gi = ghostAt();
+        for (const [li, gh] of ghosts.entries()) {
+          const n = gh.sc.length,
+            k = Math.min(gi, n - 1);
+          if (k < 0) continue;
+          const x = gh.xy[k * 2],
+            y = gh.xy[k * 2 + 1],
+            out = gi >= n;
+          if (Math.abs(y - camY) > 700) continue;
+          g.globalAlpha = out ? 0.45 : 0.8;
+          g.strokeStyle = gh.col;
+          g.fillStyle = gh.col;
+          g.lineWidth = 2;
+          if (out) {
+            g.beginPath();
+            g.moveTo(x - 6, y - 6);
+            g.lineTo(x + 6, y + 6);
+            g.moveTo(x + 6, y - 6);
+            g.lineTo(x - 6, y + 6);
+            g.stroke();
+          } else {
+            g.beginPath();
+            for (let j = Math.max(0, k - 12); j <= k; j++)
+              g.lineTo(gh.xy[j * 2], gh.xy[j * 2 + 1]);
+            g.stroke();
+            g.beginPath();
+            g.arc(x, y, 5, 0, TAU);
+            g.fill();
+          }
+          text(
+            out ? gh.name + " · " + gh.score : gh.name,
+            x,
+            y - 12 - li * 11,
+            11,
+            gh.col,
+            600,
+          );
+          g.globalAlpha = 1;
+        }
+      }
+      // Who is ahead right now, by score at the same moment of the run.
+      function raceRows() {
+        const gi = ghostAt();
+        const rows = ghosts.map((gh) => ({
+          name: gh.name,
+          col: gh.col,
+          out: gi >= gh.sc.length,
+          score: gi < 0 ? 0 : gh.sc[Math.min(gi, gh.sc.length - 1)],
+        }));
+        rows.push({ name: "you", col: "#ffffff", you: true, score });
+        return rows.sort((a, b) => b.score - a.score || (a.you ? -1 : 1));
+      }
+
       function reset() {
+        if (!ghosting) buildGhosts();
+        startStep = -1;
         rnd = daily ? seeded("moth " + DAY) : Math.random;
         log = [];
         maxCombo = 0;
@@ -458,6 +611,10 @@
         ];
         zone = 0;
         holes = [];
+        picks = [];
+        bounces = 0;
+        wide = 0;
+        slow = 0;
         banner = 0;
         runT = 0;
         stepN = 0;
@@ -497,6 +654,7 @@
       }
 
       function burst(x, y, n, col, v) {
+        if (ghosting) return;
         for (let i = 0; i < n; i++) {
           const a = rand(0, TAU),
             s = rand(0.3, 1) * v;
@@ -535,6 +693,8 @@
         if (!n.seen) {
           n.seen = true;
           hops++;
+          if (wide > 0) wide--;
+          if (slow > 0) slow--;
           if (zoneOf(n.i) > zone) {
             zone = zoneOf(n.i);
             banner = 2.6;
@@ -618,6 +778,7 @@
         danger = 0;
         burst(p.x, p.y, 40, "#ff8a6a", 320);
         beep(110, 0.5, "sawtooth", 0.12);
+        if (ghosting) return;
         if (score > best) {
           best = score;
           bestHops = hops;
@@ -625,6 +786,7 @@
           store(k[0], best);
           store(k[1], hops);
         }
+        saveOwnGhost();
         submitRun();
       }
 
@@ -639,8 +801,15 @@
           if (deadT > 0.45) reset();
           return;
         }
+        act();
+      }
+      // One tap as the simulation sees it. Replays call this directly.
+      function act() {
         taps.push(stepN);
-        if (state === "ready") state = "play";
+        if (state === "ready") {
+          state = "play";
+          startStep = stepN;
+        }
         if (p.node) launch();
         else buf = 0.12;
       }
@@ -675,7 +844,7 @@
       });
 
       function update(dt) {
-        CATCH = Math.max(10, 20 - hops * 0.25);
+        CATCH = Math.max(10, 20 - hops * 0.25) + (wide > 0 ? 22 : 0);
         time += dt;
         copyT = Math.max(0, copyT - dt);
         scoreK = Math.max(0, scoreK - dt * 5);
@@ -717,7 +886,8 @@
 
         if (p.node) {
           p.rad += (p.node.ot - p.rad) * Math.min(1, dt * 9);
-          p.ang += p.dir * Math.min(speed() / p.rad, 4.5) * dt;
+          p.ang +=
+            p.dir * Math.min(speed() / p.rad, 4.5) * (slow > 0 ? 0.55 : 1) * dt;
           p.x = p.node.x + dcos(p.ang) * p.rad;
           p.y = p.node.y + dsin(p.ang) * p.rad;
           const on = p.node;
@@ -751,6 +921,29 @@
           }
           p.x += p.vx * dt;
           p.y += p.vy * dt;
+          for (const k of picks) {
+            if (
+              k.got ||
+              (k.x - p.x) * (k.x - p.x) + (k.y - p.y) * (k.y - p.y) > 400
+            )
+              continue;
+            k.got = true;
+            if (k.kind === "bounce") {
+              if (bounces) score += 3;
+              bounces = 1;
+            } else if (k.kind === "wide") wide = 3;
+            else slow = 4;
+            pops.push({
+              x: k.x,
+              y: k.y - 16,
+              text: POWER[k.kind][0],
+              t: 0,
+              col: POWER[k.kind][1],
+            });
+            burst(k.x, k.y, 14, POWER[k.kind][1], 180);
+            beep(660, 0.12, "triangle", 0.1);
+            beep(990, 0.2, "sine", 0.08);
+          }
           if (p.x < 6) {
             p.x = 6;
             p.vx = Math.abs(p.vx);
@@ -789,7 +982,33 @@
         if (state === "play") {
           tide -= (36 + Math.min(hops, 60) * 1.5) * dt;
           tide = Math.min(tide, p.y + 260);
-          if (p.y > tide - 4) return die("The dark caught you");
+          if (p.y > tide - 4) {
+            if (!bounces) return die("The dark caught you");
+            // A bounce charge: the void throws the moth back up instead of ending the run.
+            bounces--;
+            combo = 0;
+            tide += 120;
+            if (p.node) {
+              p.from = p.node;
+              p.node = null;
+              p.left = false;
+              p.vx = 0;
+            }
+            p.vx *= 0.4;
+            p.vy = -Math.max(Math.abs(p.vy), speed() * 2.5);
+            p.fly = 0;
+            shake = 10;
+            pops.push({
+              x: p.x,
+              y: p.y - 24,
+              text: "BOUNCE",
+              t: 0,
+              col: POWER.bounce[1],
+            });
+            burst(p.x, p.y, 30, POWER.bounce[1], 300);
+            beep(330, 0.3, "triangle", 0.14);
+            beep(660, 0.35, "sine", 0.1);
+          }
           danger = Math.max(0, 1 - (tide - p.y) / 90);
           hb -= dt;
           if (danger > 0.5 && hb <= 0) {
@@ -801,6 +1020,7 @@
         camY += (ty - camY) * Math.min(1, dt * 5);
         while (nodes.length > 12 && nodes[0].y > tide + 300) nodes.shift();
         while (holes.length && holes[0].y > tide + 300) holes.shift();
+        while (picks.length && picks[0].y > tide + 300) picks.shift();
       }
 
       function text(s, x, y, size, col, weight = 600, align = "center") {
@@ -1183,8 +1403,17 @@ void main(){
           g.fill();
           g.shadowBlur = 0;
           g.globalAlpha = 1;
+          if (bounces) {
+            g.strokeStyle = POWER.bounce[1];
+            g.lineWidth = 1.5;
+            g.beginPath();
+            g.arc(p.x, p.y, 12 + Math.sin(time * 6), 0, TAU);
+            g.stroke();
+          }
         }
 
+        drawPicks();
+        drawGhosts();
         for (const q of parts) {
           g.globalAlpha = 1 - q.t / q.life;
           g.fillStyle = q.col;
@@ -1239,12 +1468,12 @@ void main(){
 
         const cx = W / 2,
           u = Math.max(0.8, Math.min(S, 1.6));
-        if (state !== "ready") {
-          text(score, cx, 64 * u, 54 * u * (1 + 0.3 * scoreK), "#fff", 700);
-          if (combo > 0)
-            text("centre ×" + combo, cx, 90 * u, 16 * u, "#ffe08a");
+        if (state !== scrState) {
+          scrState = state;
+          scrT = 0;
         }
-        if (best > 0)
+        if (state === "play") drawHud(cx, u);
+        if (best > 0 && state !== "dead")
           text(
             (daily ? "today " : "best ") + Math.max(best, score),
             W - 16,
@@ -1254,107 +1483,385 @@ void main(){
             500,
             "right",
           );
-        if (state !== "play") {
-          const label =
-            state === "ready"
-              ? daily
-                ? "Daily sky ⇄"
-                : "Free flight ⇄"
-              : copyT > 0
-                ? copyMsg
-                : "Copy result";
-          g.fillStyle = "rgba(255,255,255,.1)";
-          g.strokeStyle = daily
-            ? "rgba(255,214,120,.7)"
-            : "rgba(255,255,255,.35)";
+        if (banner > 0 && state === "play") {
+          g.globalAlpha = Math.min(1, banner, (2.6 - banner) * 4);
+          spaced("0.2em");
+          text(ZONES[zone][0], cx, H * 0.3, 30 * u, "#fff", 800);
+          spaced("0px");
+          g.globalAlpha = 1;
+        }
+        if (state === "ready") drawTitle(cx, u);
+        if (state === "dead") drawResults(cx, u);
+        if (state !== "play") drawPill();
+      }
+
+      // ---- screens: small helpers, then the HUD, title and results ----
+      let scrState = "",
+        scrT = 0;
+      const clamp01 = (t) => (t < 0 ? 0 : t > 1 ? 1 : t);
+      const eOut = (t) => 1 - (1 - t) ** 3;
+      const eBack = (t) => 1 + 2.70158 * (t - 1) ** 3 + 1.70158 * (t - 1) ** 2;
+      const seg = (t, a, d) => (RM ? (t >= a ? 1 : 0) : clamp01((t - a) / d));
+      const spaced = (v) => {
+        try {
+          g.letterSpacing = v;
+        } catch (e) {}
+      };
+      function panel(x, y, w, h, r, fill, stroke) {
+        g.beginPath();
+        g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h);
+        g.fillStyle = fill;
+        g.fill();
+        if (stroke) {
+          g.strokeStyle = stroke;
           g.lineWidth = 1;
-          g.beginPath();
-          g.roundRect
-            ? g.roundRect(PILL.x, PILL.y, PILL.w, PILL.h, 16)
-            : g.rect(PILL.x, PILL.y, PILL.w, PILL.h);
-          g.fill();
           g.stroke();
+        }
+      }
+      function drawPicks() {
+        for (const k of picks) {
+          if (k.got || Math.abs(k.y - camY) > 700) continue;
+          const col = POWER[k.kind][1],
+            y = k.y + Math.sin(time * 3 + k.x) * 3;
+          g.strokeStyle = col;
+          g.fillStyle = col;
+          g.lineWidth = 2;
+          g.globalAlpha = 0.25;
+          g.beginPath();
+          g.arc(k.x, y, 16, 0, TAU);
+          g.fill();
+          g.globalAlpha = 1;
+          g.beginPath();
+          g.arc(k.x, y, 13, 0, TAU);
+          g.stroke();
+          g.beginPath();
+          if (k.kind === "bounce") {
+            g.moveTo(k.x - 6, y + 2);
+            g.lineTo(k.x, y - 5);
+            g.lineTo(k.x + 6, y + 2);
+            g.moveTo(k.x - 6, y + 7);
+            g.lineTo(k.x + 6, y + 7);
+          } else if (k.kind === "wide") {
+            g.arc(k.x, y, 3, 0, TAU);
+            g.moveTo(k.x + 8, y);
+            g.arc(k.x, y, 8, 0, TAU);
+          } else {
+            g.moveTo(k.x - 5, y - 6);
+            g.lineTo(k.x + 5, y - 6);
+            g.lineTo(k.x - 5, y + 6);
+            g.lineTo(k.x + 5, y + 6);
+            g.closePath();
+          }
+          g.stroke();
+        }
+      }
+      function drawPill() {
+        const label =
+          state === "ready"
+            ? daily
+              ? "Daily sky ⇄"
+              : "Free flight ⇄"
+            : copyT > 0
+              ? copyMsg
+              : "Copy result";
+        panel(
+          PILL.x,
+          PILL.y,
+          PILL.w,
+          PILL.h,
+          22,
+          "rgba(10,5,24,.55)",
+          daily ? "rgba(255,214,120,.7)" : "rgba(255,255,255,.35)",
+        );
+        text(
+          label,
+          PILL.x + PILL.w / 2,
+          PILL.y + 28,
+          15,
+          daily ? "#ffe08a" : "rgba(255,255,255,.9)",
+          600,
+        );
+      }
+      function drawHud(cx, u) {
+        text(score, cx, 60 * u, 46 * u * (1 + 0.3 * scoreK), "#fff", 700);
+        let y = 84 * u;
+        if (combo > 0) {
+          text("centre ×" + combo, cx, y, 15 * u, "#ffe08a");
+          y += 20 * u;
+        }
+        const chips = [];
+        if (bounces) chips.push(["BOUNCE", POWER.bounce[1]]);
+        if (wide) chips.push(["WIDE ×" + wide, POWER.wide[1]]);
+        if (slow) chips.push(["SLOW ×" + slow, POWER.slow[1]]);
+        if (chips.length) {
+          g.font = `700 ${12 * u}px ${FONT}`;
+          const ws = chips.map((c) => g.measureText(c[0]).width + 18 * u),
+            total = ws.reduce((a, b) => a + b + 6 * u, -6 * u);
+          let x = cx - total / 2;
+          chips.forEach((c, i) => {
+            panel(
+              x,
+              y - 14 * u,
+              ws[i],
+              20 * u,
+              10 * u,
+              "rgba(10,5,24,.6)",
+              c[1],
+            );
+            text(c[0], x + ws[i] / 2, y, 12 * u, c[1], 700);
+            x += ws[i] + 6 * u;
+          });
+          y += 26 * u;
+        }
+        if (!ghosts.length || startStep < 0) return;
+        const rows = raceRows(),
+          me = rows.findIndex((r) => r.you);
+        const msg =
+          me === 0
+            ? "▼ ahead of " + rows[1].name + " +" + (score - rows[1].score)
+            : "▲ " +
+              (rows[me - 1].score - score) +
+              " behind " +
+              rows[me - 1].name;
+        text(msg, cx, y, 13 * u, me === 0 ? "#8affc1" : "#ffc65a", 600);
+        // Edge track: rivals above or below you by height.
+        const tx = W - 14,
+          t0 = H * 0.3,
+          t1 = H * 0.7,
+          mid = (t0 + t1) / 2,
+          gi = ghostAt();
+        g.fillStyle = "rgba(255,255,255,.15)";
+        g.fillRect(tx - 2, t0, 4, t1 - t0);
+        for (const gh of ghosts) {
+          if (gi < 0) continue;
+          const gy = gh.xy[Math.min(gi, gh.sc.length - 1) * 2 + 1],
+            off = Math.max(-1, Math.min(1, (gy - p.y) / 900));
+          g.globalAlpha = gi >= gh.sc.length ? 0.35 : 0.9;
+          g.fillStyle = gh.col;
+          g.beginPath();
+          g.arc(tx, mid + (off * (t1 - t0)) / 2, 5, 0, TAU);
+          g.fill();
+        }
+        g.globalAlpha = 1;
+        g.fillStyle = "#fff";
+        g.beginPath();
+        g.arc(tx, mid, 6, 0, TAU);
+        g.fill();
+      }
+      // The daily board as a panel. Returns the y of its bottom edge.
+      function drawBoardPanel(cx, top, u, rows, t) {
+        if (!API || !daily || !board || !board.top.length) return top;
+        const list = board.top.slice(0, rows),
+          pinned = board.rank > list.length,
+          w = Math.min(W * 0.86, 300 * u),
+          rh = 26 * u,
+          h = 36 * u + (list.length + (pinned ? 2 : 0)) * rh + 8 * u,
+          x = cx - w / 2,
+          medal = ["#ffe08a", "#e8ecff", "#ffc65a"];
+        g.globalAlpha = eOut(seg(t, 0, 0.3));
+        panel(
+          x,
+          top,
+          w,
+          h,
+          14 * u,
+          "rgba(10,5,24,.62)",
+          "rgba(255,224,138,.25)",
+        );
+        spaced("0.12em");
+        text("TODAY", x + 16 * u, top + 23 * u, 11 * u, "#ffe08a", 700, "left");
+        spaced("0px");
+        text(
+          board.total + (board.total === 1 ? " flight" : " flights"),
+          x + w - 16 * u,
+          top + 23 * u,
+          11 * u,
+          "rgba(255,255,255,.55)",
+          500,
+          "right",
+        );
+        const row = (i, rank, name, sc, me, col) => {
+          const k = eOut(seg(t, 0.1 + i * 0.07, 0.3)),
+            y = top + 36 * u + i * rh + rh * 0.68,
+            dx = (1 - k) * 12 * u;
+          g.globalAlpha = k;
+          if (me)
+            panel(
+              x + 6 * u,
+              y - rh * 0.68 + 2,
+              w - 12 * u,
+              rh - 4,
+              8 * u,
+              "rgba(255,224,138,.16)",
+            );
+          text(rank, x + 18 * u + dx, y, 15 * u, col, 800, "left");
           text(
-            label,
-            PILL.x + PILL.w / 2,
-            PILL.y + 21,
-            14,
-            daily ? "#ffe08a" : "rgba(255,255,255,.85)",
+            name,
+            x + 50 * u + dx,
+            y,
+            15 * u,
+            me ? "#fff" : "rgba(255,255,255,.82)",
+            me ? 800 : 600,
+            "left",
+          );
+          text(
+            sc,
+            x + w - 16 * u + dx,
+            y,
+            15 * u,
+            me ? "#ffe08a" : "#fff",
+            me ? 800 : 600,
+            "right",
+          );
+        };
+        list.forEach((r, i) =>
+          row(
+            i,
+            i + 1,
+            r.name,
+            r.score,
+            r.name === myName,
+            medal[i] || "rgba(255,255,255,.55)",
+          ),
+        );
+        if (pinned) {
+          row(list.length, "⋯", "", "", false, "rgba(255,255,255,.4)");
+          row(list.length + 1, "#" + board.rank, "You", best, true, "#8affc1");
+        }
+        g.globalAlpha = 1;
+        return top + h;
+      }
+      function drawTitle(cx, u) {
+        const t = scrT,
+          k = seg(t, 0, 0.5);
+        g.save();
+        g.globalAlpha = eOut(k);
+        g.shadowColor = "#ffc65a";
+        g.shadowBlur = 24 * u;
+        spaced("0.18em");
+        text(
+          "MOTH",
+          cx + 5 * u,
+          H * 0.22,
+          64 * u * (1 + 0.15 * (1 - eBack(k))),
+          "#ffe9a0",
+          800,
+        );
+        spaced("0px");
+        g.restore();
+        const line = (s, y, size, col, at) => {
+          const a = eOut(seg(t, at, 0.3));
+          g.globalAlpha = a;
+          text(s, cx, y + (1 - a) * 8 * u, size, col, 500);
+          g.globalAlpha = 1;
+        };
+        line(
+          "Tap to leap to the next star.",
+          H * 0.22 + 36 * u,
+          17 * u,
+          "rgba(255,255,255,.9)",
+          0.25,
+        );
+        line(
+          "The deeper you hit, the hotter it burns.",
+          H * 0.22 + 60 * u,
+          15 * u,
+          "rgba(255,255,255,.65)",
+          0.35,
+        );
+        if (daily)
+          line(
+            "Daily sky · " + DAY + " · the same stars for everyone",
+            H * 0.22 + 86 * u,
+            13 * u,
+            "#ffe08a",
+            0.45,
+          );
+        if (daily && ghosts.length)
+          line(
+            ghosts.length === 1 && ghosts[0].me
+              ? "Race your best flight"
+              : "Race today's top flights",
+            H * 0.22 + 108 * u,
+            13 * u,
+            "#8affc1",
+            0.55,
+          );
+        drawBoardPanel(cx, H * 0.66, u, 3, t - 0.5);
+        g.globalAlpha = RM ? 0.85 : 0.6 + 0.3 * Math.sin(time * 4);
+        text("tap to begin", cx, H * 0.95, 15 * u, "#fff", 500);
+        g.globalAlpha = 1;
+      }
+      function drawResults(cx, u) {
+        const t = scrT,
+          top = H * 0.22;
+        g.fillStyle = `rgba(5,2,12,${0.72 * (RM ? 1 : clamp01(t / 0.3))})`;
+        g.fillRect(0, 0, W, H);
+        const done = t > 0.95,
+          shown = Math.round(score * eOut(seg(t, 0.15, 0.8))),
+          pop = done ? 1 + 0.12 * (1 - seg(t, 0.95, 0.25)) : 1;
+        text(
+          shown,
+          cx,
+          top,
+          84 * u * pop,
+          done && newBest ? "#8affc1" : "#fff",
+          800,
+        );
+        let y = top + 34 * u;
+        g.globalAlpha = seg(t, 1, 0.2);
+        if (newBest) {
+          panel(
+            cx - 52 * u,
+            y - 15 * u,
+            104 * u,
+            22 * u,
+            11 * u,
+            "rgba(138,255,193,.16)",
+            "#8affc1",
+          );
+          spaced("0.1em");
+          text("NEW BEST", cx + 2 * u, y, 12 * u, "#8affc1", 800);
+          spaced("0px");
+        } else {
+          const gap = best - score;
+          text(
+            gap > 0 && gap <= Math.max(3, best * 0.15)
+              ? `Only ${gap} short of your best`
+              : (daily ? "today " : "best ") + best,
+            cx,
+            y,
+            17 * u,
+            "#ffe08a",
+          );
+        }
+        y += 24 * u;
+        text(why, cx, y, 14 * u, "rgba(255,255,255,.7)", 500);
+        if (ghosts.length) {
+          const beat = ghosts.filter((gh) => score > gh.score).length;
+          y += 22 * u;
+          text(
+            beat === ghosts.length
+              ? "You beat every rival"
+              : `You beat ${beat} of ${ghosts.length} rivals`,
+            cx,
+            y,
+            14 * u,
+            beat ? "#8affc1" : "#ffc65a",
             600,
           );
         }
-        if (banner > 0 && state === "play") {
-          g.globalAlpha = Math.min(1, banner, (2.6 - banner) * 4);
-          text(ZONES[zone][0], cx, H * 0.3, 30 * u, "#fff", 800);
+        if (boardMsg) {
+          y += 22 * u;
+          text(boardMsg, cx, y, 13 * u, "#8affc1", 600);
+        }
+        g.globalAlpha = 1;
+        y = drawBoardPanel(cx, y + 16 * u, u, 5, t - 1.1);
+        if (deadT > 0.45) {
+          g.globalAlpha =
+            (RM ? 0.85 : 0.6 + 0.3 * Math.sin(time * 5)) * seg(t, 0.45, 0.3);
+          text("tap to fly again", cx, y + 34 * u, 16 * u, "#fff", 500);
           g.globalAlpha = 1;
-        }
-        if (state === "ready") {
-          text("MOTH", cx, H * 0.2, 56 * u, "#ffe9a0", 800);
-          text(
-            "Tap to leap to the next star.",
-            cx,
-            H * 0.2 + 34 * u,
-            17 * u,
-            "rgba(255,255,255,.85)",
-            500,
-          );
-          text(
-            "The deeper you hit, the hotter it burns.",
-            cx,
-            H * 0.2 + 58 * u,
-            15 * u,
-            "rgba(255,255,255,.6)",
-            500,
-          );
-          if (daily)
-            text(
-              "Daily sky · " + DAY + " · the same stars for everyone",
-              cx,
-              H * 0.2 + 84 * u,
-              13 * u,
-              "#ffe08a",
-              500,
-            );
-          if (board && board.top.length) {
-            text(
-              "Today's board",
-              cx,
-              H * 0.78,
-              13 * u,
-              "rgba(255,255,255,.55)",
-              600,
-            );
-            drawBoard(cx, H * 0.78, u, 3);
-          }
-        }
-        if (state === "dead") {
-          g.fillStyle = `rgba(5,2,12,${Math.min(0.6, deadT * 2)})`;
-          g.fillRect(0, 0, W, H);
-          text(score, cx, H * 0.4, 84 * u, "#fff", 800);
-          const gap = best - score;
-          const line = newBest
-            ? "New best!"
-            : gap > 0 && gap <= Math.max(3, best * 0.15)
-              ? `Only ${gap} short of your best`
-              : (daily ? "today " : "best ") + best;
-          text(
-            line,
-            cx,
-            H * 0.4 + 36 * u,
-            18 * u,
-            newBest ? "#8affc1" : "#ffe08a",
-          );
-          text(why, cx, H * 0.4 + 62 * u, 14 * u, "rgba(255,255,255,.55)", 500);
-          drawBoard(cx, H * 0.4 + 128 * u, u, 5);
-          if (deadT > 0.45)
-            text(
-              "tap to fly again",
-              cx,
-              H * 0.4 + 98 * u,
-              16 * u,
-              `rgba(255,255,255,${RM ? 0.8 : 0.55 + 0.3 * Math.sin(time * 5)})`,
-              500,
-            );
         }
       }
 
@@ -1366,6 +1873,7 @@ void main(){
       function frame(t) {
         let d = Math.min(0.1, (t - last) / 1000 || 0);
         last = t;
+        scrT += d;
         if (freeze > 0) freeze -= d;
         else {
           acc += d;
