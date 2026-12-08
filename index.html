@@ -1616,9 +1616,9 @@ uniform vec3 uC;
 uniform vec2 uR;
 uniform vec3 uG[2];
 uniform vec2 uV;
-uniform vec4 uA[20];
-uniform vec4 uB[20];
-uniform vec3 uK[20];
+uniform vec4 uA[40];
+uniform vec4 uB[40];
+uniform vec3 uK[40];
 uniform vec3 uH[3];
 uniform vec3 uM;
 float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -1680,7 +1680,7 @@ void main(){
     col += mix(hem, top, smoothstep(0., 130., h)) * body * veil * G.z;
   }
   col = col * open + add;
-  for (int i = 0; i < 20; i++) {
+  for (int i = 0; i < 40; i++) {
     vec4 A = uA[i]; if (A.w <= 0.) break;
     vec4 B = uB[i]; vec3 c = uK[i];
     vec2 d = w - A.xy; float r = length(d) + .001, R = A.z;
@@ -1790,9 +1790,9 @@ void main(){
           gx = {
             gl,
             u,
-            A: new Float32Array(80),
-            B: new Float32Array(80),
-            K: new Float32Array(60),
+            A: new Float32Array(160),
+            B: new Float32Array(160),
+            K: new Float32Array(120),
             Hh: new Float32Array(9),
             err: "",
           };
@@ -1893,17 +1893,25 @@ void main(){
         B.fill(0);
         Hh.fill(0);
         // Stars in view, nearest first. Those past the edge dim out before they drop.
-        const edge = Math.hypot(W, H) / S / 2;
         near.length = 0;
         for (const n of nodes) {
-          n.cd = Math.hypot(n.x - camX, n.y - camY);
-          if (!n.gone && n.cd < edge + 220) near.push(n);
+          if (n.gone) continue;
+          const q = suck(n);
+          n.cd = Math.hypot(q[0] - camX, q[1] - camY);
+          // How far past the edge of the screen, against how far its glow reaches.
+          n.past = Math.max(
+            0,
+            Math.abs(vx(q[0], q[1])) - W / S / 2,
+            Math.abs(vy(q[0], q[1])) - (H / S) * 0.52,
+          );
+          n.reach = n.seen ? 220 : 80;
+          if (n.past < n.reach) near.push(n);
         }
         near
-          .sort((a, b) => a.cd - b.cd)
-          .slice(0, 20)
+          .sort((a, b) => a.past - b.past || a.cd - b.cd)
+          .slice(0, 40)
           .forEach((n, i) => {
-            const dim = clamp01((edge + 220 - n.cd) / 120);
+            const dim = clamp01((n.reach - n.past) / 60);
             const lit = n.seen,
               depth = Math.max(0, 1 - n.o / n.r),
               fade = n.type === "fade" && n.i > 0 ? Math.max(0, n.fade) : 1;
@@ -2675,7 +2683,9 @@ void main(){
         g.globalAlpha = 1;
         return top + h;
       }
-      function drawTitle(cx, u) {
+      function drawTitle(cx, full) {
+        // On a short screen the title shrinks, so the moth above it fits.
+        const u = Math.min(full, H / 560);
         const t = scrT,
           k = seg(t, 0, 0.5);
         g.save();
@@ -2708,7 +2718,7 @@ void main(){
           g.shadowColor = "rgba(5,2,12,.9)";
           g.shadowBlur = 8;
           spaced("0.14em");
-          text("TAP TO LEAP", cx, H * 0.95, 15 * u, "#ffe680", 700);
+          text("TAP TO LEAP", cx, H * 0.95, 15 * full, "#ffe680", 700);
           g.shadowBlur = 0;
           spaced("0px");
           g.globalAlpha = 1;
