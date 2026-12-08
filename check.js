@@ -7,6 +7,7 @@ const path = require("path");
 const vm = require("vm");
 process.env.MOTH_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "moth-"));
 const { server, replay } = require("./server.js");
+const SIMV = replay(new Date().toISOString().slice(0, 10), [0]).sim;
 
 const day = new Date().toISOString().slice(0, 10);
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
@@ -49,7 +50,7 @@ function play(aim) {
 const post = (port, body) =>
   fetch(`http://127.0.0.1:${port}/api/score`, {
     method: "POST",
-    body: JSON.stringify(body),
+    body: JSON.stringify({ v: SIMV, ...body }),
   }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
 
 (async () => {
@@ -91,11 +92,20 @@ const post = (port, body) =>
   // A worse run never lowers a stored best.
   const again = await post(port, { day, id: idA, taps: good.taps.slice(0, 3) });
   const board = await fetch(
-    `http://127.0.0.1:${port}/api/board?day=${day}`,
+    `http://127.0.0.1:${port}/api/board?day=${day}&v=${SIMV}`,
   ).then((r) => r.json());
   assert.strictEqual(board.top[0].score, good.score);
   assert.strictEqual(again.rank, 1);
   assert(!JSON.stringify(board).includes(idA), "ids stay private");
+  assert.strictEqual(
+    JSON.stringify(board.ghosts[0].taps),
+    JSON.stringify(good.taps),
+    "top run comes back as a ghost",
+  );
+  assert.strictEqual(
+    (await post(port, { day, id: idA, taps: good.taps, v: SIMV + 1 })).status,
+    409,
+  );
 
   for (const bad of [
     { day: "2020-01-01", id: idA, taps: [1] },
