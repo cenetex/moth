@@ -1,0 +1,6 @@
+FROM node:24-alpine
+WORKDIR /app
+COPY package.json server.js index.html ./
+ENV PORT=8080 MOTH_DATA=/data
+EXPOSE 8080
+CMD ["node", "server.js"]

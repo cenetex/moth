@@ -1,0 +1,1076 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Moth</title>
+    <meta
+      name="claude:search"
+      content="Moth is a one-button arcade game on a single page. A moth circles a glowing lantern; tap or press space to leap along its path to the next lantern while darkness rises from below. Landing dead centre builds a combo. Higher up the lanterns drift, burn out or circle in pairs, and the sky changes colour. Dark night sky with warm amber lights; an endless one-tap high-score game. A Daily sky mode gives everyone the same lanterns each day, and the result can be copied as a short emoji line."
+    />
+    <meta name="moth:api" content="" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,user-scalable=no"
+    />
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #0b0d1a;
+        overflow: hidden;
+        touch-action: none;
+        -webkit-user-select: none;
+        user-select: none;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+        cursor: pointer;
+        outline: none;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas
+      id="c"
+      tabindex="0"
+      role="img"
+      aria-label="Moth. Press space or tap to leap to the next light."
+    ></canvas>
+    <script>
+      const cv = document.getElementById("c"),
+        g = cv.getContext("2d");
+      const FONT = 'system-ui,-apple-system,"Segoe UI",sans-serif';
+      const TAU = Math.PI * 2;
+      const HPI = Math.PI / 2,
+        STEP = 1 / 60;
+      // Trig built from + - * / only, so every browser and the score server compute the same run.
+      function dsin(x) {
+        x -= TAU * Math.floor(x / TAU + 0.5);
+        if (x > HPI) x = Math.PI - x;
+        else if (x < -HPI) x = -Math.PI - x;
+        const q = x * x;
+        return (
+          x *
+          (1 +
+            q *
+              (-1 / 6 +
+                q *
+                  (1 / 120 +
+                    q *
+                      (-1 / 5040 +
+                        q *
+                          (1 / 362880 +
+                            q * (-1 / 39916800 + q / 6227020800))))))
+        );
+      }
+      const dcos = (x) => dsin(x + HPI);
+      function datan2(y, x) {
+        const ax = Math.abs(x),
+          ay = Math.abs(y);
+        if (ax === 0 && ay === 0) return 0;
+        let a = Math.min(ax, ay) / Math.max(ax, ay),
+          off = 0;
+        if (a > 0.4142135623730951) {
+          off = Math.PI / 4;
+          a = (a - 1) / (a + 1);
+        }
+        const q = a * a;
+        let r =
+          off +
+          a *
+            (1 +
+              q *
+                (-1 / 3 +
+                  q *
+                    (1 / 5 +
+                      q *
+                        (-1 / 7 +
+                          q *
+                            (1 / 9 + q * (-1 / 11 + q * (1 / 13 - q / 15)))))));
+        if (ay > ax) r = HPI - r;
+        if (x < 0) r = Math.PI - r;
+        return y < 0 ? -r : r;
+      }
+      const NOTES = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+      let W, H, S, OX, dpr;
+      let nodes,
+        p,
+        score,
+        combo,
+        tide,
+        camY,
+        state,
+        deadT,
+        parts,
+        pops,
+        trail,
+        shake,
+        time = 0,
+        newBest = false,
+        hops;
+      let buf = 0,
+        freeze = 0,
+        scoreK = 0,
+        danger = 0,
+        hb = 0,
+        trailT = 0,
+        why = "";
+      let best = 0,
+        bestHops = 0,
+        daily = false,
+        rnd = Math.random,
+        log = [],
+        maxCombo = 0,
+        copyT = 0,
+        copyMsg = "";
+      let DAY = new Date().toISOString().slice(0, 10);
+      const store = (k, v) => {
+        try {
+          if (v === undefined) return localStorage.getItem(k);
+          localStorage.setItem(k, v);
+        } catch (e) {}
+        return null;
+      };
+      const keys = () =>
+        daily
+          ? ["moth.daily." + DAY, "moth.dailyHops." + DAY]
+          : ["moth.best", "moth.bestHops"];
+      function loadBest() {
+        const k = keys();
+        best = +store(k[0]) || 0;
+        bestHops = +store(k[1]) || 0;
+      }
+      daily = store("moth.mode") === "daily";
+      loadBest();
+      function seeded(str) {
+        let a = 2166136261;
+        for (let i = 0; i < str.length; i++)
+          a = Math.imul(a ^ str.charCodeAt(i), 16777619);
+        return () => {
+          a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+      let CATCH = 20;
+      // Daily board. Off unless the page names a score server in its moth:api meta tag.
+      const API = (
+        (document.querySelector('meta[name="moth:api"]') || {}).content || ""
+      ).replace(/\/$/, "");
+      let pid = store("moth.pid");
+      if (!pid) {
+        const A =
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+          b = new Uint8Array(24);
+        try {
+          crypto.getRandomValues(b);
+        } catch (e) {
+          for (let i = 0; i < 24; i++) b[i] = Math.random() * 256;
+        }
+        pid = Array.from(b, (x) => A[x % A.length]).join("");
+        store("moth.pid", pid);
+      }
+      let board = null,
+        boardMsg = "",
+        myName = store("moth.name") || "";
+      function gotBoard(b) {
+        board = b;
+        if (b.name) {
+          myName = b.name;
+          store("moth.name", myName);
+        }
+      }
+      function loadBoard() {
+        board = null;
+        boardMsg = "";
+        if (!API || !daily) return;
+        fetch(API + "/board?day=" + DAY)
+          .then((r) => r.json())
+          .then(gotBoard)
+          .catch(() => {});
+      }
+      function submitRun() {
+        if (!API || !daily || !score) return;
+        boardMsg = "Sending your flight…";
+        fetch(API + "/score", {
+          method: "POST",
+          headers: { "content-type": "text/plain" },
+          body: JSON.stringify({ day: DAY, id: pid, taps }),
+        })
+          .then((r) => r.json())
+          .then((b) => {
+            if (b.error) throw 0;
+            gotBoard(b);
+            boardMsg = b.rank ? `You are #${b.rank} of ${b.total} today` : "";
+          })
+          .catch(() => {
+            boardMsg = "Board not reachable";
+          });
+      }
+      function drawBoard(cx, y, u, rows) {
+        if (!API || !daily) return;
+        if (boardMsg) text(boardMsg, cx, y, 14 * u, "#8affc1", 600);
+        if (!board || !board.top.length) return;
+        board.top.slice(0, rows).forEach((r, i) => {
+          const me = r.name === myName,
+            col = me ? "#ffe08a" : "rgba(255,255,255,.75)",
+            yy = y + (24 + i * 20) * u;
+          text(
+            `${i + 1}. ${r.name}`,
+            cx - 120 * u,
+            yy,
+            14 * u,
+            col,
+            me ? 700 : 500,
+            "left",
+          );
+          text(r.score, cx + 120 * u, yy, 14 * u, col, me ? 700 : 500, "right");
+        });
+      }
+      const rr = (a, b) => a + rnd() * (b - a);
+      const PILL = { x: 12, y: 12, w: 148, h: 32 };
+      const inPill = (e) =>
+        e.clientX >= PILL.x &&
+        e.clientX <= PILL.x + PILL.w &&
+        e.clientY >= PILL.y &&
+        e.clientY <= PILL.y + PILL.h;
+      function toggleMode() {
+        daily = !daily;
+        store("moth.mode", daily ? "daily" : "free");
+        loadBest();
+        reset();
+        loadBoard();
+      }
+      function result() {
+        const icons = log
+          .slice(-12)
+          .map((c) => (c === "D" ? "🟡" : c === "C" ? "🟠" : "⚪"))
+          .join("");
+        return `Moth${daily ? " · daily " + DAY : ""}\n${score} points · ${hops} lights · best chain ×${maxCombo}\n${icons}`;
+      }
+      function copyResult() {
+        copyT = 2;
+        copyMsg = "Copied";
+        try {
+          navigator.clipboard.writeText(result()).catch(() => {
+            copyMsg = "Copy failed";
+          });
+        } catch (e) {
+          copyMsg = "Copy failed";
+        }
+      }
+      const RM = !!(
+        window.matchMedia &&
+        matchMedia("(prefers-reduced-motion: reduce)").matches
+      );
+
+      const rand = (a, b) => a + Math.random() * (b - a);
+      const speed = () => Math.min(110 + hops * 3, 220);
+
+      function resize() {
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        W = innerWidth;
+        H = innerHeight;
+        cv.width = W * dpr;
+        cv.height = H * dpr;
+        S = Math.min(W / 400, H / 640);
+        OX = (W - 400 * S) / 2;
+      }
+      addEventListener("resize", resize);
+      resize();
+
+      const stars = Array.from({ length: 70 }, () => ({
+        x: Math.random(),
+        y: Math.random(),
+        z: rand(0.2, 1),
+      }));
+
+      let ac;
+      function beep(f, d = 0.14, type = "sine", vol = 0.12) {
+        if (!ac) return;
+        try {
+          const o = ac.createOscillator(),
+            ga = ac.createGain(),
+            t = ac.currentTime;
+          o.type = type;
+          o.frequency.value = f * rand(0.99, 1.01);
+          ga.gain.setValueAtTime(0.0001, t);
+          ga.gain.linearRampToValueAtTime(vol, t + 0.005);
+          ga.gain.exponentialRampToValueAtTime(0.001, t + d);
+          o.connect(ga);
+          ga.connect(ac.destination);
+          o.start(t);
+          o.stop(t + d);
+        } catch (e) {}
+      }
+
+      function addNode() {
+        const a = nodes[nodes.length - 1],
+          i = a.i + 1,
+          z = zoneOf(i);
+        const d = Math.min(i, 40) / 40,
+          roll = rnd(),
+          kinds = ["drift", "fade", "twin"];
+        const type =
+          z === 0 || roll > 0.7
+            ? "plain"
+            : z < 4
+              ? kinds[z - 1]
+              : kinds[Math.min(2, Math.floor((roll / 0.7) * 3))];
+        let x;
+        do {
+          x = rr(90, 310);
+        } while (Math.abs(x - a.bx) < 50);
+        const y = a.by - rr(130, 170 + 40 * d),
+          r = 46 - 18 * d + rr(-3, 3),
+          gold = rnd() < 0.07 && i > 4;
+        const mk = (o) => {
+          const n = Object.assign(
+            {
+              i,
+              x,
+              bx: x,
+              y,
+              by: y,
+              r,
+              seen: false,
+              pulse: 0,
+              gold: false,
+              type,
+              fade: 1,
+            },
+            o,
+          );
+          n.o = n.ot = n.r;
+          nodes.push(n);
+        };
+        if (type === "twin") {
+          const ph = rr(0, TAU);
+          mk({ r: r * 0.85, ph, tw: 48 });
+          mk({ r: r * 0.85, ph: ph + Math.PI, tw: 48 });
+        } else if (type === "drift")
+          mk({ amp: rr(25, 50), ph: rr(0, TAU), sp: rr(0.9, 1.5), gold });
+        else mk({ gold });
+      }
+      const ZONES = [
+        ["", 232, 0],
+        ["THE DRIFT", 190, 2],
+        ["THE EMBERS", 12, -3],
+        ["THE TWINS", 282, 5],
+        ["THE DEEP SKY", 150, 7],
+      ];
+      const zoneOf = (i) => Math.min(4, Math.max(0, Math.floor((i - 1) / 10)));
+      let zone = 0,
+        banner = 0,
+        hueCur = 232,
+        runT = 0,
+        stepN = 0,
+        taps = [],
+        acc = 0;
+
+      function reset() {
+        rnd = daily ? seeded("moth " + DAY) : Math.random;
+        log = [];
+        maxCombo = 0;
+        nodes = [
+          {
+            i: 0,
+            x: 200,
+            bx: 200,
+            y: 0,
+            by: 0,
+            r: 46,
+            o: 46,
+            ot: 46,
+            seen: true,
+            pulse: 0,
+            fade: 1,
+          },
+        ];
+        zone = 0;
+        banner = 0;
+        runT = 0;
+        stepN = 0;
+        taps = [];
+        boardMsg = "";
+        while (nodes.length < 10) addNode();
+        p = {
+          node: nodes[0],
+          rad: 46,
+          left: false,
+          ang: Math.PI / 2,
+          dir: 1,
+          x: 200,
+          y: 46,
+          vx: 0,
+          vy: 0,
+          fly: 0,
+          from: null,
+        };
+        score = 0;
+        combo = 0;
+        hops = 0;
+        tide = 340;
+        camY = 0;
+        deadT = 0;
+        parts = [];
+        pops = [];
+        trail = [];
+        shake = 0;
+        newBest = false;
+        buf = 0;
+        freeze = 0;
+        scoreK = 0;
+        danger = 0;
+        why = "";
+        state = "ready";
+      }
+
+      function burst(x, y, n, col, v) {
+        for (let i = 0; i < n; i++) {
+          const a = rand(0, TAU),
+            s = rand(0.3, 1) * v;
+          parts.push({
+            x,
+            y,
+            vx: Math.cos(a) * s,
+            vy: Math.sin(a) * s,
+            t: 0,
+            life: rand(0.3, 0.8),
+            col,
+          });
+        }
+      }
+
+      function launch() {
+        const v = speed() * 2.5;
+        p.vx = -dsin(p.ang) * p.dir * v;
+        p.vy = dcos(p.ang) * p.dir * v;
+        p.from = p.node;
+        p.node = null;
+        p.fly = 0;
+        p.left = false;
+        beep(240 + speed() * 0.4, 0.06, "triangle", 0.06);
+      }
+
+      function land(n, perfect, cr, dx, dy) {
+        p.node = n;
+        p.ang = datan2(dy, dx);
+        p.dir = cr >= 0 ? 1 : -1;
+        p.rad = Math.sqrt(dx * dx + dy * dy);
+        n.ot = Math.max(7, Math.abs(cr));
+        n.o = n.r;
+        const deep = Math.abs(cr) < n.r * 0.2;
+        n.pulse = deep ? 2 : 1;
+        if (!n.seen) {
+          n.seen = true;
+          hops++;
+          if (zoneOf(n.i) > zone) {
+            zone = zoneOf(n.i);
+            banner = 2.6;
+            beep(523, 0.5, "triangle", 0.08);
+            beep(784, 0.6, "sine", 0.06);
+          }
+          if (!perfect && combo >= 3) beep(150, 0.22, "triangle", 0.08);
+          combo = perfect ? combo + 1 : 0;
+          maxCombo = Math.max(maxCombo, combo);
+          log.push(deep ? "D" : perfect ? "C" : ".");
+          const skip = p.from ? Math.max(0, n.i - p.from.i - 1) : 0;
+          const gain = 1 + combo + skip * 2;
+          score += gain;
+          scoreK = 1;
+          freeze = deep ? 0.08 : perfect ? 0.04 : 0;
+          if (n.gold && perfect) {
+            tide += 140;
+            pops.push({
+              x: n.x,
+              y: n.y - n.r - 62,
+              text: "THE DARK FALLS BACK",
+              t: 0,
+              col: "#ffd76a",
+            });
+            beep(784, 0.4, "triangle", 0.1);
+          }
+          pops.push({
+            x: n.x,
+            y: n.y - n.r - 14,
+            text:
+              (skip
+                ? "SKIP +"
+                : perfect
+                  ? deep
+                    ? "DEEP +"
+                    : "CENTRE +"
+                  : "+") + gain,
+            t: 0,
+            col: perfect ? "#ffe08a" : "#cfd6ff",
+          });
+          burst(
+            deep ? n.x : p.x,
+            deep ? n.y : p.y,
+            deep ? 40 : perfect ? 22 : 8,
+            perfect ? "#ffd76a" : "#aab4ff",
+            perfect ? 260 : 140,
+          );
+          if (perfect) {
+            shake = Math.min(3 + combo, 9);
+            const f =
+              392 *
+              Math.pow(
+                2,
+                (NOTES[Math.min(combo, NOTES.length - 1)] + ZONES[zone][2]) /
+                  12,
+              );
+            beep(f, 0.28, "sine", 0.16);
+            beep(f * 1.5, 0.2, "triangle", 0.04);
+          } else beep(262, 0.16, "sine", 0.1);
+          if (score > best) {
+            if (!newBest && best > 0)
+              pops.push({
+                x: n.x,
+                y: n.y - n.r - 40,
+                text: "NEW BEST",
+                t: 0,
+                col: "#8affc1",
+              });
+            newBest = true;
+          }
+        } else beep(196, 0.1, "sine", 0.07);
+        while (nodes[nodes.length - 1].y > n.y - 1400) addNode();
+      }
+
+      function die(reason) {
+        state = "dead";
+        deadT = 0;
+        shake = 14;
+        why = reason;
+        freeze = 0.1;
+        danger = 0;
+        burst(p.x, p.y, 40, "#ff8a6a", 320);
+        beep(110, 0.5, "sawtooth", 0.12);
+        if (score > best) {
+          best = score;
+          bestHops = hops;
+          const k = keys();
+          store(k[0], best);
+          store(k[1], hops);
+        }
+        submitRun();
+      }
+
+      function tap() {
+        if (!ac) {
+          try {
+            ac = new (window.AudioContext || window.webkitAudioContext)();
+          } catch (e) {}
+        }
+        wake();
+        if (state === "dead") {
+          if (deadT > 0.45) reset();
+          return;
+        }
+        taps.push(stepN);
+        if (state === "ready") state = "play";
+        if (p.node) launch();
+        else buf = 0.12;
+      }
+      function wake() {
+        try {
+          if (ac && ac.state !== "running") ac.resume().catch(() => {});
+        } catch (e) {}
+      }
+      addEventListener("pointerup", wake);
+      addEventListener("keydown", wake);
+      addEventListener("contextmenu", (e) => e.preventDefault());
+      cv.addEventListener("pointerdown", (e) => {
+        if (e.button) return;
+        e.preventDefault();
+        try {
+          cv.focus({ preventScroll: true });
+        } catch (x) {}
+        if (inPill(e) && state === "ready") return toggleMode();
+        if (inPill(e) && state === "dead") return;
+        tap();
+      });
+      cv.addEventListener("click", (e) => {
+        if (inPill(e) && state === "dead") copyResult();
+      });
+      addEventListener("keydown", (e) => {
+        if (e.code === "KeyD" && state === "ready") toggleMode();
+        if (e.code === "KeyC" && state === "dead") copyResult();
+        if ((e.code === "Space" || e.code === "Enter") && !e.repeat) {
+          e.preventDefault();
+          tap();
+        }
+      });
+
+      function update(dt) {
+        CATCH = Math.max(10, 20 - hops * 0.25);
+        time += dt;
+        copyT = Math.max(0, copyT - dt);
+        scoreK = Math.max(0, scoreK - dt * 5);
+        shake *= Math.pow(0.002, dt);
+        banner = Math.max(0, banner - dt);
+        hueCur += (ZONES[zone][1] - hueCur) * Math.min(1, dt * 1.5);
+        if (state === "play") runT += dt;
+        for (const n of nodes) {
+          n.pulse = Math.max(0, n.pulse - dt * 2.5);
+          n.o += (n.ot - n.o) * Math.min(1, dt * 9);
+          if (n.type === "drift") n.x = n.bx + dsin(runT * n.sp + n.ph) * n.amp;
+          else if (n.type === "twin") {
+            const a = runT * 0.9 + n.ph;
+            n.x = n.bx + dcos(a) * n.tw;
+            n.y = n.by + dsin(a) * n.tw;
+          }
+        }
+        const damp = Math.pow(0.96, dt * 60);
+        parts = parts.filter((q) => (q.t += dt) < q.life);
+        for (const q of parts) {
+          q.x += q.vx * dt;
+          q.y += q.vy * dt;
+          q.vx *= damp;
+          q.vy *= damp;
+        }
+        pops = pops.filter((q) => (q.t += dt) < 1);
+        if (state === "dead") {
+          deadT += dt;
+          return;
+        }
+        buf -= dt;
+        if (p.node && buf > 0 && state === "play") {
+          buf = 0;
+          launch();
+        }
+
+        if (p.node) {
+          p.rad += (p.node.ot - p.rad) * Math.min(1, dt * 9);
+          p.ang += p.dir * Math.min(speed() / p.rad, 4.5) * dt;
+          p.x = p.node.x + dcos(p.ang) * p.rad;
+          p.y = p.node.y + dsin(p.ang) * p.rad;
+          const on = p.node;
+          if (on.type === "fade" && state === "play") {
+            on.fade -= dt / 3.5;
+            if (on.fade <= 0) {
+              on.gone = true;
+              pops.push({
+                x: on.x,
+                y: on.y - on.r - 14,
+                text: "IT WENT OUT",
+                t: 0,
+                col: "#ff9a7a",
+              });
+              beep(120, 0.25, "triangle", 0.1);
+              launch();
+            }
+          }
+        } else {
+          p.fly += dt;
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          if (p.x < 6) {
+            p.x = 6;
+            p.vx = Math.abs(p.vx);
+            beep(180, 0.05, "square", 0.04);
+          }
+          if (p.x > 394) {
+            p.x = 394;
+            p.vx = -Math.abs(p.vx);
+            beep(180, 0.05, "square", 0.04);
+          }
+          const v = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+          for (const n of nodes) {
+            if (n.gone) continue;
+            const dx = p.x - n.x,
+              dy = p.y - n.y;
+            if (n === p.from && !p.left) {
+              if (dx * dx + dy * dy > (n.r + CATCH + 4) * (n.r + CATCH + 4))
+                p.left = true;
+              continue;
+            }
+            if (dx * dx + dy * dy <= (n.r + CATCH) * (n.r + CATCH)) {
+              const cr = (dx * p.vy - dy * p.vx) / v;
+              land(n, Math.abs(cr) < n.r * 0.35, cr, dx, dy);
+              break;
+            }
+          }
+          if (!p.node && p.fly > 2.2) return die("Lost in the dark");
+        }
+        trailT += dt;
+        if (trailT >= 1 / 60) {
+          trailT = 0;
+          trail.push({ x: p.x, y: p.y });
+          if (trail.length > 14) trail.shift();
+        }
+
+        if (state === "play") {
+          tide -= (36 + Math.min(hops, 60) * 1.5) * dt;
+          tide = Math.min(tide, p.y + 260);
+          if (p.y > tide - 4) return die("The dark caught you");
+          danger = Math.max(0, 1 - (tide - p.y) / 90);
+          hb -= dt;
+          if (danger > 0.5 && hb <= 0) {
+            hb = 0.5;
+            beep(70, 0.14, "sine", 0.16);
+          }
+        }
+        const ty = p.node ? p.node.y : p.y;
+        camY += (ty - camY) * Math.min(1, dt * 5);
+        while (nodes.length > 12 && nodes[0].y > tide + 300) nodes.shift();
+      }
+
+      function text(s, x, y, size, col, weight = 600, align = "center") {
+        g.font = `${weight} ${size}px ${FONT}`;
+        g.textAlign = align;
+        g.fillStyle = col;
+        g.fillText(s, x, y);
+      }
+
+      function draw() {
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const hue = Math.round(hueCur);
+        const bg = g.createLinearGradient(0, 0, 0, H);
+        bg.addColorStop(0, `hsl(${hue},45%,7%)`);
+        bg.addColorStop(1, `hsl(${hue + 30},50%,13%)`);
+        g.fillStyle = bg;
+        g.fillRect(0, 0, W, H);
+        g.fillStyle = "#fff";
+        for (const st of stars) {
+          const y = (((st.y * H - camY * S * 0.25 * st.z) % H) + H) % H;
+          g.globalAlpha =
+            0.15 + 0.5 * st.z * (0.6 + 0.4 * Math.sin(time * 2 + st.x * 40));
+          g.fillRect(st.x * W, y, 1.5 * st.z + 0.5, 1.5 * st.z + 0.5);
+        }
+        g.globalAlpha = 1;
+
+        g.save();
+        const sh = RM ? 0 : shake;
+        g.translate(OX + rand(-sh, sh), H * 0.62 + rand(-sh, sh));
+        g.scale(S, S);
+        g.translate(0, -camY);
+
+        g.strokeStyle = "rgba(255,255,255,.07)";
+        g.lineWidth = 2;
+        g.beginPath();
+        g.moveTo(0, camY - 900);
+        g.lineTo(0, camY + 900);
+        g.moveTo(400, camY - 900);
+        g.lineTo(400, camY + 900);
+        g.stroke();
+
+        for (const n of nodes) {
+          if (n.y < camY - 700 || n.y > camY + 500) continue;
+          if (n.gone) {
+            g.strokeStyle = "rgba(160,160,180,.25)";
+            g.lineWidth = 1;
+            g.beginPath();
+            g.arc(n.x, n.y, n.r * 0.6, 0, TAU);
+            g.stroke();
+            continue;
+          }
+          g.strokeStyle = "rgba(190,200,255,.12)";
+          g.lineWidth = 1;
+          if (n.type === "drift") {
+            g.beginPath();
+            g.moveTo(n.bx - n.amp, n.y);
+            g.lineTo(n.bx + n.amp, n.y);
+            g.stroke();
+          }
+          if (n.type === "twin") {
+            g.beginPath();
+            g.arc(n.bx, n.by, n.tw, 0, TAU);
+            g.stroke();
+          }
+          const lit = n.seen,
+            R = n.o * (1 + n.pulse * 0.18),
+            depth = 1 - n.o / n.r;
+          const G = n.r * (2.2 + depth * 1.2),
+            gl = g.createRadialGradient(n.x, n.y, 0, n.x, n.y, G);
+          gl.addColorStop(
+            0,
+            lit
+              ? `rgba(255,196,90,${0.42 + depth * 0.4})`
+              : "rgba(150,165,255,.16)",
+          );
+          gl.addColorStop(1, "rgba(0,0,0,0)");
+          g.fillStyle = gl;
+          g.beginPath();
+          g.arc(n.x, n.y, G, 0, TAU);
+          g.fill();
+          if (lit && depth > 0.05) {
+            g.strokeStyle = "rgba(255,198,90,.18)";
+            g.lineWidth = 1;
+            g.beginPath();
+            g.arc(n.x, n.y, n.r, 0, TAU);
+            g.stroke();
+          }
+          g.strokeStyle = lit
+            ? "#ffc65a"
+            : n.gold
+              ? "#ffd76a"
+              : "rgba(190,200,255,.75)";
+          g.lineWidth = lit ? 3 : 2;
+          if (n.gold && !lit) {
+            g.beginPath();
+            g.arc(n.x, n.y, n.r + 6 + Math.sin(time * 4) * 2, 0, TAU);
+            g.stroke();
+          }
+          if (!lit && bestHops > 0 && n.i === bestHops)
+            text("your best", n.x, n.y - n.r - 12, 12, "#8affc1", 600);
+          if (n.type === "fade" && !lit) g.setLineDash([7, 6]);
+          g.beginPath();
+          g.arc(
+            n.x,
+            n.y,
+            R,
+            -1.571,
+            -1.571 +
+              TAU * (n.type === "fade" && n.i > 0 ? Math.max(0.02, n.fade) : 1),
+          );
+          g.stroke();
+          g.setLineDash([]);
+          g.fillStyle = lit ? "rgba(255,214,120,.9)" : "rgba(210,220,255,.35)";
+          g.beginPath();
+          g.arc(n.x, n.y, lit ? Math.min(6, n.o * 0.4) : n.r * 0.35, 0, TAU);
+          g.fill();
+        }
+
+        if (state !== "dead") {
+          if (p.node) {
+            const tx = -Math.sin(p.ang) * p.dir,
+              ty = Math.cos(p.ang) * p.dir;
+            g.strokeStyle = "rgba(255,255,255,.35)";
+            g.lineWidth = 2;
+            g.setLineDash([4, 6]);
+            g.beginPath();
+            g.moveTo(p.x + tx * 10, p.y + ty * 10);
+            g.lineTo(p.x + tx * 60, p.y + ty * 60);
+            g.stroke();
+            g.setLineDash([]);
+          }
+          trail.forEach((q, i) => {
+            g.globalAlpha = (i / trail.length) * 0.5;
+            g.fillStyle = "#fff3c4";
+            g.beginPath();
+            g.arc(q.x, q.y, (5 * i) / trail.length, 0, TAU);
+            g.fill();
+          });
+          g.globalAlpha = 1;
+          g.globalAlpha = p.node
+            ? 1
+            : Math.max(0.15, Math.min(1, 1 - (p.fly - 1.4) / 0.8));
+          g.shadowColor = "#ffe9a0";
+          g.shadowBlur = 18;
+          g.fillStyle = "#fffbe6";
+          const k = p.node ? 1 + p.node.pulse * 0.25 : 1;
+          g.beginPath();
+          if (p.node)
+            g.ellipse(p.x, p.y, 7 * k, 7 / k, p.ang + Math.PI / 2, 0, TAU);
+          else g.ellipse(p.x, p.y, 11, 5, Math.atan2(p.vy, p.vx), 0, TAU);
+          g.fill();
+          g.shadowBlur = 0;
+          g.globalAlpha = 1;
+        }
+
+        for (const q of parts) {
+          g.globalAlpha = 1 - q.t / q.life;
+          g.fillStyle = q.col;
+          g.beginPath();
+          g.arc(q.x, q.y, 3, 0, TAU);
+          g.fill();
+        }
+        g.globalAlpha = 1;
+        for (const q of pops) {
+          g.globalAlpha = 1 - q.t;
+          text(
+            q.text,
+            q.x,
+            q.y - (1 - Math.pow(1 - q.t, 3)) * 40,
+            18 * Math.min(1, 0.5 + q.t / 0.3),
+            q.col,
+            700,
+          );
+        }
+        g.globalAlpha = 1;
+
+        const td = g.createLinearGradient(0, tide - 30, 0, tide + 160);
+        td.addColorStop(0, "rgba(20,4,40,0)");
+        td.addColorStop(0.2, "rgba(24,6,46,.85)");
+        td.addColorStop(1, "#05020c");
+        g.fillStyle = td;
+        const x0 = -OX / S - 40,
+          x1 = (W - OX) / S + 40;
+        g.beginPath();
+        g.moveTo(x0, tide + 3000);
+        g.lineTo(x0, tide);
+        for (let x = x0; x <= x1; x += 20)
+          g.lineTo(x, tide - 30 + Math.sin(x * 0.03 + time * 2) * 8);
+        g.lineTo(x1, tide + 3000);
+        g.fill();
+        g.strokeStyle = "rgba(200,120,255,.45)";
+        g.lineWidth = 2;
+        g.beginPath();
+        for (let x = -40; x <= 440; x += 20)
+          g.lineTo(x, tide - 24 + Math.sin(x * 0.03 + time * 2) * 8);
+        g.stroke();
+        g.restore();
+        if (danger > 0) {
+          const dg = g.createLinearGradient(0, H * 0.45, 0, H);
+          dg.addColorStop(0, "rgba(150,60,220,0)");
+          dg.addColorStop(1, `rgba(150,60,220,${danger * 0.4})`);
+          g.fillStyle = dg;
+          g.fillRect(0, 0, W, H);
+        }
+
+        const cx = W / 2,
+          u = Math.max(0.8, Math.min(S, 1.6));
+        if (state !== "ready") {
+          text(score, cx, 64 * u, 54 * u * (1 + 0.3 * scoreK), "#fff", 700);
+          if (combo > 0)
+            text("centre ×" + combo, cx, 90 * u, 16 * u, "#ffe08a");
+        }
+        if (best > 0)
+          text(
+            (daily ? "today " : "best ") + Math.max(best, score),
+            W - 16,
+            28,
+            14,
+            "rgba(255,255,255,.6)",
+            500,
+            "right",
+          );
+        if (state !== "play") {
+          const label =
+            state === "ready"
+              ? daily
+                ? "Daily sky ⇄"
+                : "Free flight ⇄"
+              : copyT > 0
+                ? copyMsg
+                : "Copy result";
+          g.fillStyle = "rgba(255,255,255,.1)";
+          g.strokeStyle = daily
+            ? "rgba(255,214,120,.7)"
+            : "rgba(255,255,255,.35)";
+          g.lineWidth = 1;
+          g.beginPath();
+          g.roundRect
+            ? g.roundRect(PILL.x, PILL.y, PILL.w, PILL.h, 16)
+            : g.rect(PILL.x, PILL.y, PILL.w, PILL.h);
+          g.fill();
+          g.stroke();
+          text(
+            label,
+            PILL.x + PILL.w / 2,
+            PILL.y + 21,
+            14,
+            daily ? "#ffe08a" : "rgba(255,255,255,.85)",
+            600,
+          );
+        }
+        if (banner > 0 && state === "play") {
+          g.globalAlpha = Math.min(1, banner, (2.6 - banner) * 4);
+          text(ZONES[zone][0], cx, H * 0.3, 30 * u, "#fff", 800);
+          g.globalAlpha = 1;
+        }
+        if (state === "ready") {
+          text("MOTH", cx, H * 0.2, 56 * u, "#ffe9a0", 800);
+          text(
+            "Tap to leap to the next light.",
+            cx,
+            H * 0.2 + 34 * u,
+            17 * u,
+            "rgba(255,255,255,.85)",
+            500,
+          );
+          text(
+            "The deeper you hit, the tighter the ring.",
+            cx,
+            H * 0.2 + 58 * u,
+            15 * u,
+            "rgba(255,255,255,.6)",
+            500,
+          );
+          if (daily)
+            text(
+              "Daily sky · " + DAY + " · the same lights for everyone",
+              cx,
+              H * 0.2 + 84 * u,
+              13 * u,
+              "#ffe08a",
+              500,
+            );
+          if (board && board.top.length) {
+            text(
+              "Today's board",
+              cx,
+              H * 0.78,
+              13 * u,
+              "rgba(255,255,255,.55)",
+              600,
+            );
+            drawBoard(cx, H * 0.78, u, 3);
+          }
+        }
+        if (state === "dead") {
+          g.fillStyle = `rgba(5,2,12,${Math.min(0.6, deadT * 2)})`;
+          g.fillRect(0, 0, W, H);
+          text(score, cx, H * 0.4, 84 * u, "#fff", 800);
+          const gap = best - score;
+          const line = newBest
+            ? "New best!"
+            : gap > 0 && gap <= Math.max(3, best * 0.15)
+              ? `Only ${gap} short of your best`
+              : (daily ? "today " : "best ") + best;
+          text(
+            line,
+            cx,
+            H * 0.4 + 36 * u,
+            18 * u,
+            newBest ? "#8affc1" : "#ffe08a",
+          );
+          text(why, cx, H * 0.4 + 62 * u, 14 * u, "rgba(255,255,255,.55)", 500);
+          drawBoard(cx, H * 0.4 + 128 * u, u, 5);
+          if (deadT > 0.45)
+            text(
+              "tap to fly again",
+              cx,
+              H * 0.4 + 98 * u,
+              16 * u,
+              `rgba(255,255,255,${RM ? 0.8 : 0.55 + 0.3 * Math.sin(time * 5)})`,
+              500,
+            );
+        }
+      }
+
+      let last = 0;
+      function step() {
+        update(STEP);
+        stepN++;
+      }
+      function frame(t) {
+        let d = Math.min(0.1, (t - last) / 1000 || 0);
+        last = t;
+        if (freeze > 0) freeze -= d;
+        else {
+          acc += d;
+          while (acc >= STEP) {
+            step();
+            acc -= STEP;
+          }
+        }
+        draw();
+        requestAnimationFrame(frame);
+      }
+      reset();
+      loadBoard();
+      try {
+        cv.focus({ preventScroll: true });
+      } catch (e) {}
+      requestAnimationFrame(frame);
+    </script>
+  </body>
+</html>

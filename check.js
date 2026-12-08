@@ -1,0 +1,125 @@
+// Checks the score server against the game: node moth/check.js
+"use strict";
+const assert = require("assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const vm = require("vm");
+process.env.MOTH_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "moth-"));
+const { server, replay } = require("./server.js");
+
+const day = new Date().toISOString().slice(0, 10);
+const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+
+// Play one daily run with a simple aiming bot inside the real game code. It stops at 40 lights so the run ends.
+function play(aim) {
+  const noop = () => {};
+  const canvas = {
+    getContext: () => ({}),
+    addEventListener: noop,
+    focus: noop,
+  };
+  const box = {
+    document: { getElementById: () => canvas, querySelector: () => null },
+    addEventListener: noop,
+    requestAnimationFrame: noop,
+    innerWidth: 400,
+    innerHeight: 640,
+  };
+  box.window = box;
+  const ctx = vm.createContext(box);
+  vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], ctx);
+  return vm.runInContext(
+    `(function (day, aim) {
+    DAY = day; daily = true; reset();
+    for (let s = 0; s < 60 * 240 && state !== 'dead'; s++) {
+      if (p.node && hops < 40) {
+        const n = nodes.find(m => !m.seen && !m.gone && m.i > p.node.i);
+        const tx = -dsin(p.ang) * p.dir, ty = dcos(p.ang) * p.dir, dx = n.x - p.x, dy = n.y - p.y;
+        if ((tx * dx + ty * dy) / Math.sqrt(dx * dx + dy * dy) > aim) tap();
+      }
+      step();
+    }
+    return { taps: taps.slice(), score, lights: hops, dead: state === 'dead' };
+  })`,
+    ctx,
+  )(day, aim);
+}
+
+const post = (port, body) =>
+  fetch(`http://127.0.0.1:${port}/api/score`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
+
+(async () => {
+  const good = play(0.995),
+    poor = play(0.9);
+  assert(good.dead && poor.dead && good.score > 0, "bot runs must finish");
+  assert.deepStrictEqual(
+    replay(day, good.taps).score,
+    good.score,
+    "replay must match the played score",
+  );
+
+  await new Promise((r) => server.listen(0, r));
+  const port = server.address().port;
+  const idA = "A".repeat(24),
+    idB = "B".repeat(24);
+
+  const a = await post(port, { day, id: idA, taps: good.taps });
+  assert.strictEqual(a.status, 200);
+  assert.strictEqual(a.score, good.score);
+  assert.strictEqual(a.rank, 1);
+
+  const b = await post(port, { day, id: idB, taps: poor.taps });
+  assert.strictEqual(b.score, poor.score);
+  assert.strictEqual(b.total, poor.score > 0 ? 2 : 1);
+
+  // A claimed score is ignored: only taps count. Dropping taps changes the run.
+  const cut = await post(port, {
+    day,
+    id: idB,
+    taps: good.taps.slice(0, 3),
+    score: 99999,
+  });
+  assert(
+    cut.status === 200 && cut.score < good.score,
+    "cut run must score lower",
+  );
+
+  // A worse run never lowers a stored best.
+  const again = await post(port, { day, id: idA, taps: good.taps.slice(0, 3) });
+  const board = await fetch(
+    `http://127.0.0.1:${port}/api/board?day=${day}`,
+  ).then((r) => r.json());
+  assert.strictEqual(board.top[0].score, good.score);
+  assert.strictEqual(again.rank, 1);
+  assert(!JSON.stringify(board).includes(idA), "ids stay private");
+
+  for (const bad of [
+    { day: "2020-01-01", id: idA, taps: [1] },
+    { day, id: "short", taps: [1] },
+    { day, id: idA, taps: [5, 2] },
+    { day, id: idA, taps: [] },
+    { day, id: idA, taps: [1.5] },
+  ]) {
+    assert.strictEqual((await post(port, bad)).status, 400);
+  }
+  const page = await fetch(`http://127.0.0.1:${port}/`).then((r) => r.text());
+  assert(
+    page.includes('name="moth:api" content="/api"'),
+    "served page points at the api",
+  );
+
+  server.close();
+  console.log("ok", {
+    good: good.score,
+    lights: good.lights,
+    poor: poor.score,
+    taps: good.taps.length,
+  });
+})().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});
