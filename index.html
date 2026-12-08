@@ -330,6 +330,7 @@
         bounces = 0,
         wide = 0,
         slow = 0,
+        wallHit = 0,
         gift = -12;
       let holes = [],
         shX = 0,
@@ -409,7 +410,11 @@
         for (const h of holes)
           if ((h.x - x) * (h.x - x) + (h.y - y) * (h.y - y) < 90000)
             near = true;
-        for (let i = 0; i < 40 && len < (near ? 230 : 62); i++) {
+        for (
+          let i = 0;
+          i < 40 && len < (near ? 230 : bounces ? 150 : 62);
+          i++
+        ) {
           for (const h of holes) {
             const hx = h.x - x,
               hy = h.y - y,
@@ -422,6 +427,7 @@
           }
           x += vx * STEP;
           y += vy * STEP;
+          if (bounces && ((x < 5 && vx < 0) || (x > 395 && vx > 0))) vx = -vx;
           len += Math.sqrt(vx * vx + vy * vy) * STEP;
           if (len > 10) pts.push(x, y);
         }
@@ -436,7 +442,7 @@
         acc = 0;
 
       // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
-      const SIM = 6;
+      const SIM = 7;
       const GHOST_COLS = ["#7fd4ff", "#ff9ad5", "#b6ff8a", "#c9a6ff"];
       let ghosting = false,
         ghosts = [],
@@ -660,8 +666,7 @@
       // A power-up, thrown out of the sun you reach by skipping one on the way.
       function grant(kind, n) {
         if (kind === "bounce") {
-          if (bounces) score += 3;
-          bounces = 1;
+          bounces = 5;
         } else if (kind === "wide") wide = 3;
         else slow = 4;
         picks.push({ x: n.x, y: n.y, kind, t: 0 });
@@ -687,6 +692,7 @@
         if (!n.seen) {
           n.seen = true;
           hops++;
+          if (bounces > 0) bounces--;
           if (wide > 0) wide--;
           if (slow > 0) slow--;
           if (zoneOf(n.i) > zone) {
@@ -873,6 +879,7 @@
         }
         pops = pops.filter((q) => (q.t += dt) < 1);
         picks = picks.filter((k) => (k.t += dt) < 0.9);
+        wallHit = Math.max(0, wallHit - dt * 3);
         if (state === "dead") {
           deadT += dt;
           return;
@@ -920,6 +927,24 @@
           }
           p.x += p.vx * dt;
           p.y += p.vy * dt;
+          // With a bounce the side walls throw the moth back; without one it flies off into the dark.
+          if (bounces && ((p.x < 5 && p.vx < 0) || (p.x > 395 && p.vx > 0))) {
+            p.x = p.x < 200 ? 5 : 395;
+            p.vx = -p.vx;
+            p.fly = 0;
+            shake = 6;
+            wallHit = 1;
+            pops.push({
+              x: p.x < 200 ? 44 : 356,
+              y: p.y - 18,
+              text: "BOUNCE",
+              t: 0,
+              col: POWER.bounce[1],
+            });
+            burst(p.x, p.y, 16, POWER.bounce[1], 220);
+            beep(330, 0.18, "triangle", 0.12);
+            beep(660, 0.22, "sine", 0.08);
+          }
           const v = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
           for (const n of nodes) {
             if (n.gone) continue;
@@ -948,33 +973,7 @@
         if (state === "play") {
           tide -= (36 + Math.min(hops, 60) * 1.5) * dt;
           tide = Math.min(tide, p.y + 260);
-          if (p.y > tide - 4) {
-            if (!bounces) return die("The dark caught you");
-            // A bounce charge: the void throws the moth back up instead of ending the run.
-            bounces--;
-            combo = 0;
-            tide += 120;
-            if (p.node) {
-              p.from = p.node;
-              p.node = null;
-              p.left = false;
-              p.vx = 0;
-            }
-            p.vx *= 0.4;
-            p.vy = -Math.max(Math.abs(p.vy), speed() * 2.5);
-            p.fly = 0;
-            shake = 10;
-            pops.push({
-              x: p.x,
-              y: p.y - 24,
-              text: "BOUNCE",
-              t: 0,
-              col: POWER.bounce[1],
-            });
-            burst(p.x, p.y, 30, POWER.bounce[1], 300);
-            beep(330, 0.3, "triangle", 0.14);
-            beep(660, 0.35, "sine", 0.1);
-          }
+          if (p.y > tide - 4) return die("The dark caught you");
           danger = Math.max(0, 1 - (tide - p.y) / 90);
           hb -= dt;
           if (danger > 0.5 && hb <= 0) {
@@ -1244,12 +1243,21 @@ void main(){
 
         g.strokeStyle = "rgba(255,255,255,.07)";
         g.lineWidth = 2;
+        if (bounces && state === "play") {
+          g.strokeStyle = POWER.bounce[1];
+          g.globalAlpha = 0.45 + 0.15 * Math.sin(time * 5) + 0.4 * wallHit;
+          g.lineWidth = 3 + 4 * wallHit;
+          g.shadowColor = POWER.bounce[1];
+          g.shadowBlur = 14;
+        }
         g.beginPath();
         g.moveTo(0, camY - 900);
         g.lineTo(0, camY + 900);
         g.moveTo(400, camY - 900);
         g.lineTo(400, camY + 900);
         g.stroke();
+        g.globalAlpha = 1;
+        g.shadowBlur = 0;
 
         for (const n of nodes) {
           if (n.y < camY - 700 || n.y > camY + 500) continue;
@@ -1556,7 +1564,7 @@ void main(){
           y += 20 * u;
         }
         const chips = [];
-        if (bounces) chips.push(["BOUNCE", POWER.bounce[1]]);
+        if (bounces) chips.push(["BOUNCE ×" + bounces, POWER.bounce[1]]);
         if (wide) chips.push(["WIDE ×" + wide, POWER.wide[1]]);
         if (slow) chips.push(["SLOW ×" + slow, POWER.slow[1]]);
         if (chips.length) {
