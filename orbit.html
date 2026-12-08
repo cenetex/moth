@@ -723,7 +723,6 @@
           lost: 0,
           dir: 1,
           done: false,
-          glow: 0,
         };
         const rad = Math.max(16, 19 - hops * 0.05);
         sign.pts = pts.map((q, k) => mkNode(q[0], q[1], rad, { con: sign, k }));
@@ -1533,7 +1532,6 @@
           );
         holes = holes.filter((h) => far(h.x, h.y) > hz);
         if (sign) {
-          sign.glow += (sign.lit / sign.n - sign.glow) * Math.min(1, dt * 3);
           if (!nodes.some((n) => n.con === sign)) {
             sign = null;
             signAt = hops + 4;
@@ -1833,53 +1831,38 @@ void main(){
         g.translate(-camX, -camY);
 
         drawGhosts();
-        // The sign: a soft glowing figure, brighter with each star lit.
+        // The sign: a figure drawn in dotted lines, violet, then amber where both stars are lit.
         if (sign) {
           const c = sign,
-            rgb = c.done ? "61,255,168" : c.lost ? "255,60,120" : "150,95,255",
-            k = c.done ? 2 : c.lost ? 0.6 : 1.3 + c.glow;
-          g.lineJoin = g.lineCap = "round";
-          g.beginPath();
-          for (const f of c.z.f) {
-            if (f.some((q) => c.pts[q].eaten)) continue;
-            f.forEach((q, j) =>
-              j
-                ? g.lineTo(c.pts[q].x, c.pts[q].y)
-                : g.moveTo(c.pts[q].x, c.pts[q].y),
-            );
-            g.closePath();
-          }
-          g.fillStyle = `rgba(${rgb},${0.09 * k})`;
-          g.fill();
-          const trace = (ok) => {
+            rgb = c.done ? "61,255,168" : c.lost ? "255,60,120" : "176,130,255";
+          g.lineCap = "round";
+          g.setLineDash([0, 11]);
+          for (const e of c.z.e) {
+            const a = c.pts[e[0]],
+              b = c.pts[e[1]];
+            if (a.eaten || b.eaten) continue;
+            // Each line stops short of the rings at its ends.
+            const len = far(b.x - a.x, b.y - a.y) || 1,
+              ux = (b.x - a.x) / len,
+              uy = (b.y - a.y) / len;
+            if (len < a.r + b.r + 24) continue;
+            const lit = a.seen && b.seen,
+              col = lit && !c.done ? "255,176,46" : rgb,
+              al = lit ? 1 : c.lost ? 0.35 : 0.7;
             g.beginPath();
-            for (const e of c.z.e) {
-              const a = c.pts[e[0]],
-                b = c.pts[e[1]];
-              if (a.eaten || b.eaten || !ok(a, b)) continue;
-              g.moveTo(a.x, a.y);
-              g.lineTo(b.x, b.y);
+            g.moveTo(a.x + ux * (a.r + 9), a.y + uy * (a.r + 9));
+            g.lineTo(b.x - ux * (b.r + 9), b.y - uy * (b.r + 9));
+            for (const [w, k] of [
+              [lit ? 11 : 9, 0.2],
+              [lit ? 4.5 : 3.5, 1],
+            ]) {
+              g.strokeStyle = `rgba(${col},${al * k})`;
+              g.lineWidth = w;
+              g.stroke();
             }
-          };
-          trace(() => true);
-          for (const [w, al] of [
-            [78, 0.035],
-            [58, 0.045],
-            [40, 0.055],
-            [24, 0.06],
-          ]) {
-            g.strokeStyle = `rgba(${rgb},${al * k})`;
-            g.lineWidth = w;
-            g.stroke();
           }
-          trace((a, b) => a.seen && b.seen);
-          for (const w of [40, 24, 12]) {
-            g.strokeStyle = `rgba(${c.done ? rgb : "255,176,46"},.13)`;
-            g.lineWidth = w;
-            g.stroke();
-          }
+          g.setLineDash([]);
           g.lineCap = "butt";
-          g.lineJoin = "miter";
         }
         // Skim bands.
         if (state === "play") {
