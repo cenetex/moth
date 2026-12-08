@@ -5,7 +5,7 @@
     <title>Moth</title>
     <meta
       name="claude:search"
-      content="Moth is a one-button arcade game on a single page. A moth circles a star; tap or press space to leap along its path to the next star while a dark void rises from below. Landing dead centre builds a combo and makes the star burn hotter. Higher up there are dying embers, drifting stars, binary twins, pulsars and black holes that bend your flight. The sky is drawn by a shader with nebulae and gravitational lensing. Everyone gets the same stars each day and can race the top scores."
+      content="Moth is a one-button arcade game on a single page. A moth circles a star; tap or press space to leap along its path to the next star while a black hole below drags the constellations in. Light every star of a constellation before it is taken. Landing dead centre builds a combo and makes the star burn hotter. Higher up there are dying embers, drifting stars, binary twins, pulsars and black holes that bend your flight. The sky is drawn by a shader with nebulae and gravitational lensing. Everyone gets the same stars each day and can race the top scores."
     />
     <meta name="moth:api" content="" />
     <meta
@@ -286,6 +286,47 @@
       ];
       const zoneOf = (i) => Math.min(6, Math.max(0, Math.floor((i - 1) / 10)));
       const GM = 3.5e6;
+      // The black hole below: a disc of radius HR whose top edge sits at tide.
+      const HR = 420;
+      const CON = [
+        "Lyra",
+        "Orion",
+        "Cygnus",
+        "Draco",
+        "Vela",
+        "Carina",
+        "Corvus",
+        "Aquila",
+        "Lupus",
+        "Hydra",
+        "Pavo",
+        "Ara",
+        "Crux",
+        "Auriga",
+        "Perseus",
+        "Cetus",
+      ];
+      const conOf = (i) => Math.floor((i - 1) / 5);
+      let conLit = {},
+        topI = 0;
+      // Where to draw a star: ones already passed are dragged in and shrink as the hole nears.
+      function suck(n) {
+        const dx = n.x - 200,
+          dy = n.y - tide - HR,
+          d = Math.sqrt(dx * dx + dy * dy),
+          gap = d - HR;
+        if (gap > 170 || n === p.node || !(n.seen || n.i < topI))
+          return [n.x, n.y, 1, gap];
+        const f = 1 - Math.max(0, gap) / 170,
+          f2 = f * f,
+          sw = (n.i % 2 ? 1 : -1) * f2 * 46;
+        return [
+          n.x - (dx / d) * f2 * 70 - (dy / d) * sw,
+          n.y - (dy / d) * f2 * 70 + (dx / d) * sw,
+          1 - 0.65 * f2,
+          gap,
+        ];
+      }
       const POWER = {
         bounce: ["BOUNCE", "#8affc1"],
         wide: ["WIDE CATCH", "#7fd4ff"],
@@ -407,7 +448,7 @@
         acc = 0;
 
       // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
-      const SIM = 7;
+      const SIM = 8;
       const GHOST_COLS = ["#7fd4ff", "#ff9ad5", "#b6ff8a", "#c9a6ff"];
       let ghosting = false,
         ghosts = [],
@@ -506,14 +547,22 @@
             for (let j = Math.max(0, k - 12); j <= k; j++)
               g.lineTo(gh.xy[j * 2], gh.xy[j * 2 + 1]);
             g.stroke();
-            g.beginPath();
-            g.arc(x, y, 5, 0, TAU);
-            g.fill();
+            const j = Math.max(0, k - 2),
+              hx = x - gh.xy[j * 2],
+              hy = y - gh.xy[j * 2 + 1];
+            drawMoth(
+              x,
+              y,
+              hx || hy ? Math.atan2(hy, hx) : -HPI,
+              RM ? 0.8 : 0.4 + 0.5 * Math.abs(Math.sin(time * 16 + li)),
+              gh.col,
+              0.9,
+            );
           }
           text(
             out ? gh.name + " · " + gh.score : gh.name,
             x,
-            y - 12 - li * 11,
+            y - 16 - li * 11,
             11,
             gh.col,
             600,
@@ -585,6 +634,8 @@
         combo = 0;
         hops = 0;
         tide = 340;
+        conLit = {};
+        topI = 0;
         camY = 0;
         deadT = 0;
         parts = [];
@@ -675,6 +726,24 @@
             gift = hops;
             grant(["bounce", "wide", "slow"][n.i % 3], n);
           }
+          topI = Math.max(topI, n.i);
+          const c = conOf(n.i);
+          conLit[c] = (conLit[c] || 0) + 1;
+          if (conLit[c] === 5) {
+            // A whole constellation lit before the hole took it: points, and the hole falls back.
+            score += 5;
+            tide += 60;
+            pops.push({
+              x: 200,
+              y: n.y - n.r - 62,
+              text: CON[c % CON.length].toUpperCase() + " COMPLETE +5",
+              t: 0,
+              col: "#9fd0ff",
+            });
+            beep(523, 0.25, "triangle", 0.09);
+            beep(659, 0.35, "triangle", 0.08);
+            beep(784, 0.5, "sine", 0.08);
+          }
           const gain = 1 + combo + skip * 2;
           score += gain;
           scoreK = 1;
@@ -684,7 +753,7 @@
             pops.push({
               x: n.x,
               y: n.y - n.r - 62,
-              text: "THE DARK FALLS BACK",
+              text: "THE HOLE FALLS BACK",
               t: 0,
               col: "#ffd76a",
             });
@@ -924,14 +993,17 @@
         if (trailT >= 1 / 60) {
           trailT = 0;
           trail.push({ x: p.x, y: p.y });
-          if (trail.length > 14) trail.shift();
+          if (trail.length > 22) trail.shift();
         }
 
         if (state === "play") {
           tide -= (36 + Math.min(hops, 60) * 1.5) * dt;
           tide = Math.min(tide, p.y + 260);
-          if (p.y > tide - 4) return die("The dark caught you");
-          danger = Math.max(0, 1 - (tide - p.y) / 90);
+          const hx = p.x - 200,
+            hy = p.y - tide - HR,
+            hd = Math.sqrt(hx * hx + hy * hy);
+          if (hd < HR + 4) return die("The black hole took you");
+          danger = Math.max(0, 1 - (hd - HR) / 90);
           hb -= dt;
           if (danger > 0.5 && hb <= 0) {
             hb = 0.5;
@@ -996,6 +1068,8 @@ void main(){
     float sw = .55 + .45 * vn(vec2(an * 3. - uT * 2.2, er * .2));
     add += bb(3800. + 4200. * dop) * band * (.25 + dop) * sw * 1.2;
   }
+  vec2 dC = w - vec2(200., uTide + 420.); float rC = length(dC), aC = atan(dC.x, -dC.y);
+  b -= dC / rC * (1800. / max(rC - 380., 14.));
   vec2 bp = vec2(b.x, b.y + uScroll);
   float n1 = fbm(bp * .006 + vec2(0., uT * .01)), n2 = fbm(bp * .013 + vec2(40., -uT * .015));
   vec3 col = vec3(.012, .014, .035);
@@ -1028,10 +1102,13 @@ void main(){
   }
   vec2 md = w - uM.xy;
   col += vec3(1., .9, .6) * uM.z * 26. / (dot(md, md) + 42.);
-  float tl = uTide - 30. + sin(w.x * .03 + uT * 2.) * 8. + (fbm(vec2(w.x * .02, uT * .3)) - .5) * 26.;
-  float below = smoothstep(-8., 46., w.y - tl);
-  col = mix(col, vec3(.004, 0., .012), below);
-  col += vec3(.6, .22, 1.) * exp(-abs(w.y - tl) / 13.) * (.3 + .55 * fbm(vec2(w.x * .05, w.y * .05 - uT * .8))) * (1. + uDanger);
+  float rim = rC - 420. + sin(aC * 28. + uT * 2.) * 1.5 + (fbm(vec2(aC * 24., uT * .3)) - .5) * 5.;
+  float below = smoothstep(8., -30., rim);
+  float swirl = fbm(vec2(aC * 46. - uT * .5, rim * .03 + uT * .2));
+  col += vec3(.5, .2, .95) * smoothstep(190., 0., rim) * swirl * swirl * .55 * (1. - below);
+  col = mix(col, vec3(.002, 0., .006), below);
+  col += vec3(.6, .22, 1.) * exp(-abs(rim) / 13.) * (.3 + .55 * swirl) * (1. + uDanger);
+  col += vec3(1., .82, .55) * exp(-abs(rim + 4.) / 3.5) * .55;
   col += vec3(.35, .1, .55) * uDanger * .35 * smoothstep(-.2, 1., px.y / uRes.y);
   vec2 q = px / uRes - .5;
   col *= 1. - .55 * dot(q, q);
@@ -1127,12 +1204,14 @@ void main(){
             const lit = n.seen,
               depth = Math.max(0, 1 - n.o / n.r),
               fade = n.type === "fade" && n.i > 0 ? Math.max(0, n.fade) : 1;
-            A[i * 4] = n.x;
-            A[i * 4 + 1] = n.y - camY;
-            A[i * 4 + 2] = lit
-              ? Math.max(4, n.o * 0.5) * (1 + n.pulse * 0.2)
-              : n.r * 0.33;
-            A[i * 4 + 3] = n.r;
+            const q = suck(n);
+            A[i * 4] = q[0];
+            A[i * 4 + 1] = q[1] - camY;
+            A[i * 4 + 2] =
+              (lit
+                ? Math.max(4, n.o * 0.5) * (1 + n.pulse * 0.2)
+                : n.r * 0.33) * q[2];
+            A[i * 4 + 3] = n.r * q[2];
             B[i * 4] = lit ? 1 : 0;
             B[i * 4 + 1] = (2600 + depth * 14000) * (0.55 + 0.45 * fade);
             B[i * 4 + 2] =
@@ -1198,32 +1277,81 @@ void main(){
         g.scale(S, S);
         g.translate(0, -camY);
 
-        g.strokeStyle = "rgba(255,255,255,.07)";
-        g.lineWidth = 2;
-        if (bounces && state === "play") {
-          g.strokeStyle = POWER.bounce[1];
-          g.globalAlpha = 0.45 + 0.15 * Math.sin(time * 5) + 0.4 * wallHit;
-          g.lineWidth = 3 + 4 * wallHit;
-          g.shadowColor = POWER.bounce[1];
-          g.shadowBlur = 14;
+        {
+          const on = bounces && state === "play",
+            a = on ? 0.16 + 0.05 * Math.sin(time * 5) + 0.3 * wallHit : 0.05,
+            rgb = on ? "138,255,193" : "190,200,255";
+          for (const sd of [0, 1]) {
+            const x0 = sd ? 400 : 0,
+              x1 = sd ? 372 : 28,
+              wg = g.createLinearGradient(x0, 0, x1, 0);
+            wg.addColorStop(0, `rgba(${rgb},${a})`);
+            wg.addColorStop(1, `rgba(${rgb},0)`);
+            g.fillStyle = wg;
+            g.fillRect(Math.min(x0, x1), camY - 900, 28, 1800);
+          }
+          g.strokeStyle = `rgba(${rgb},${on ? 0.8 : 0.12})`;
+          g.lineWidth = on ? 2.5 + 4 * wallHit : 1.5;
+          g.beginPath();
+          g.moveTo(0, camY - 900);
+          g.lineTo(0, camY + 900);
+          g.moveTo(400, camY - 900);
+          g.lineTo(400, camY + 900);
+          g.stroke();
         }
-        g.beginPath();
-        g.moveTo(0, camY - 900);
-        g.lineTo(0, camY + 900);
-        g.moveTo(400, camY - 900);
-        g.lineTo(400, camY + 900);
-        g.stroke();
-        g.globalAlpha = 1;
-        g.shadowBlur = 0;
 
+        const nextN =
+          p.node && state !== "dead"
+            ? nodes.find((m) => !m.seen && !m.gone && m.i > p.node.i)
+            : null;
+        // Constellation lines: gold where both stars are lit, faint for the figure still to finish.
+        for (let j = 1; j < nodes.length; j++) {
+          const a = nodes[j - 1],
+            b = nodes[j];
+          if (a.i < 1 || conOf(a.i) !== conOf(b.i) || a.gone || b.gone)
+            continue;
+          if (b.y > camY + 520 || a.y < camY - 720) continue;
+          const lit = a.seen && b.seen,
+            c = conOf(a.i),
+            whole = conLit[c] === 5;
+          if (!lit && (c !== conOf(topI + 1) || state === "ready")) continue;
+          const qa = suck(a),
+            qb = suck(b);
+          const near = Math.min(qa[3], qb[3]);
+          if (near < 0) continue;
+          const dx = qb[0] - qa[0],
+            dy = qb[1] - qa[1],
+            d = Math.sqrt(dx * dx + dy * dy) || 1,
+            ra = (a.seen ? a.o : a.r) * qa[2] + 7,
+            rb = (b.seen ? b.o : b.r) * qb[2] + 7;
+          if (d < ra + rb) continue;
+          g.strokeStyle = whole ? "#9fd0ff" : lit ? "#ffd98a" : "#cfd6ff";
+          g.globalAlpha =
+            (whole ? 0.85 : lit ? 0.55 : 0.2) * Math.min(1, near / 60);
+          g.lineWidth = whole ? 2 : 1.3;
+          if (!lit) g.setLineDash([3, 7]);
+          g.beginPath();
+          g.moveTo(qa[0] + (dx / d) * ra, qa[1] + (dy / d) * ra);
+          g.lineTo(qb[0] - (dx / d) * rb, qb[1] - (dy / d) * rb);
+          g.stroke();
+          g.setLineDash([]);
+        }
+        g.globalAlpha = 1;
         for (const n of nodes) {
           if (n.y < camY - 700 || n.y > camY + 500) continue;
+          const sq = suck(n);
+          if (sq[3] < 0 && sq[2] < 1) continue;
+          g.save();
+          g.translate(sq[0], sq[1]);
+          g.scale(sq[2], sq[2]);
+          g.translate(-n.x, -n.y);
           if (n.gone) {
             g.strokeStyle = "rgba(160,160,180,.25)";
             g.lineWidth = 1;
             g.beginPath();
             g.arc(n.x, n.y, n.r * 0.6, 0, TAU);
             g.stroke();
+            g.restore();
             continue;
           }
           g.strokeStyle = "rgba(190,200,255,.12)";
@@ -1257,6 +1385,16 @@ void main(){
             g.arc(n.x, n.y, G, 0, TAU);
             g.fill();
           }
+          const pk = Math.min(1, n.pulse);
+          if (lit && pk > 0.02 && !RM) {
+            g.globalAlpha = pk * 0.6;
+            g.strokeStyle = "#ffe9a0";
+            g.lineWidth = 1 + 3 * pk;
+            g.beginPath();
+            g.arc(n.x, n.y, R + (1 - pk) * (n.r * 0.9 + 22), 0, TAU);
+            g.stroke();
+            g.globalAlpha = 1;
+          }
           if (lit && depth > 0.05) {
             g.strokeStyle = "rgba(255,198,90,.18)";
             g.lineWidth = 1;
@@ -1264,19 +1402,51 @@ void main(){
             g.arc(n.x, n.y, n.r, 0, TAU);
             g.stroke();
           }
+          if (lit && depth > 0.35) {
+            g.strokeStyle = `rgba(255,214,120,${0.15 + depth * 0.3})`;
+            g.lineWidth = 1.5;
+            g.beginPath();
+            for (let a = 0; a < 10; a++) {
+              const th = (a * TAU) / 10 + (RM ? 0 : time * 0.4) + n.i,
+                r0 = R + 5,
+                r1 = r0 + depth * (8 + 3 * Math.sin(time * 3 + a * 2));
+              g.moveTo(n.x + Math.cos(th) * r0, n.y + Math.sin(th) * r0);
+              g.lineTo(n.x + Math.cos(th) * r1, n.y + Math.sin(th) * r1);
+            }
+            g.stroke();
+          }
           g.strokeStyle = lit
             ? "#ffc65a"
             : n.gold
               ? "#ffd76a"
-              : "rgba(190,200,255,.75)";
+              : n === nextN
+                ? "rgba(232,238,255,.95)"
+                : "rgba(190,200,255,.55)";
+          if (n.type !== "fade" || lit) {
+            g.globalAlpha = lit ? 0.22 : n === nextN ? 0.16 : 0.08;
+            g.lineWidth = lit ? 9 : 7;
+            g.beginPath();
+            g.arc(n.x, n.y, R, 0, TAU);
+            g.stroke();
+            g.globalAlpha = 1;
+          }
           g.lineWidth = lit ? 3 : 2;
           if (n.gold && !lit) {
             g.beginPath();
             g.arc(n.x, n.y, n.r + 6 + Math.sin(time * 4) * 2, 0, TAU);
             g.stroke();
           }
-          if (!lit && bestHops > 0 && n.i === bestHops)
-            text("your best", n.x, n.y - n.r - 12, 12, "#8affc1", 600);
+          if (n === nextN && state === "play") {
+            const br = n.r + 10 + (RM ? 0 : Math.sin(time * 5) * 2),
+              sp = RM ? 0 : time * 0.8;
+            for (let q = 0; q < 4; q++) {
+              g.beginPath();
+              g.arc(n.x, n.y, br, q * HPI + sp - 0.28, q * HPI + sp + 0.28);
+              g.stroke();
+            }
+          }
+          if (!lit && state === "play" && bestHops > 0 && n.i === bestHops)
+            text("your best", n.x, n.y - n.r - 18, 12, "#8affc1", 600);
           if (n.type === "fade" && !lit) g.setLineDash([7, 6]);
           g.beginPath();
           g.arc(
@@ -1297,61 +1467,89 @@ void main(){
             g.arc(n.x, n.y, lit ? Math.min(6, n.o * 0.4) : n.r * 0.35, 0, TAU);
             g.fill();
           }
+          g.restore();
         }
 
         if (state !== "dead") {
           if (p.node) {
-            const path = aimPath();
-            g.strokeStyle = "rgba(255,255,255,.4)";
-            g.lineWidth = 2;
-            g.setLineDash([4, 6]);
-            g.beginPath();
-            for (let i = 0; i < path.length; i += 2)
-              g.lineTo(path[i], path[i + 1]);
-            g.stroke();
-            g.setLineDash([]);
+            const path = aimPath(),
+              m = path.length / 2;
+            g.fillStyle = "#fff";
+            for (let i = 0; i < m; i += 2) {
+              const a = 1 - i / m;
+              g.globalAlpha = 0.15 + 0.55 * a;
+              g.beginPath();
+              g.arc(path[i * 2], path[i * 2 + 1], 1 + 1.3 * a, 0, TAU);
+              g.fill();
+            }
+            g.globalAlpha = 1;
           }
-          trail.forEach((q, i) => {
-            g.globalAlpha = (i / trail.length) * 0.5;
-            g.fillStyle = "#fff3c4";
+          const hot =
+            combo >= 5 ? "#9fd0ff" : combo >= 2 ? "#ffb347" : "#ffe9a0";
+          g.globalCompositeOperation = "lighter";
+          g.lineCap = "round";
+          g.strokeStyle = hot;
+          for (let i = 1; i < trail.length; i++) {
+            const a = i / trail.length,
+              q0 = trail[i - 1],
+              q1 = trail[i];
+            if (Math.abs(q1.x - q0.x) + Math.abs(q1.y - q0.y) > 60) continue;
+            g.globalAlpha = a * a * 0.5;
+            g.lineWidth = 1 + 7 * a;
             g.beginPath();
-            g.arc(q.x, q.y, (5 * i) / trail.length, 0, TAU);
-            g.fill();
-          });
-          g.globalAlpha = 1;
+            g.moveTo(q0.x, q0.y);
+            g.lineTo(q1.x, q1.y);
+            g.stroke();
+          }
+          g.globalCompositeOperation = "source-over";
+          g.lineCap = "butt";
           g.globalAlpha = p.node
             ? 1
             : Math.max(0.15, Math.min(1, 1 - (p.fly - 1.4) / 0.8));
-          g.shadowColor = "#ffe9a0";
-          g.shadowBlur = 18;
-          g.fillStyle = "#fffbe6";
-          const k = p.node ? 1 + p.node.pulse * 0.25 : 1;
-          g.beginPath();
-          if (p.node)
-            g.ellipse(p.x, p.y, 7 * k, 7 / k, p.ang + Math.PI / 2, 0, TAU);
-          else g.ellipse(p.x, p.y, 11, 5, Math.atan2(p.vy, p.vx), 0, TAU);
-          g.fill();
-          g.shadowBlur = 0;
+          const head = p.node ? p.ang + p.dir * HPI : Math.atan2(p.vy, p.vx),
+            flap = RM
+              ? 0.8
+              : p.node
+                ? 0.35 + 0.65 * Math.abs(Math.sin(time * 9))
+                : 0.45 + 0.4 * Math.abs(Math.sin(time * 22));
+          drawMoth(
+            p.x,
+            p.y,
+            head,
+            flap,
+            "#fff3cf",
+            1.25 * (p.node ? 1 + Math.min(1, p.node.pulse) * 0.2 : 1),
+            hot,
+          );
           g.globalAlpha = 1;
           if (bounces) {
             g.strokeStyle = POWER.bounce[1];
             g.lineWidth = 1.5;
             g.beginPath();
-            g.arc(p.x, p.y, 12 + Math.sin(time * 6), 0, TAU);
+            g.arc(p.x, p.y, 19 + Math.sin(time * 6), 0, TAU);
             g.stroke();
           }
         }
 
         drawPicks();
         drawGhosts();
+        g.globalCompositeOperation = "lighter";
+        g.lineCap = "round";
         for (const q of parts) {
-          g.globalAlpha = 1 - q.t / q.life;
-          g.fillStyle = q.col;
+          const k = 1 - q.t / q.life;
+          g.globalAlpha = k;
+          g.strokeStyle = q.col;
+          g.lineWidth = 0.8 + 3 * k;
           g.beginPath();
-          g.arc(q.x, q.y, 3, 0, TAU);
-          g.fill();
+          g.moveTo(q.x, q.y);
+          g.lineTo(q.x - q.vx * 0.035, q.y - q.vy * 0.035);
+          g.stroke();
         }
+        g.globalCompositeOperation = "source-over";
+        g.lineCap = "butt";
         g.globalAlpha = 1;
+        g.shadowColor = "rgba(5,2,12,.9)";
+        g.shadowBlur = 6;
         for (const q of pops) {
           g.globalAlpha = 1 - q.t;
           text(
@@ -1360,31 +1558,32 @@ void main(){
             q.y - (1 - Math.pow(1 - q.t, 3)) * 40,
             18 * Math.min(1, 0.5 + q.t / 0.3),
             q.col,
-            700,
+            800,
           );
         }
+        g.shadowBlur = 0;
         g.globalAlpha = 1;
 
         if (!glOn) {
-          const td = g.createLinearGradient(0, tide - 30, 0, tide + 160);
-          td.addColorStop(0, "rgba(20,4,40,0)");
-          td.addColorStop(0.2, "rgba(24,6,46,.85)");
-          td.addColorStop(1, "#05020c");
-          g.fillStyle = td;
-          const x0 = -OX / S - 40,
-            x1 = (W - OX) / S + 40;
+          const hg = g.createRadialGradient(
+            200,
+            tide + HR,
+            HR - 40,
+            200,
+            tide + HR,
+            HR + 60,
+          );
+          hg.addColorStop(0, "#020006");
+          hg.addColorStop(0.4, "rgba(24,6,46,.9)");
+          hg.addColorStop(1, "rgba(120,50,220,0)");
+          g.fillStyle = hg;
           g.beginPath();
-          g.moveTo(x0, tide + 3000);
-          g.lineTo(x0, tide);
-          for (let x = x0; x <= x1; x += 20)
-            g.lineTo(x, tide - 30 + Math.sin(x * 0.03 + time * 2) * 8);
-          g.lineTo(x1, tide + 3000);
+          g.arc(200, tide + HR, HR + 60, 0, TAU);
           g.fill();
-          g.strokeStyle = "rgba(200,120,255,.45)";
+          g.strokeStyle = "rgba(255,210,140,.6)";
           g.lineWidth = 2;
           g.beginPath();
-          for (let x = -40; x <= 440; x += 20)
-            g.lineTo(x, tide - 24 + Math.sin(x * 0.03 + time * 2) * 8);
+          g.arc(200, tide + HR, HR, 0, TAU);
           g.stroke();
         }
         g.restore();
@@ -1402,22 +1601,41 @@ void main(){
           scrState = state;
           scrT = 0;
         }
-        if (state === "play") drawHud(cx, u);
-        if (best > 0 && state !== "dead")
-          text(
-            (daily ? "today " : "best ") + Math.max(best, score),
-            W - 16,
-            28,
-            14,
-            "rgba(255,255,255,.6)",
-            500,
-            "right",
+        {
+          const vg = g.createRadialGradient(
+            cx,
+            H * 0.5,
+            Math.min(W, H) * 0.35,
+            cx,
+            H * 0.5,
+            Math.max(W, H) * 0.75,
           );
+          vg.addColorStop(0, "rgba(4,2,12,0)");
+          vg.addColorStop(1, "rgba(4,2,12,.55)");
+          g.fillStyle = vg;
+          g.fillRect(0, 0, W, H);
+        }
+        if (state === "play") drawHud(cx, u);
+        if (state !== "dead") drawTrack(u);
         if (banner > 0 && state === "play") {
-          g.globalAlpha = Math.min(1, banner, (2.6 - banner) * 4);
+          const a = Math.min(1, banner, (2.6 - banner) * 4),
+            y = H * 0.3;
+          g.globalAlpha = a;
+          spaced("0.3em");
+          text("ZONE " + (zone + 1), cx, y - 34 * u, 11 * u, "#ffe08a", 700);
           spaced("0.2em");
-          text(ZONES[zone][0], cx, H * 0.3, 30 * u, "#fff", 800);
+          text(ZONES[zone][0], cx, y, 30 * u, "#fff", 800);
+          const hw = g.measureText(ZONES[zone][0]).width / 2 + 14 * u,
+            len = 46 * u * eOut(clamp01((2.6 - banner) * 2));
           spaced("0px");
+          g.strokeStyle = "rgba(255,224,138,.7)";
+          g.lineWidth = 1;
+          g.beginPath();
+          g.moveTo(cx - hw, y - 10 * u);
+          g.lineTo(cx - hw - len, y - 10 * u);
+          g.moveTo(cx + hw, y - 10 * u);
+          g.lineTo(cx + hw + len, y - 10 * u);
+          g.stroke();
           g.globalAlpha = 1;
         }
         if (state === "ready") drawTitle(cx, u);
@@ -1445,6 +1663,140 @@ void main(){
           g.strokeStyle = stroke;
           g.lineWidth = 1;
           g.stroke();
+        }
+      }
+      // The moth: nose along +x, wings folded by flap (0 shut, 1 open).
+      function drawMoth(x, y, rot, flap, col, sc, glow) {
+        g.save();
+        g.translate(x, y);
+        g.rotate(rot);
+        g.scale(sc, sc);
+        if (glow) {
+          g.shadowColor = glow;
+          g.shadowBlur = 16;
+        }
+        g.fillStyle = col;
+        for (const sd of [-flap, flap]) {
+          g.beginPath();
+          g.moveTo(2, 0);
+          g.bezierCurveTo(9, sd * 4, 7, sd * 15, -3, sd * 13);
+          g.bezierCurveTo(-6, sd * 9, -3, sd * 3, 0, 0);
+          g.fill();
+          g.beginPath();
+          g.moveTo(-1, 0);
+          g.bezierCurveTo(-3, sd * 5, -10, sd * 10, -11, sd * 5);
+          g.bezierCurveTo(-11, sd * 2, -5, sd, -1, 0);
+          g.fill();
+        }
+        g.shadowBlur = 0;
+        g.strokeStyle = col;
+        g.lineWidth = 0.8;
+        g.beginPath();
+        g.moveTo(4, 0);
+        g.quadraticCurveTo(8, -2, 10, -5);
+        g.moveTo(4, 0);
+        g.quadraticCurveTo(8, 2, 10, 5);
+        g.stroke();
+        g.fillStyle = "#fff";
+        g.beginPath();
+        g.ellipse(-1, 0, 6, 1.8, 0, 0, TAU);
+        g.fill();
+        g.restore();
+      }
+      // Right-hand track: your score climbing to today's best and the rivals' scores.
+      let trackS = 0;
+      function drawTrack(u) {
+        const topRival = ghosts.reduce((m, gh) => Math.max(m, gh.score), 0),
+          goal = Math.max(best, topRival);
+        if (!goal) return;
+        const sc = state === "play" ? score : 0;
+        trackS = RM ? sc : trackS + (sc - trackS) * 0.15;
+        const top = Math.max(goal, trackS),
+          x = W - 18 * u,
+          y0 = H * 0.26,
+          y1 = H * 0.8,
+          yOf = (v) => y1 - (y1 - y0) * clamp01(v / top),
+          fy = yOf(trackS),
+          past = sc > goal;
+        panel(
+          x - 3 * u,
+          y0 - 3 * u,
+          6 * u,
+          y1 - y0 + 6 * u,
+          3 * u,
+          "rgba(10,5,24,.6)",
+          "rgba(255,255,255,.16)",
+        );
+        if (y1 - fy > 1) {
+          const fg = g.createLinearGradient(0, y1, 0, y0);
+          fg.addColorStop(0, "#ff9a3c");
+          fg.addColorStop(1, past ? "#8affc1" : "#ffe9a0");
+          panel(x - 1.5 * u, fy, 3 * u, y1 - fy, 1.5 * u, fg);
+        }
+        const gi = ghostAt();
+        for (const gh of ghosts) {
+          if (gh.me) continue;
+          const y = yOf(gh.score);
+          g.fillStyle = gh.col;
+          g.globalAlpha = 0.9;
+          g.fillRect(x - 9 * u, y - 1, 6 * u, 2);
+          if (state === "play" && gi >= 0) {
+            g.globalAlpha = gi >= gh.sc.length ? 0.35 : 0.95;
+            g.beginPath();
+            g.arc(
+              x + 8 * u,
+              yOf(gh.sc[Math.min(gi, gh.sc.length - 1)]),
+              3 * u,
+              0,
+              TAU,
+            );
+            g.fill();
+          }
+        }
+        g.globalAlpha = 1;
+        if (best > 0) {
+          const y = yOf(best);
+          g.fillStyle = "#8affc1";
+          g.fillRect(x - 9 * u, y - 1, 18 * u, 2);
+          if (y - y0 > 14 * u)
+            text(
+              "best " + best,
+              x - 13 * u,
+              y + 4 * u,
+              11 * u,
+              "#8affc1",
+              700,
+              "right",
+            );
+        }
+        spaced("0.12em");
+        text(
+          past ? "NEW BEST" : topRival > best ? "TOP" : "BEST",
+          x + 6 * u,
+          y0 - 26 * u,
+          9 * u,
+          past ? "#8affc1" : "rgba(255,255,255,.6)",
+          700,
+          "right",
+        );
+        spaced("0px");
+        text(
+          past ? sc : goal,
+          x + 6 * u,
+          y0 - 10 * u,
+          15 * u,
+          past ? "#8affc1" : "#ffe08a",
+          800,
+          "right",
+        );
+        if (state === "play") {
+          g.shadowColor = "#ffe9a0";
+          g.shadowBlur = 10;
+          g.fillStyle = "#fff";
+          g.beginPath();
+          g.arc(x, fy, 4.5 * u, 0, TAU);
+          g.fill();
+          g.shadowBlur = 0;
         }
       }
       function drawPicks() {
@@ -1486,11 +1838,71 @@ void main(){
         }
       }
       function drawHud(cx, u) {
-        text(score, cx, 60 * u, 46 * u * (1 + 0.3 * scoreK), "#fff", 700);
+        g.shadowColor = scoreK > 0.05 ? "#ffc65a" : "rgba(5,2,12,.8)";
+        g.shadowBlur = 8 + 16 * scoreK;
+        text(score, cx, 62 * u, 50 * u * (1 + 0.3 * scoreK), "#fff", 800);
+        g.shadowBlur = 0;
         let y = 84 * u;
         if (combo > 0) {
-          text("centre ×" + combo, cx, y, 15 * u, "#ffe08a");
-          y += 20 * u;
+          const n = Math.min(combo, 8),
+            gap = 11 * u,
+            hot = combo >= 5 ? "#9fd0ff" : combo >= 2 ? "#ffb347" : "#ffe9a0";
+          g.fillStyle = hot;
+          g.shadowColor = hot;
+          g.shadowBlur = 8;
+          for (let i = 0; i < n; i++) {
+            const px = cx - ((n - 1) * gap) / 2 + i * gap - 12 * u;
+            g.beginPath();
+            g.moveTo(px, y - 9 * u);
+            g.lineTo(px + 3.5 * u, y - 5 * u);
+            g.lineTo(px, y - 1 * u);
+            g.lineTo(px - 3.5 * u, y - 5 * u);
+            g.fill();
+          }
+          g.shadowBlur = 0;
+          text(
+            "×" + combo,
+            cx + ((n - 1) * gap) / 2 - 4 * u,
+            y,
+            14 * u,
+            hot,
+            800,
+            "left",
+          );
+          y += 22 * u;
+        }
+        {
+          const c = conOf(topI + 1),
+            x = 16 * u;
+          spaced("0.16em");
+          text(
+            CON[c % CON.length].toUpperCase(),
+            x,
+            30 * u,
+            11 * u,
+            "#9fd0ff",
+            700,
+            "left",
+          );
+          spaced("0px");
+          for (let k = 0; k < 5; k++) {
+            const i = c * 5 + 1 + k,
+              n = nodes.find((m) => m.i === i),
+              lit = !!n && n.seen,
+              missed = i < topI && !lit;
+            g.beginPath();
+            g.arc(x + 5 * u + k * 13 * u, 44 * u, 4 * u, 0, TAU);
+            if (lit) {
+              g.fillStyle = "#ffd98a";
+              g.fill();
+            } else {
+              g.strokeStyle = missed
+                ? "rgba(255,120,120,.8)"
+                : "rgba(207,214,255,.6)";
+              g.lineWidth = 1.5;
+              g.stroke();
+            }
+          }
         }
         const chips = [];
         if (bounces) chips.push(["BOUNCE ×" + bounces, POWER.bounce[1]]);
@@ -1527,29 +1939,6 @@ void main(){
               " behind " +
               rows[me - 1].name;
         text(msg, cx, y, 13 * u, me === 0 ? "#8affc1" : "#ffc65a", 600);
-        // Edge track: rivals above or below you by height.
-        const tx = W - 14,
-          t0 = H * 0.3,
-          t1 = H * 0.7,
-          mid = (t0 + t1) / 2,
-          gi = ghostAt();
-        g.fillStyle = "rgba(255,255,255,.15)";
-        g.fillRect(tx - 2, t0, 4, t1 - t0);
-        for (const gh of ghosts) {
-          if (gi < 0) continue;
-          const gy = gh.xy[Math.min(gi, gh.sc.length - 1) * 2 + 1],
-            off = Math.max(-1, Math.min(1, (gy - p.y) / 900));
-          g.globalAlpha = gi >= gh.sc.length ? 0.35 : 0.9;
-          g.fillStyle = gh.col;
-          g.beginPath();
-          g.arc(tx, mid + (off * (t1 - t0)) / 2, 5, 0, TAU);
-          g.fill();
-        }
-        g.globalAlpha = 1;
-        g.fillStyle = "#fff";
-        g.beginPath();
-        g.arc(tx, mid, 6, 0, TAU);
-        g.fill();
       }
       // The daily board as a panel. Returns the y of its bottom edge.
       function drawBoardPanel(cx, top, u, rows, t) {
@@ -1639,18 +2028,37 @@ void main(){
           k = seg(t, 0, 0.5);
         g.save();
         g.globalAlpha = eOut(k);
-        g.shadowColor = "#ffc65a";
-        g.shadowBlur = 24 * u;
-        spaced("0.18em");
+        drawMoth(
+          cx,
+          H * 0.22 - 78 * u + (RM ? 0 : Math.sin(time * 1.6) * 4 * u),
+          -HPI,
+          RM ? 0.9 : 0.55 + 0.45 * Math.abs(Math.sin(time * 3)),
+          "#fff3cf",
+          2.6 * u,
+          "#ffc65a",
+        );
+        const lg = g.createLinearGradient(0, H * 0.22 - 52 * u, 0, H * 0.22);
+        lg.addColorStop(0, "#fff8dc");
+        lg.addColorStop(1, "#ffb347");
+        g.shadowColor = "#ff9a3c";
+        g.shadowBlur = 28 * u;
+        spaced("0.22em");
         text(
           "MOTH",
-          cx + 5 * u,
+          cx + 7 * u,
           H * 0.22,
-          64 * u * (1 + 0.15 * (1 - eBack(k))),
-          "#ffe9a0",
+          68 * u * (1 + 0.15 * (1 - eBack(k))),
+          lg,
           800,
         );
         spaced("0px");
+        g.shadowBlur = 0;
+        g.strokeStyle = "rgba(255,224,138,.55)";
+        g.lineWidth = 1;
+        g.beginPath();
+        g.moveTo(cx - 70 * u * k, H * 0.22 + 14 * u);
+        g.lineTo(cx + 70 * u * k, H * 0.22 + 14 * u);
+        g.stroke();
         g.restore();
         const line = (s, y, size, col, at) => {
           const a = eOut(seg(t, at, 0.3));
@@ -1659,23 +2067,30 @@ void main(){
           g.globalAlpha = 1;
         };
         line(
-          "Tap to leap to the next star.",
-          H * 0.22 + 36 * u,
+          "Tap to leap from star to star",
+          H * 0.22 + 40 * u,
           17 * u,
-          "rgba(255,255,255,.9)",
+          "rgba(255,255,255,.92)",
           0.25,
         );
         line(
-          "The deeper you hit, the hotter it burns.",
-          H * 0.22 + 60 * u,
-          15 * u,
-          "rgba(255,255,255,.65)",
-          0.35,
+          "Finish each constellation before the black hole takes it",
+          H * 0.22 + 62 * u,
+          14 * u,
+          "#9fd0ff",
+          0.32,
+        );
+        line(
+          "Deeper hits burn hotter · skip a star for a power-up",
+          H * 0.22 + 84 * u,
+          13 * u,
+          "rgba(255,255,255,.62)",
+          0.38,
         );
         if (daily)
           line(
             "Daily sky · " + DAY + " · the same stars for everyone",
-            H * 0.22 + 86 * u,
+            H * 0.22 + 106 * u,
             13 * u,
             "#ffe08a",
             0.45,
@@ -1685,22 +2100,32 @@ void main(){
             ghosts.length === 1 && ghosts[0].me
               ? "Race your best flight"
               : "Race today's top flights",
-            H * 0.22 + 108 * u,
+            H * 0.22 + 126 * u,
             13 * u,
             "#8affc1",
             0.55,
           );
         drawBoardPanel(cx, H * 0.66, u, 3, t - 0.5);
-        line(
-          "Skip a star and the one you reach throws you a power-up.",
-          H * 0.95 - 26 * u,
-          13 * u,
-          "rgba(255,255,255,.6)",
-          0.6,
-        );
-        g.globalAlpha = RM ? 0.85 : 0.6 + 0.3 * Math.sin(time * 4);
-        text("tap to begin", cx, H * 0.95, 15 * u, "#fff", 500);
-        g.globalAlpha = 1;
+        {
+          const a = eOut(seg(t, 0.6, 0.3)),
+            bw = 150 * u,
+            by = H * 0.95 - 22 * u,
+            pl = RM ? 0.8 : 0.65 + 0.3 * Math.sin(time * 4);
+          g.globalAlpha = a;
+          panel(
+            cx - bw / 2,
+            by,
+            bw,
+            32 * u,
+            16 * u,
+            "rgba(255,224,138,.12)",
+            `rgba(255,224,138,${pl})`,
+          );
+          spaced("0.14em");
+          text("TAP TO BEGIN", cx + 2 * u, by + 21 * u, 13 * u, "#ffe9a0", 700);
+          spaced("0px");
+          g.globalAlpha = 1;
+        }
       }
       function drawResults(cx, u) {
         const t = scrT,
@@ -1734,19 +2159,41 @@ void main(){
           text("NEW BEST", cx + 2 * u, y, 12 * u, "#8affc1", 800);
           spaced("0px");
         } else {
-          const gap = best - score;
+          const bw = 180 * u,
+            k = clamp01(score / Math.max(1, best)) * eOut(seg(t, 0.2, 0.8)),
+            gap = best - score;
+          panel(
+            cx - bw / 2,
+            y - 10 * u,
+            bw,
+            6 * u,
+            3 * u,
+            "rgba(255,255,255,.14)",
+          );
+          if (k > 0.03)
+            panel(cx - bw / 2, y - 10 * u, bw * k, 6 * u, 3 * u, "#ffe08a");
+          y += 16 * u;
           text(
             gap > 0 && gap <= Math.max(3, best * 0.15)
-              ? `Only ${gap} short of your best`
-              : (daily ? "today " : "best ") + best,
+              ? `Only ${gap} short of today's best`
+              : `${score} of ${best} · today's best`,
             cx,
             y,
-            17 * u,
+            13 * u,
             "#ffe08a",
           );
         }
         y += 24 * u;
         text(why, cx, y, 14 * u, "rgba(255,255,255,.7)", 500);
+        y += 20 * u;
+        text(
+          `${hops} lights · best chain ×${maxCombo}`,
+          cx,
+          y,
+          13 * u,
+          "rgba(255,255,255,.5)",
+          500,
+        );
         if (ghosts.length) {
           const beat = ghosts.filter((gh) => score > gh.score).length;
           y += 22 * u;
