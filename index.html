@@ -714,6 +714,12 @@
         if (d2 > r2 * (1 + 1e-9)) return false;
         return Math.sqrt(d2) < r;
       };
+      // A star the moth is flying toward should not be pruned mid-flight.
+      const inFlight = (n) =>
+        !w.p.node &&
+        w.state === "play" &&
+        within(n.x - w.p.x, n.y - w.p.y, 300) &&
+        w.p.vx * (n.x - w.p.x) + w.p.vy * (n.y - w.p.y) > 0;
       // The stars of a sign that may be lit now: any star to begin, then outward along it, either way.
       function need(c) {
         const o = c.z.o;
@@ -881,6 +887,7 @@
           (m) =>
             m === w.p.node ||
             m.seen ||
+            inFlight(m) ||
             !pts.some((q) => far(m.bx - q[0], m.by - q[1]) < 125),
         );
         w.sign = {
@@ -1852,6 +1859,7 @@
               n.con ||
               n === w.p.node ||
               n === w.p.from ||
+              inFlight(n) ||
               !w.sign.pts.some((m) => within(m.x - n.bx, m.y - n.by, 88)),
           );
         w.holes = w.holes.filter((h) => far(h.x, h.y) > w.hz);
