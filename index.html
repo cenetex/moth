@@ -380,6 +380,8 @@
         signN = 0,
         signAt = 3,
         signsDone = 0,
+        // Each finished sign adds one. A bounce takes it back to one.
+        signMul = 1,
         eatT = 0;
       // The zodiac. p: stars, from the real figures, north up. o: the order to light them. e: which stars join. f: filled parts.
       const ZODIAC = [
@@ -887,7 +889,7 @@
         acc = 0;
 
       // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
-      const SIM = 107;
+      const SIM = 108;
       const GHOST_COLS = ["#8fb8ff", "#a99bff", "#9aa6d8", "#c3a8e0"];
       let ghosting = false,
         ghosts = [],
@@ -1057,6 +1059,7 @@
         signN = 0;
         signAt = 3;
         signsDone = 0;
+        signMul = 1;
         eatT = 0;
         score = 0;
         hops = 0;
@@ -1153,6 +1156,7 @@
         if (++c.lit < c.n) return;
         c.done = true;
         signsDone++;
+        signMul++;
         const bonus = c.n + signsDone * 2;
         score += bonus;
         peak = Math.max(peak, score);
@@ -1161,8 +1165,9 @@
           x: n.x,
           y: n.y,
           up: n.r + 66,
-          text: c.z.name.toUpperCase(),
+          text: c.z.name.toUpperCase() + "  ×" + signMul,
           t: 0,
+          life: 1.6,
           col: "#6fe9ff",
         });
         beep(523, 0.25, "triangle", 0.09);
@@ -1223,7 +1228,7 @@
           }
           const gap = far(n.x, n.y) - hz,
             mult = gap < 60 ? 3 : gap < 115 ? 2 : 1,
-            gain = (1 + combo + skip * 2) * mult;
+            gain = (1 + combo + skip * 2) * mult * signMul;
           score += gain;
           peak = Math.max(peak, score);
           findZone();
@@ -1316,6 +1321,16 @@
         p.vy *= v / q;
         p.fly = 0;
         shake = 12;
+        if (signMul > 1)
+          pops.push({
+            on: p,
+            up: 62,
+            text: "×" + signMul + " LOST",
+            t: 0,
+            life: 1.4,
+            col: "#ff5c8a",
+          });
+        signMul = 1;
         // It stays with the moth, which is thrown far.
         popScore(was, {
           on: p,
@@ -2667,6 +2682,8 @@ void main(){
         const held = [];
         if (comet || p.comet) held.push("comet");
         if (slow) held.push("slow");
+        if (signMul > 1)
+          text("×" + signMul, cx, (held.length ? 82 : 48) * u, 24 * u, "#6fe9ff", 800);
         held.forEach((k, i) =>
           icon(
             k,

@@ -15,6 +15,7 @@ Tap, click or press space to leap from star to star.
 - Fall in and you bounce out, but each bounce costs more points than the last.
 - Reach zone 2 to start the music. Each deeper zone adds a song. Press M to turn the music off.
 - Light the twelve signs of the zodiac, star by star.
+- Each sign you finish makes every star worth more, until you bounce.
 
 Everyone gets the same sky each day. You can race the ghosts of the best flights.
 
