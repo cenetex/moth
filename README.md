@@ -54,4 +54,4 @@ If you change the rules, raise `SIM` in `index.html`. That starts a new leaderbo
 
 ## Licence
 
-[MIT](LICENSE)
+The code is [MIT](LICENSE). The [songs](songs) were made with Suno and are covered by [Suno's terms](https://suno.com/terms) instead.
