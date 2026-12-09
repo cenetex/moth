@@ -7,7 +7,7 @@ const path = require("path");
 const vm = require("vm");
 process.env.MOTH_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "moth-"));
 process.env.MOTH_COUNT_MS = "300";
-const { server, replay, nameOf, rooms, worldReplay, levelOf } = require("./server.js");
+const { server, replay, nameOf, rooms, worldReplay, levelOf, statsOf } = require("./server.js");
 const SIMV = replay(new Date().toISOString().slice(0, 10), [0]).sim;
 
 const day = new Date().toISOString().slice(0, 10);
@@ -312,7 +312,41 @@ const post = (port, body) =>
     await until(() => run(a, "net.lv") === pot, 3000, "level sent");
     const listed = await fetch(`http://127.0.0.1:${port}/api/worlds`).then((r) => r.json());
     assert.strictEqual(listed.worlds[0].level, pot, "the world list gives the level");
-    for (const c of [a, b]) run(c, "net.ws.onclose = null; net.ws.close()");
+    // The stars the hole ate, by kind, counted by the server's own replay and kept with the world.
+    const kinds = ["plain", "drift", "twin", "pulsar", "fade", "sign", "revive"];
+    const ate = JSON.parse(JSON.stringify(again.stats));
+    assert.deepStrictEqual(Object.keys(ate), kinds, "the replay counts every kind of star");
+    assert(Object.values(ate).reduce((x, y) => x + y) > 0, "the hole ate some stars");
+    assert.deepStrictEqual(statsOf("pair"), ate, "the world keeps the round's counts");
+    assert.deepStrictEqual(listed.worlds[0].stats, ate, "the world list gives the counts");
+    console.log("world stats", JSON.stringify(ate));
+
+    // Locking: a moth here locks the world and gets a PIN; no one comes in without it.
+    run(a, 'netSend({ t: "lock" })');
+    await until(() => run(a, "net.lockMine") && run(b, "net.locked") && !run(b, "net.lockMine"), 3000, "locked");
+    const pin = run(a, "net.pin");
+    assert.match(pin, /^\d{4}$/, "the locker gets a PIN");
+    assert.strictEqual(run(b, "net.pin"), "", "only the locker gets the PIN");
+    const locked = await fetch(`http://127.0.0.1:${port}/api/worlds`).then((r) => r.json());
+    assert.strictEqual(locked.worlds[0].locked, true, "the world list shows the lock");
+    assert(!/"pin"/.test(JSON.stringify(locked)), "the world list never gives the PIN");
+    const c = game("?world=pair", api, { fetch });
+    await until(() => run(c, "pad && pad.name") === "pair", 3000, "no PIN, so the pad opens");
+    assert.strictEqual(run(c, "net.msg"), "locked", "the page says the world is locked");
+    for (const d of String((+pin + 1) % 10000).padStart(4, "0")) run(c, `padKey("${d}")`);
+    await until(() => run(c, "pad && pad.msg") === "wrong pin", 3000, "a wrong PIN is refused");
+    assert.strictEqual(rooms.get("pair").peers.size, 2, "a refused moth is not let in");
+    run(c, 'padKey("x")');
+    assert.strictEqual(run(c, "WORLD"), "", "giving up on the PIN goes back to the daily sky");
+    const d = game("?world=pair&pin=" + pin, api);
+    await until(() => run(d, "net.here") === 3 && run(d, "net.locked"), 3000, "the right PIN lets you in");
+    run(b, 'netSend({ t: "unlock" })');
+    run(a, 'netSend({ t: "ping", c: 0 })');
+    await wait(100);
+    assert.strictEqual(run(d, "net.locked"), true, "only the locker unlocks");
+    run(a, 'netSend({ t: "unlock" })');
+    await until(() => !run(b, "net.locked") && !run(a, "net.lockMine") && !run(d, "net.locked"), 3000, "unlocked");
+    for (const c of [a, b, d]) run(c, "net.ws.onclose = null; net.ws.close()");
   }
 
   // Blazium lobbies: our server gets the ticket for the play frame, and a world is also a lobby.
