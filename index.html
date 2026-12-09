@@ -1921,17 +1921,18 @@
         }
         return ZODIAC[r[0] % ZODIAC.length].name.toLowerCase() + "-" + (10 + (r[1] % 90));
       }
-      // Off the sky, the worlds are listed under the title: tap one to fly in it. A world you are in
-      // can be locked; the server gives you a PIN to share.
-      const menu = { rows: null, at: -1e9, page: 0, hits: [] };
+      // Off the sky, the worlds are listed under the title. A tap picks a world and shows what its
+      // hole has eaten; a second tap flies in it. A world you are in can be locked; the server gives
+      // you a PIN to share.
+      const menu = { rows: null, at: -1e9, page: 0, hits: [], sel: undefined };
       const SEATS = 8;
       const KINDS = [
-        ["plain", "#089ed9"],
-        ["drift", "#00dcff"],
-        ["twin", "#8df3ff"],
-        ["pulsar", "#59bfff"],
-        ["fade", "#9959ff"],
-        ["sign", "#b082ff"],
+        ["plain", "#00dcff"],
+        ["drift", "#ffb43c"],
+        ["twin", "#ff8ce0"],
+        ["pulsar", "#4f7dff"],
+        ["fade", "#a866ff"],
+        ["sign", "#f4f0ff"],
         ["revive", mothCol(0)],
       ];
       // In a round the list shows only while you watch or your moth is down, so you can leave.
@@ -1949,6 +1950,13 @@
           .then((b) => (menu.rows = Array.isArray(b.worlds) ? b.worlds.filter((x) => x && typeof x.name === "string") : []))
           .catch(() => (menu.rows = menu.rows || []));
       }
+      // The open row: the one picked, else the world you are in.
+      const menuSel = () => (menu.sel !== undefined ? menu.sel : WORLD || null);
+      // A tap on a world: the first picks it, the second flies in it (or asks for its PIN).
+      function menuPick(name, locked) {
+        if (menuSel() !== name) return void (menu.sel = name);
+        if (name !== WORLD) locked ? openPad(name) : enterWorld(name);
+      }
       function lockIcon(x, y, s, col) {
         g.strokeStyle = g.fillStyle = col;
         g.lineWidth = s * 0.22;
@@ -1957,88 +1965,169 @@
         g.stroke();
         g.fillRect(x - s * 0.5, y - s * 0.35, s, s * 0.75);
       }
-      // A row of small coloured dots, each with how many of that kind of star the hole has eaten.
+      // Small coloured dots, each with how many of that kind of star the hole has eaten, and the
+      // kind's name when there is room.
       function drawStats(st, x, y, x1, u) {
-        if (!st) return;
+        const all = KINDS.filter(([k]) => +(st || {})[k] > 0);
+        if (!all.length) return text("nothing eaten yet", x, y, 10 * u, "rgba(255,255,255,.35)", 600, "left");
         g.font = `600 ${10 * u}px ${FONT}`;
-        for (const [k, col] of KINDS) {
-          const n = +st[k] || 0;
-          if (!n) continue;
-          const t = String(n),
+        const label = (k, named) => String(+st[k]) + (named ? " " + k : "");
+        const wide = (named) => all.reduce((s, [k]) => s + 9 * u + g.measureText(label(k, named)).width + 10 * u, 0);
+        const named = wide(true) <= x1 - x;
+        for (const [k, col] of all) {
+          const t = label(k, named),
             wd = 9 * u + g.measureText(t).width;
           if (x + wd > x1) return;
           g.fillStyle = col;
           g.beginPath();
           g.arc(x + 3 * u, y - 3.5 * u, 3 * u, 0, TAU);
           g.fill();
-          text(t, x + 8 * u, y, 10 * u, "rgba(255,255,255,.6)", 600, "left");
-          x += wd + 8 * u;
+          text(t, x + 9 * u, y, 10 * u, "rgba(255,255,255,.62)", 600, "left");
+          g.font = `600 ${10 * u}px ${FONT}`;
+          x += wd + 10 * u;
         }
       }
       function drawMenu(u) {
         if (performance.now() - menu.at > 5000) menuLoad();
-        const mw = Math.min(W - 24, 360),
+        u = Math.min(u, 1.1);
+        const mw = Math.min(W - 24, 330 * u),
           x0 = (W - mw) / 2,
           x1 = x0 + mw,
-          pad8 = 10 * u,
-          rh = 38 * u,
-          head = 24 * u,
+          pd = 12 * u,
+          tx = x0 + pd + 18 * u,
+          rh = 30 * u,
+          oh = 22 * u,
+          head = 26 * u,
+          foot = 42 * u,
           bottom = H * 0.95 - 28 * u;
         let top = H * 0.6;
         if (w.p.state === "dead") top = Math.max(top, H * 0.22 + 110 * u + w.moths.length * 22 * u);
-        const fit = Math.floor((bottom - top - head) / rh);
-        if (fit < 1) return;
+        // On a short screen there are fewer rows, but the buttons stay so a player can always leave.
+        top = Math.max(8, Math.min(top, bottom - head - foot));
         const all = bzWorlds(menu.rows || []),
-          here = WORLD ? all.find((x) => x.name === WORLD) || { name: WORLD, here: net.here, level: net.lv } : null,
+          seen = all.find((x) => x.name === WORLD) || {},
+          here = WORLD ? { ...seen, name: WORLD, here: net.here, level: Math.max(net.lv || 0, seen.level || 0), locked: net.locked } : null,
           others = all.filter((x) => x.name !== WORLD),
-          per = Math.max(0, fit - 1 - (here ? 1 : 0)),
-          pages = Math.max(1, Math.ceil(others.length / Math.max(1, per)));
-        if (menu.page >= pages) menu.page = 0;
-        const rows = others.slice(menu.page * per, menu.page * per + per);
-        const n = rows.length + 1 + (here ? 1 : 0);
-        panel(x0, top, mw, head + n * rh + 4 * u, 12 * u, "rgba(5,2,12,.62)", "rgba(255,255,255,.08)");
-        spaced("0.14em");
-        text("WORLDS  ·  TAP ONE TO JOIN", x0 + pad8, top + 16 * u, 10 * u, "rgba(255,230,128,.8)", 800, "left");
+          sel = menuSel();
+        let slots = Math.max(0, Math.floor((bottom - top - head - foot - (all.some((x) => x.name === sel) || here ? oh : 0)) / rh));
+        const pin = here && slots > 0;
+        if (pin) slots--;
+        let rows = others,
+          more = 0;
+        if (others.length > slots) {
+          const per = Math.max(1, slots - 1);
+          if (slots) {
+            if (menu.page >= Math.ceil(others.length / per)) menu.page = 0;
+            rows = others.slice(menu.page * per, menu.page * per + per);
+            more = others.length - rows.length;
+          } else rows = [];
+        } else menu.page = 0;
+        const list = (pin ? [here] : []).concat(rows),
+          open = list.some((x) => x.name === sel);
+        const h = head + (list.length + (more ? 1 : 0)) * rh + (open ? oh : 0) + foot;
+        panel(x0, top, mw, h, 12 * u, "rgba(12,8,24,.92)", "rgba(255,255,255,.08)");
+        spaced("0.18em");
+        text("WORLDS", x0 + pd, top + 17 * u, 10 * u, "#ffe680", 800, "left");
         spaced("0px");
-        if (!menu.rows) text("…", x1 - pad8, top + 16 * u, 10 * u, "rgba(255,255,255,.5)", 700, "right");
-        else if (pages > 1) {
-          text("MORE  " + (menu.page + 1) + "/" + pages + "  ›", x1 - pad8, top + 16 * u, 10 * u, "rgba(255,255,255,.7)", 700, "right");
-          menu.hits.push([x0, top, x1, top + head, () => menu.page++]);
-        }
+        const live = all.filter((x) => x.name !== WORLD && x.here > 0).length + (here && here.here > 0 ? 1 : 0);
+        text(menu.rows ? (live ? live + " live" : "") : "…", x1 - pd, top + 17 * u, 10 * u, "rgba(255,255,255,.45)", 600, "right");
         let y = top + head;
-        const row = (x, mine, go) => {
-          const col = x.level > 0 ? worldCol(x.level) : "#fff",
-            label = (mine ? "▸ " : "") + x.name.toUpperCase();
-          text(label, x0 + pad8, y + 16 * u, 14 * u, col, mine ? 800 : 700, "left");
-          let lx = x0 + pad8 + g.measureText(label).width + 10 * u;
-          const shut = mine ? net.locked : x.locked;
-          if (shut) lockIcon(lx, y + 12 * u, 9 * u, col), (lx += 14 * u);
-          const right = mine
+        const rule = () => {
+          g.fillStyle = "rgba(255,255,255,.06)";
+          g.fillRect(x0 + pd, y, mw - 2 * pd, 1);
+        };
+        for (const x of list) {
+          const mineRow = x === here,
+            on = x.name === sel,
+            lv = x.level || 0,
+            col = worldCol(lv),
+            name = lv > 0 ? col : "rgba(255,255,255,.85)",
+            n = Math.min(SEATS, x.here || 0),
+            mid = y + rh / 2;
+          rule();
+          if (on) {
+            g.fillStyle = "rgba(255,210,63,.07)";
+            g.fillRect(x0 + 1, y + 1, mw - 2, rh + oh - 1);
+          }
+          // The orb: the world's colour, glowing while moths are in it, ringed if you are there.
+          g.save();
+          if (n > 0) {
+            g.shadowColor = col;
+            g.shadowBlur = 10 * u;
+          }
+          g.fillStyle = col;
+          g.beginPath();
+          g.arc(x0 + pd + 5 * u, mid, 4 * u, 0, TAU);
+          g.fill();
+          g.restore();
+          if (mineRow) {
+            g.strokeStyle = "#ffd23f";
+            g.lineWidth = 1.2 * u;
+            g.beginPath();
+            g.arc(x0 + pd + 5 * u, mid, 7.5 * u, 0, TAU);
+            g.stroke();
+          }
+          text(x.name.toUpperCase(), tx, mid + 4.5 * u, 13 * u, name, mineRow ? 800 : 700, "left");
+          if (x.locked) lockIcon(x1 - pd - 5 * u, mid + 3 * u, 10 * u, "rgba(255,255,255,.6)");
+          else {
+            const full = n >= SEATS;
+            for (let i = 0; i < SEATS; i++) {
+              g.fillStyle = i < n ? (full ? "#ff7d9c" : "#ffd23f") : "rgba(255,255,255,.14)";
+              g.beginPath();
+              g.arc(x1 - pd - 2.5 * u - (SEATS - 1 - i) * 7 * u, mid, 2.4 * u, 0, TAU);
+              g.fill();
+            }
+          }
+          const pick = () => menuPick(x.name, !mineRow && x.locked);
+          menu.hits.push([x0, y, x1, y + rh, pick, x.name]);
+          y += rh;
+          if (!on) continue;
+          // The open line: what this world's hole has eaten, and what a tap does.
+          const right = mineRow
             ? net.lockMine
               ? "PIN " + net.pin + "  ·  UNLOCK"
               : net.locked
-                ? ""
-                : "LOCK"
-            : x.here >= SEATS
-              ? "FULL"
-              : (x.here || 0) + "/" + SEATS + "  JOIN ›";
-          if (mine) text((net.here || 0) + "/" + SEATS, lx, y + 16 * u, 11 * u, "rgba(255,255,255,.6)", 600, "left");
-          if (right) text(right, x1 - pad8, y + 16 * u, 12 * u, mine ? "#ffd23f" : x.here >= SEATS ? "#ff5c8a" : "rgba(255,255,255,.75)", 700, "right");
-          drawStats(x.stats, x0 + pad8, y + 31 * u, x1 - pad8, u);
-          if (go) menu.hits.push([x0, y, x1, y + rh, go]);
-          y += rh;
-        };
-        if (here) row(here, true, net.ws && (!net.locked || net.lockMine) ? () => netSend({ t: net.locked ? "unlock" : "lock" }) : null);
-        for (const x of rows) row(x, false, () => (x.locked ? openPad(x.name) : enterWorld(x.name)));
-        // The last row: a new world, and the daily sky when you are in a world.
-        const half = WORLD ? (x0 + x1) / 2 : x1;
-        text("NEW WORLD", (x0 + half) / 2, y + 22 * u, 13 * u, "#ffd23f", 800);
-        menu.hits.push([x0, y, half, y + rh, () => enterWorld(newWorldName())]);
-        if (WORLD) {
-          text("DAILY SKY", (half + x1) / 2, y + 22 * u, 13 * u, "rgba(255,255,255,.75)", 700);
-          menu.hits.push([half, y, x1, y + rh, () => enterWorld("")]);
+                ? "LOCKED"
+                : net.ws
+                  ? "LOCK"
+                  : ""
+            : x.locked
+              ? "PIN ›"
+              : n >= SEATS
+                ? "FULL"
+                : "JOIN ›";
+          g.font = `800 ${11 * u}px ${FONT}`;
+          const rw = right ? g.measureText(right).width + 12 * u : 0;
+          drawStats(x.stats, tx, y + 14 * u, x1 - pd - rw, u);
+          if (right) text(right, x1 - pd, y + 14 * u, 11 * u, n >= SEATS && !mineRow ? "#ff7d9c" : "#ffd23f", 800, "right");
+          if (mineRow) {
+            const can = net.ws && (!net.locked || net.lockMine);
+            menu.hits.push([x0, y, x1 - pd - rw, y + oh, null]);
+            menu.hits.push([x1 - pd - rw, y, x1, y + oh, can ? () => netSend({ t: net.locked ? "unlock" : "lock" }) : null]);
+          } else menu.hits.push([x0, y, x1, y + oh, pick]);
+          y += oh;
         }
-        menu.hits.push([x0, top, x1, y + 4 * u, null]);
+        if (more) {
+          rule();
+          text("+ " + more + " more", tx, y + rh / 2 + 4 * u, 11 * u, "rgba(255,255,255,.5)", 700, "left");
+          menu.hits.push([x0, y, x1, y + rh, () => menu.page++]);
+          y += rh;
+        }
+        // The buttons: a new world, and the daily sky when you are in a world.
+        const by = y + 7 * u,
+          bh = foot - 14 * u,
+          gap = 8 * u,
+          bw = WORLD ? (mw - 2 * pd - gap) / 2 : mw - 2 * pd;
+        const button = (bx, label, col, go) => {
+          panel(bx, by, bw, bh, 8 * u, "rgba(255,255,255,.05)", "rgba(255,255,255,.1)");
+          spaced("0.12em");
+          text(label, bx + bw / 2, by + bh / 2 + 4 * u, 11 * u, col, 800);
+          spaced("0px");
+          menu.hits.push([bx, by, bx + bw, by + bh, go]);
+        };
+        button(x0 + pd, "NEW WORLD", "#ffd23f", () => enterWorld(newWorldName()));
+        if (WORLD) button(x0 + pd + bw + gap, "DAILY SKY", "rgba(255,255,255,.7)", () => enterWorld(""));
+        menu.hits.push([x0, top, x1, top + h, null]);
       }
       // A tap on the list: true if the list took it.
       function menuAt(x, y) {
@@ -2105,6 +2194,7 @@
       function enterWorld(name, pin = "") {
         pad = null;
         menu.page = 0;
+        menu.sel = undefined;
         menu.at = -1e9;
         name = String(name).toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 24);
         netDrop();

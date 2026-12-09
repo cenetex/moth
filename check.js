@@ -271,6 +271,31 @@ const post = (port, body) =>
     assert.strictEqual(run("WORLD + ',' + daily + ',' + net.phase"), ",true,");
   }
 
+  // The list: a first tap on a world opens its row, a second flies in it; a locked one asks for its PIN.
+  {
+    const pen = new Proxy(function () {}, {
+      get: (t, k) => (k === "measureText" ? (s) => ({ width: String(s).length * 7 }) : pen),
+      apply: () => pen,
+      set: () => true,
+    });
+    const canvas = { getContext: (k) => (/webgl/.test(k) ? null : pen), addEventListener() {}, focus() {} };
+    const c = game("", "", { document: { getElementById: () => canvas, querySelector: () => null } });
+    const run = (src) => vm.runInContext(src, c);
+    const rows = () => run('menu.rows = [{ name: "aa", here: 1, level: 3 }, { name: "bb", here: 0, level: 0, locked: true }]; menu.at = performance.now() + 1e9');
+    rows();
+    const tapRow = (name) => run(`menu.hits = []; drawMenu(1); (([x, y]) => menuAt(x + 5, y + 5))(menu.hits.find((h) => h[5] === ${JSON.stringify(name)}))`);
+    assert.strictEqual(run("menuSel()"), null, "nothing is open at first");
+    tapRow("aa");
+    assert.strictEqual(run("menuSel() + ',' + WORLD"), "aa,", "a first tap opens the row");
+    tapRow("aa");
+    assert.strictEqual(run("WORLD"), "aa", "a second tap flies in it");
+    assert.strictEqual(run("menuSel()"), "aa", "your own world is open");
+    rows();
+    tapRow("bb");
+    tapRow("bb");
+    assert.strictEqual(run("WORLD + ',' + (pad && pad.name)"), "aa,bb", "a locked world asks for its PIN");
+  }
+
   await new Promise((r) => server.listen(0, r));
   const port = server.address().port;
 
