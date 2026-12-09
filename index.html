@@ -282,6 +282,72 @@
         } catch (e) {}
       }
 
+      // Four songs. The first plays from the start, and each deeper zone brings the next.
+      // Each goes on from where it last stopped.
+      const songs = [1, 2, 3, 4].map((n) => ({ src: "songs/" + n + ".m4a" }));
+      let song = null,
+        musicOn = store("moth.music") !== "off";
+      function music(touch) {
+        const want =
+          ac && musicOn && !document.hidden
+            ? songs[Math.min(songs.length - 1, zoneTop)]
+            : null;
+        // A browser may refuse a song until the next touch.
+        if (want === song && !(touch && want && want.el.paused)) return;
+        try {
+          if (song && song !== want) {
+            const old = song;
+            old.vol.gain.setTargetAtTime(0, ac.currentTime, 0.6);
+            if (document.hidden || !musicOn) old.el.pause();
+            else
+              setTimeout(() => {
+                if (song !== old) old.el.pause();
+              }, 3000);
+          }
+          song = want;
+          if (!want) return;
+          if (!want.el) {
+            want.el = new Audio(want.src);
+            want.el.loop = true;
+            want.vol = ac.createGain();
+            want.vol.gain.value = 0;
+            ac.createMediaElementSource(want.el)
+              .connect(want.vol)
+              .connect(ac.destination);
+          }
+          want.vol.gain.setTargetAtTime(0.35, ac.currentTime, 0.6);
+          want.el.play().catch(() => {});
+        } catch (e) {}
+      }
+      function toggleMusic() {
+        musicOn = !musicOn;
+        store("moth.music", musicOn ? "on" : "off");
+        music();
+      }
+      // Off the sky, the top left corner turns the music on and off.
+      const inCorner = (e) =>
+        state !== "play" && e.clientX < 56 && e.clientY < 56;
+      function drawNote() {
+        g.globalAlpha = musicOn ? 0.75 : 0.35;
+        g.strokeStyle = g.fillStyle = "#fff";
+        g.lineWidth = 2;
+        g.beginPath();
+        g.ellipse(21, 35, 4.5, 3.5, -0.3, 0, TAU);
+        g.ellipse(34, 32, 4.5, 3.5, -0.3, 0, TAU);
+        g.fill();
+        g.beginPath();
+        g.moveTo(25, 34);
+        g.lineTo(25, 20);
+        g.lineTo(38, 17);
+        g.lineTo(38, 31);
+        if (!musicOn) {
+          g.moveTo(14, 16);
+          g.lineTo(42, 40);
+        }
+        g.stroke();
+        g.globalAlpha = 1;
+      }
+
       // Sky hues run from teal to wine only: dim orange or yellow turns to mud.
       const ZONES = [
         ["", 232, 0],
@@ -1311,9 +1377,14 @@
         try {
           if (ac && ac.state !== "running") ac.resume().catch(() => {});
         } catch (e) {}
+        music(true);
       }
       addEventListener("pointerup", wake);
       addEventListener("keydown", wake);
+      addEventListener("visibilitychange", () => music());
+      addEventListener("keydown", (e) => {
+        if (e.code === "KeyM" && !e.repeat) toggleMusic();
+      });
       addEventListener("contextmenu", (e) => e.preventDefault());
       cv.addEventListener("pointerdown", (e) => {
         if (e.button) return;
@@ -1321,6 +1392,7 @@
         try {
           cv.focus({ preventScroll: true });
         } catch (x) {}
+        if (inCorner(e)) return toggleMusic();
         tap();
       });
       addEventListener("keydown", (e) => {
@@ -2408,6 +2480,7 @@ void main(){
         }
         if (state === "ready") drawTitle(cx, u);
         if (state === "dead") drawResults(cx, u);
+        if (state !== "play") drawNote();
       }
 
       // ---- screens: small helpers, then the HUD, title and results ----
@@ -2832,6 +2905,7 @@ void main(){
             acc -= STEP;
           }
         }
+        music();
         draw();
         requestAnimationFrame(frame);
       }

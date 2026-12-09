@@ -165,6 +165,39 @@ function send(res, code, body, type = "application/json") {
   res.end(typeof body === "string" ? body : JSON.stringify(body));
 }
 
+// Safari only plays a song it can ask for in parts.
+function sendSong(req, res, n) {
+  const file = path.join(__dirname, "songs", n + ".m4a"),
+    size = fs.statSync(file).size,
+    m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || ""),
+    part = m && (m[1] || m[2]);
+  let a = 0,
+    b = size - 1;
+  if (part) {
+    if (m[1]) {
+      a = +m[1];
+      if (m[2]) b = Math.min(b, +m[2]);
+    } else a = Math.max(0, size - +m[2]);
+    if (a > b) {
+      res.writeHead(416, { "content-range": `bytes */${size}` });
+      return res.end();
+    }
+  }
+  const head = {
+    "content-type": "audio/mp4",
+    "content-length": b - a + 1,
+    "accept-ranges": "bytes",
+    "cache-control": "public, max-age=86400",
+    "access-control-allow-origin": "*",
+  };
+  if (part) head["content-range"] = `bytes ${a}-${b}/${size}`;
+  res.writeHead(part ? 206 : 200, head);
+  const s = fs.createReadStream(file, { start: a, end: b });
+  s.on("error", () => res.destroy());
+  res.on("close", () => s.destroy());
+  s.pipe(res);
+}
+
 function submit(req, res) {
   const ip = req.headers["fly-client-ip"] || req.socket.remoteAddress || "";
   if (limited(ip)) return send(res, 429, { error: "slow down" });
@@ -237,6 +270,8 @@ const server = http.createServer((req, res) => {
       "text/html; charset=utf-8",
     );
   }
+  const song = /^\/songs\/([1-4])\.m4a$/.exec(url.pathname);
+  if (req.method === "GET" && song) return sendSong(req, res, song[1]);
   if (req.method === "GET" && url.pathname === "/api/board") {
     const day = url.searchParams.get("day");
     if (!dayOk(day)) return send(res, 400, { error: "bad day" });
