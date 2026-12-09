@@ -22,11 +22,11 @@ const MAX_STEPS = 60 * 60 * 20,
 const REPLAY = new vm.Script(`(function (day, list) {
   DAY = day; daily = true; reset();
   let i = 0;
-  for (let s = 0; s < ${MAX_STEPS} && state !== 'dead'; s++) {
+  for (let s = 0; s < ${MAX_STEPS} && w.state !== 'dead'; s++) {
     while (i < list.length && list[i] === s) { tap(); i++; }
     step();
   }
-  return { dead: state === 'dead', score: score, lights: hops, used: i, sim: SIM };
+  return { dead: w.state === 'dead', score: w.score, lights: w.hops, used: i, sim: SIM };
 })`);
 
 function replay(day, taps) {
