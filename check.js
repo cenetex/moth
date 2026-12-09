@@ -249,9 +249,9 @@ const post = (port, body) =>
     );
   }
 
-  // Blazium has no address bar, so its build offers a picker; a world is entered and left in place.
+  // Every page offers a picker; a world is entered and left in place.
   {
-    assert.strictEqual(vm.runInContext("PICK", game()), false, "the web page has no picker");
+    assert.strictEqual(vm.runInContext("PICK", game()), true, "the web page offers worlds");
     const c = game("", "", { Blazium: { godotCall() {} } });
     const run = (src) => vm.runInContext(src, c);
     assert.strictEqual(run("PICK"), true, "a Blazium page offers worlds");

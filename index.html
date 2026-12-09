@@ -1900,7 +1900,7 @@
         }
       }
       // A player with no address bar (Blazium) picks a world here: the live ones, a new one, or alone.
-      const PICK = typeof window !== "undefined" && !!(window.Blazium || (typeof location !== "undefined" && /[?&]worlds\b/.test(location.search)));
+      const PICK = typeof window !== "undefined";
       let pick = null;
       const inPickCorner = (e) => PICK && w.p.state !== "play" && e.clientX >= 56 && e.clientX < 140 && e.clientY < 56;
       function openPick() {
