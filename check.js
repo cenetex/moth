@@ -7,14 +7,14 @@ const path = require("path");
 const vm = require("vm");
 process.env.MOTH_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "moth-"));
 process.env.MOTH_COUNT_MS = "300";
-const { server, replay } = require("./server.js");
+const { server, replay, nameOf } = require("./server.js");
 const SIMV = replay(new Date().toISOString().slice(0, 10), [0]).sim;
 
 const day = new Date().toISOString().slice(0, 10);
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 
 // The real game code in a box. search is the page address after "?".
-function game(search = "", api = "") {
+function game(search = "", api = "", extra = {}) {
   const noop = () => {};
   const canvas = {
     getContext: () => ({}),
@@ -42,6 +42,7 @@ function game(search = "", api = "") {
     console: { log: noop },
     URL,
   };
+  Object.assign(box, extra);
   box.window = box;
   const ctx = vm.createContext(box);
   vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], ctx);
@@ -195,6 +196,21 @@ const post = (port, body) =>
     );
   }
 
+  // Blazium has no address bar, so its build offers a picker; a world is entered and left in place.
+  {
+    assert.strictEqual(vm.runInContext("PICK", game()), false, "the web page has no picker");
+    const c = game("", "", { Blazium: { godotCall() {} } });
+    const run = (src) => vm.runInContext(src, c);
+    assert.strictEqual(run("PICK"), true, "a Blazium page offers worlds");
+    assert.match(run("newWorldName()"), /^[a-z]+-[1-9][0-9]$/);
+    run('enterWorld("Lan Terns!")');
+    assert.strictEqual(run("WORLD + ',' + daily + ',' + net.phase"), "lanterns,false,open");
+    const sky = "JSON.stringify([w.ra, w.nodes.map((n) => [n.x, n.y, n.r])])";
+    assert.strictEqual(run(sky), vm.runInContext(sky, game("?world=lanterns")), "entering a world gives the same sky as opening it");
+    run('enterWorld("")');
+    assert.strictEqual(run("WORLD + ',' + daily + ',' + net.phase"), ",true,");
+  }
+
   await new Promise((r) => server.listen(0, r));
   const port = server.address().port;
 
@@ -213,6 +229,11 @@ const post = (port, body) =>
     run(a, "netPress()");
     await until(() => run(a, "net.phase") === "run" && run(b, "net.phase") === "run", 3000, "round");
     assert.strictEqual(run(a, "net.n + ',' + net.me") + run(b, "',' + net.n + ',' + net.me"), "2,0,2,1");
+    // Each moth carries the name the board gives its player, and both screens know both names.
+    const names = [nameOf(run(a, "pid")), nameOf(run(b, "pid"))];
+    for (const c of [a, b]) assert.strictEqual(run(c, "JSON.stringify(net.names)"), JSON.stringify(names), "moths have their players' names");
+    const live = await fetch(`http://127.0.0.1:${port}/api/worlds`).then((r) => r.json());
+    assert.deepStrictEqual(live.worlds.map((x) => [x.name, x.here, x.run]), [["pair", 2, true]], "the world list shows the live world");
     // Each screen plays its own moth with the bot, frame by frame, until the round ends.
     const tick = (c) =>
       run(c, `(function(){ ${WORLD_BOT} if (net.phase === "run" && mine() && mine().hops < 8 && bot(mine(), 0.99)) netPress(); netFrame(0); return net.phase; })()`);

@@ -19,7 +19,7 @@ Tap, click or press space to leap from star to star.
 - Reach zone 2 to start the music. Each deeper zone adds a song. Press M to turn the music off.
 - Light the twelve signs of the zodiac, star by star.
 - Each sign you finish makes every star worth more, until you bounce.
-- Worlds: add `?world=name` to the address. Everyone playing that world at the same time flies in one sky. The first tap starts a round after a short countdown; anyone who comes during it joins, and later arrivals watch until the next round. The sky falls by the lowest moth still flying. Moths that share a star are thrown harder if they leave it together. World runs do not go on the board.
+- Worlds: add `?world=name` to the address. Everyone playing that world at the same time flies in one sky. The first tap starts a round after a short countdown; anyone who comes during it joins, and later arrivals watch until the next round. The sky falls by the lowest moth still flying. Moths that share a star are thrown harder if they leave it together. World runs do not go on the board. Each moth shows its player's board name. On Blazium, which has no address bar, a WORLDS corner lists the live worlds and offers a new one or the daily sky (`?worlds` shows it on the web).
 
 Everyone gets the same sky each day. You can race the ghosts of the best flights.
 
