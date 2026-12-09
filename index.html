@@ -1739,8 +1739,6 @@
           cv.focus({ preventScroll: true });
         } catch (x) {}
         if (pad) return padAt(e.clientX, e.clientY);
-        if (pick) return pickAt(e.clientY);
-        if (inPickCorner(e)) return openPick();
         if (menuAt(e.clientX, e.clientY)) return;
         if (inCorner(e)) return toggleMusic();
         press();
@@ -1751,10 +1749,6 @@
           if (/^[0-9]$/.test(e.key)) padKey(e.key);
           else if (e.key === "Backspace" || e.key === "Delete") padKey("<");
           else if (e.key === "Escape") padKey("x");
-          return;
-        }
-        if (pick) {
-          if (e.code === "Escape") pick = null;
           return;
         }
         if (e.code === "Space" || e.code === "Enter") {
@@ -1903,20 +1897,7 @@
           console.log("moth world", WORLD, "round", o.r, "hash", net.hash, o.agree ? "all agree" : "differ", o.hashes);
         }
       }
-      // A player with no address bar (Blazium) picks a world here: the live ones, a new one, or alone.
       const PICK = typeof window !== "undefined";
-      let pick = null;
-      const inPickCorner = (e) => PICK && w.p.state !== "play" && e.clientX >= 56 && e.clientX < 140 && e.clientY < 56;
-      function openPick() {
-        pick = { rows: null, hits: [] };
-        const p = pick;
-        bzList();
-        if (!API) return (p.rows = []);
-        fetch(API + "/worlds")
-          .then((r) => r.json())
-          .then((b) => (p.rows = Array.isArray(b.worlds) ? b.worlds.filter((x) => x && typeof x.name === "string") : []))
-          .catch(() => (p.rows = []));
-      }
       function newWorldName() {
         const r = new Uint8Array(2);
         try {
@@ -1926,41 +1907,6 @@
           r[1] = Math.random() * 256;
         }
         return ZODIAC[r[0] % ZODIAC.length].name.toLowerCase() + "-" + (10 + (r[1] % 90));
-      }
-      function drawPick(u) {
-        g.fillStyle = "rgba(5,2,12,.95)";
-        g.fillRect(0, 0, W, H);
-        const cx = W / 2,
-          row = 38 * u;
-        let y = H * 0.22;
-        spaced("0.14em");
-        text("WORLDS", cx, y, 22 * u, "#ffe680", 800);
-        spaced("0px");
-        y += 22 * u;
-        const rows = bzWorlds(pick.rows || [])
-          .filter((x) => x.name !== WORLD)
-          .slice(0, 6)
-          .map((x) => [
-            x.name.toUpperCase() + (x.level > 0 ? "   " + roman(x.level) : "") + "   ·  " + roman(x.here) + (x.run ? " ·" : "") + (x.locked ? "   ·  locked" : ""),
-            x.locked ? () => (openPad(x.name), null) : x.name,
-            x.level > 0 ? worldCol(x.level) : "#fff",
-          ]);
-        if (!pick.rows) rows.push(["…", null, "rgba(255,255,255,.5)"]);
-        rows.push(["NEW WORLD", newWorldName, "#ffd23f"]);
-        if (WORLD) rows.push(["ALONE", "", "rgba(255,255,255,.7)"]);
-        pick.hits = [];
-        for (const [label, go, col] of rows) {
-          y += row;
-          text(label, cx, y, 16 * u, col, 700);
-          if (go !== null) pick.hits.push([y - row / 2 - 6 * u, y + row / 2 - 6 * u, go]);
-        }
-      }
-      function pickAt(y) {
-        const hit = pick.hits.find((h) => y >= h[0] && y < h[1]);
-        if (!hit) return (pick = null);
-        const name = typeof hit[2] === "function" ? hit[2]() : hit[2];
-        pick = null;
-        if (name !== null) enterWorld(name);
       }
       // Off the sky, the worlds are listed under the title: tap one to fly in it. A world you are in
       // can be locked; the server gives you a PIN to share.
@@ -1976,7 +1922,7 @@
         ["revive", mothCol(0)],
       ];
       const menuOn = () =>
-        PICK && !pick && !pad && (!WORLD || net.phase === "open") && (w.p.state === "ready" || (WORLD && w.p.state === "dead" && w.p.deadT > 0.45));
+        PICK && !pad && (!WORLD || net.phase === "open") && (w.p.state === "ready" || (WORLD && w.p.state === "dead" && w.p.deadT > 0.45));
       function menuLoad() {
         menu.at = performance.now();
         if (!API) return (menu.rows = []);
@@ -2035,7 +1981,7 @@
         const n = rows.length + 1 + (here ? 1 : 0);
         panel(x0, top, mw, head + n * rh + 4 * u, 12 * u, "rgba(5,2,12,.62)", "rgba(255,255,255,.08)");
         spaced("0.14em");
-        text("WORLDS", x0 + pad8, top + 16 * u, 10 * u, "rgba(255,230,128,.8)", 800, "left");
+        text("WORLDS  ·  TAP ONE TO JOIN", x0 + pad8, top + 16 * u, 10 * u, "rgba(255,230,128,.8)", 800, "left");
         spaced("0px");
         if (!menu.rows) text("…", x1 - pad8, top + 16 * u, 10 * u, "rgba(255,255,255,.5)", 700, "right");
         else if (pages > 1) {
@@ -2056,7 +2002,9 @@
               : net.locked
                 ? ""
                 : "LOCK"
-            : (x.here || 0) + "/" + SEATS;
+            : x.here >= SEATS
+              ? "FULL"
+              : (x.here || 0) + "/" + SEATS + "  JOIN ›";
           if (mine) text((net.here || 0) + "/" + SEATS, lx, y + 16 * u, 11 * u, "rgba(255,255,255,.6)", 600, "left");
           if (right) text(right, x1 - pad8, y + 16 * u, 12 * u, mine ? "#ffd23f" : x.here >= SEATS ? "#ff5c8a" : "rgba(255,255,255,.75)", 700, "right");
           drawStats(x.stats, x0 + pad8, y + 31 * u, x1 - pad8, u);
@@ -2085,7 +2033,6 @@
       // Players never type, so a PIN is tapped in on a pad of ten digits (or typed with digit keys).
       let pad = null;
       function openPad(name, msg = "") {
-        pick = null;
         pad = { name, digits: "", msg, hits: [] };
       }
       function padKey(k) {
@@ -2139,7 +2086,7 @@
       }
       // Moves this page into another world, or back to the daily sky, without a reload.
       function enterWorld(name, pin = "") {
-        pick = pad = null;
+        pad = null;
         menu.page = 0;
         menu.at = -1e9;
         name = String(name).toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 24);
@@ -3787,10 +3734,8 @@ void main(){
         if (w.p.state === "dead") drawResults(cx, u);
         if (w.p.state !== "play") drawNote();
         if (WORLD) drawWorld(u);
-        if (PICK && w.p.state !== "play" && !pick && !pad) text("WORLDS", 56, 38, 12, "rgba(255,255,255,.6)", 700, "left");
         menu.hits = [];
         if (menuOn()) drawMenu(u);
-        if (pick) drawPick(u);
         if (pad) drawPad(u);
       }
 
