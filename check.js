@@ -13,7 +13,7 @@ const day = new Date().toISOString().slice(0, 10);
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 
 // Play one daily run with a simple aiming bot inside the real game code. It stops at 40 lights so the run ends.
-function play(aim) {
+function play(aim, roll = 0) {
   const noop = () => {};
   const canvas = {
     getContext: () => ({}),
@@ -31,9 +31,15 @@ function play(aim) {
   const ctx = vm.createContext(box);
   vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], ctx);
   return vm.runInContext(
-    `(function (day, aim) {
+    `(function (day, aim, roll) {
     DAY = day; daily = true; reset();
     for (let s = 0; s < 60 * 600 && w.state !== 'dead'; s++) {
+      // Go ahead with other taps, then back: the run must not notice.
+      if (roll && s % roll === 0) {
+        const keep = copyWorld(w);
+        for (let j = 0; j < 90 && w.state !== 'dead'; j++) { if (j % 13 === 5) tap(); step(); }
+        w = keep;
+      }
       if (w.p.node && w.hops < 40) {
         const tx = -dsin(w.p.ang) * w.p.dir, ty = dcos(w.p.ang) * w.p.dir, home = far(w.p.x, w.p.y);
         if (w.nodes.some(n => {
@@ -51,7 +57,7 @@ function play(aim) {
     return run;
   })`,
     ctx,
-  )(day, aim);
+  )(day, aim, roll);
 }
 
 const post = (port, body) =>
@@ -64,6 +70,12 @@ const post = (port, body) =>
   const good = play(0.995),
     poor = play(0.9);
   assert(good.dead && poor.dead && good.score > 0, "bot runs must finish");
+  const back = play(0.995, 41);
+  assert.strictEqual(
+    JSON.stringify([back.score, back.taps]),
+    JSON.stringify([good.score, good.taps]),
+    "a copied world must play on exactly as before",
+  );
   assert.deepStrictEqual(
     replay(day, good.taps).score,
     good.score,

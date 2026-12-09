@@ -706,6 +706,14 @@
       ];
       const suck = (n) => [n.x, n.y, 1, 1];
       const far = (x, y) => Math.sqrt(x * x + y * y);
+      // far(x, y) < r, the same answer, but the root is only taken right at the edge.
+      const within = (x, y, r) => {
+        const d2 = x * x + y * y,
+          r2 = r * r;
+        if (d2 < r2 * (1 - 1e-9)) return true;
+        if (d2 > r2 * (1 + 1e-9)) return false;
+        return Math.sqrt(d2) < r;
+      };
       // The stars of a sign that may be lit now: any star to begin, then outward along it, either way.
       function need(c) {
         const o = c.z.o;
@@ -722,6 +730,40 @@
       let picks = [];
       let shX = 0,
         shY = 0;
+      // A copy of the world that shares nothing that changes. Stars, holes, the moth and the
+      // sign are copied and stay joined up; the zodiac figures never change, so they are shared.
+      function copyWorld(src) {
+        const out = { ...src },
+          // Copies so far, by star number, and the signs.
+          stars = {},
+          signs = [],
+          sign = (c) => {
+            if (!c) return c;
+            for (let j = 0; j < signs.length; j += 2) if (signs[j] === c) return signs[j + 1];
+            const k = { ...c };
+            signs.push(c, k);
+            k.pts = c.pts.map(star);
+            return k;
+          },
+          star = (n) => {
+            if (!n) return n;
+            let k = stars[n.i];
+            if (!k) {
+              k = stars[n.i] = { ...n };
+              if (n.con) k.con = sign(n.con);
+            }
+            return k;
+          };
+        out.nodes = src.nodes.map(star);
+        out.sign = sign(src.sign);
+        out.p = { ...src.p };
+        out.p.node = star(src.p.node);
+        out.p.from = star(src.p.from);
+        out.holes = src.holes.map((h) => ({ ...h }));
+        out.taps = src.taps.slice();
+        out.log = src.log.slice();
+        return out;
+      }
       function mkNode(x, y, r, o) {
         const n = Object.assign(
           {
@@ -740,6 +782,14 @@
             fade: 1,
             con: null,
             k: 0,
+            // Every star has every field, so the engine sees one shape.
+            ph: 0,
+            tw: 0,
+            amp: 0,
+            sp: 0,
+            gone: false,
+            o: r,
+            ot: r,
           },
           o,
         );
@@ -866,24 +916,31 @@
           }
         }
         w.front -= q;
-        const drop = (o, kx, ky) => {
-          const d = far(o[kx], o[ky]) || 1;
-          o[kx] -= (o[kx] / d) * q;
-          o[ky] -= (o[ky] / d) * q;
-        };
         for (const n of w.nodes) {
           const ox = n.bx,
             oy = n.by;
           if (whole && n.con === w.sign) {
             n.bx += sx;
             n.by += sy;
-          } else drop(n, "bx", "by");
+          } else {
+            const d = far(ox, oy) || 1;
+            n.bx -= (ox / d) * q;
+            n.by -= (oy / d) * q;
+          }
           n.x += n.bx - ox;
           n.y += n.by - oy;
         }
-        for (const h of w.holes) drop(h, "x", "y");
+        for (const h of w.holes) {
+          const d = far(h.x, h.y) || 1;
+          h.x -= (h.x / d) * q;
+          h.y -= (h.y / d) * q;
+        }
         // In flight the moth is carried too, so a leap stays a straight line across the sky.
-        if (!w.p.node) drop(w.p, "x", "y");
+        if (!w.p.node) {
+          const d = far(w.p.x, w.p.y) || 1;
+          w.p.x -= (w.p.x / d) * q;
+          w.p.y -= (w.p.y / d) * q;
+        }
       }
       // Where a leap made now would go, bent by any black hole nearby.
       function aimPath() {
@@ -1112,6 +1169,7 @@
           vy: 0,
           fly: 0,
           from: null,
+          comet: 0,
         };
         w.front = 30;
         while (w.front < w.hz + 1000) addShell();
@@ -1518,11 +1576,14 @@
         w.timeK += ((w.slow > 0 ? 0.6 : 1) - w.timeK) * Math.min(1, dt * 6);
         dt *= w.timeK;
         CATCH = Math.max(10, 20 - climb() * 0.25);
-        time += dt;
-        shake *= Math.pow(0.002, dt);
-        banner = Math.max(0, banner - dt);
-        freeT = Math.max(0, freeT - dt * 1.5);
-        hueCur += (ZONES[w.zone][1] - hueCur) * Math.min(1, dt * 1.5);
+        // A replay works out the rules only: what is only seen is skipped.
+        if (!ghosting) {
+          time += dt;
+          shake *= Math.pow(0.002, dt);
+          banner = Math.max(0, banner - dt);
+          freeT = Math.max(0, freeT - dt * 1.5);
+          hueCur += (ZONES[w.zone][1] - hueCur) * Math.min(1, dt * 1.5);
+        }
         if (w.state === "play") w.runT += dt;
         if (w.state === "play") {
           const v = 36 + Math.min(climb(), 60) * 1.5,
@@ -1546,8 +1607,10 @@
           if (!(n.type === "pulsar" && !n.seen)) n.r = n.base * shrink(n.d);
           if (!n.seen) n.ot = n.r;
           else if (n.ot > n.r) n.ot = n.r;
-          n.pulse = Math.max(0, n.pulse - dt * 2.5);
-          n.o += (n.ot - n.o) * Math.min(1, dt * 9);
+          if (!ghosting) {
+            n.pulse = Math.max(0, n.pulse - dt * 2.5);
+            n.o += (n.ot - n.o) * Math.min(1, dt * 9);
+          }
           if (n.type === "drift") n.x = n.bx + dsin(w.runT * n.sp + n.ph) * n.amp;
           else if (n.type === "twin") {
             const a = w.runT * 0.9 + n.ph;
@@ -1558,16 +1621,18 @@
             n.o = n.ot = n.r;
           }
         }
-        const damp = Math.pow(0.96, dt * 60);
-        parts = parts.filter((q) => (q.t += dt) < q.life);
-        for (const q of parts) {
-          q.x += q.vx * dt;
-          q.y += q.vy * dt;
-          q.vx *= damp;
-          q.vy *= damp;
+        if (!ghosting) {
+          const damp = Math.pow(0.96, dt * 60);
+          parts = parts.filter((q) => (q.t += dt) < q.life);
+          for (const q of parts) {
+            q.x += q.vx * dt;
+            q.y += q.vy * dt;
+            q.vx *= damp;
+            q.vy *= damp;
+          }
+          pops = pops.filter((q) => (q.t += dt / (q.life || 1)) < 1);
+          picks = picks.filter((k) => (k.t += dt) < 0.9);
         }
-        pops = pops.filter((q) => (q.t += dt / (q.life || 1)) < 1);
-        picks = picks.filter((k) => (k.t += dt) < 0.9);
         if (w.state === "dead") {
           w.deadT += dt;
           return;
@@ -1676,11 +1741,13 @@
             }
           }
         }
-        trailT += dt;
-        if (trailT >= 1 / 60) {
-          trailT = 0;
-          trail.push({ x: w.p.x, y: w.p.y });
-          if (trail.length > 22) trail.shift();
+        if (!ghosting) {
+          trailT += dt;
+          if (trailT >= 1 / 60) {
+            trailT = 0;
+            trail.push({ x: w.p.x, y: w.p.y });
+            if (trail.length > 22) trail.shift();
+          }
         }
 
         if (w.state === "play") {
@@ -1700,53 +1767,58 @@
             w.p.vy = -uy;
             bounceOff(ux, uy, speed() * 2.5);
           }
-          danger = Math.max(0, Math.min(1, 1 - (hd - w.hz) / 90));
-          hb -= dt;
-          if (danger > 0.5 && hb <= 0) {
-            hb = 0.5;
-            beep(70, 0.14, "sine", 0.16);
+          if (!ghosting) {
+            danger = Math.max(0, Math.min(1, 1 - (hd - w.hz) / 90));
+            hb -= dt;
+            if (danger > 0.5 && hb <= 0) {
+              hb = 0.5;
+              beep(70, 0.14, "sine", 0.16);
+            }
           }
         }
-        // The camera rests on the star and keeps it near the middle.
-        const on = w.p.node || w.p,
-          od = far(on.x, on.y) || 1,
-          ck = Math.min(1, dt * 5);
-        // The view turns to keep the hole below. It starts in flight, when there is nothing to aim,
-        // and holds still while circling, inside a sign, and on a close pass of the hole.
-        const inSign =
-            w.sign && (w.p.node || w.p.fly > FLY ? on : w.p.from || w.p).con === w.sign,
-          face = inSign ? { x: w.sign.cx, y: w.sign.cy } : on;
-        if (w.p.node || (!inSign && od > w.hz + 120)) {
-          let off = (-Math.atan2(face.y, face.x) - HPI - rotTo) % TAU;
-          if (off > Math.PI) off -= TAU;
-          if (off < -Math.PI) off += TAU;
-          // The hole drifts a little to the side before the view turns, and then the view turns
-          // only enough to keep it there. A sign is set upright.
-          const slack = inSign ? 0 : DRIFT;
-          rotTo += off - Math.max(-slack, Math.min(slack, off));
+        if (!ghosting) {
+          // The camera rests on the star and keeps it near the middle.
+          const on = w.p.node || w.p,
+            od = far(on.x, on.y) || 1,
+            ck = Math.min(1, dt * 5);
+          // The view turns to keep the hole below. It starts in flight, when there is nothing to aim,
+          // and holds still while circling, inside a sign, and on a close pass of the hole.
+          const inSign =
+              w.sign && (w.p.node || w.p.fly > FLY ? on : w.p.from || w.p).con === w.sign,
+            face = inSign ? { x: w.sign.cx, y: w.sign.cy } : on;
+          if (w.p.node || (!inSign && od > w.hz + 120)) {
+            let off = (-Math.atan2(face.y, face.x) - HPI - rotTo) % TAU;
+            if (off > Math.PI) off -= TAU;
+            if (off < -Math.PI) off += TAU;
+            // The hole drifts a little to the side before the view turns, and then the view turns
+            // only enough to keep it there. A sign is set upright.
+            const slack = inSign ? 0 : DRIFT;
+            rotTo += off - Math.max(-slack, Math.min(slack, off));
+          }
+          turnView(real);
+          // On a sign, the whole figure is eased into frame.
+          const framed = w.sign && on.con === w.sign;
+          if (framed) {
+            frX = w.sign.cx;
+            frY = w.sign.cy;
+          }
+          frV += (TURN * TURN * ((framed ? 0.85 : 0) - fr) - 2 * TURN * frV) * dt;
+          fr += frV * dt;
+          const mx = ((on.x - (on.x / od) * 5) * (1 - fr) + frX * fr - camX) * ck,
+            my = ((on.y - (on.y / od) * 5) * (1 - fr) + frY * fr - camY) * ck,
+            // The far sky turns only a little, so the eye has something steady.
+            bt = camRot * (1 - FARTURN);
+          camX += mx;
+          camY += my;
+          bgX += mx * Math.cos(bt) - my * Math.sin(bt);
+          bgY += mx * Math.sin(bt) + my * Math.cos(bt);
         }
-        turnView(real);
-        // On a sign, the whole figure is eased into frame.
-        const framed = w.sign && on.con === w.sign;
-        if (framed) {
-          frX = w.sign.cx;
-          frY = w.sign.cy;
-        }
-        frV += (TURN * TURN * ((framed ? 0.85 : 0) - fr) - 2 * TURN * frV) * dt;
-        fr += frV * dt;
-        const mx = ((on.x - (on.x / od) * 5) * (1 - fr) + frX * fr - camX) * ck,
-          my = ((on.y - (on.y / od) * 5) * (1 - fr) + frY * fr - camY) * ck,
-          // The far sky turns only a little, so the eye has something steady.
-          bt = camRot * (1 - FARTURN);
-        camX += mx;
-        camY += my;
-        bgX += mx * Math.cos(bt) - my * Math.sin(bt);
-        bgY += mx * Math.sin(bt) + my * Math.cos(bt);
         if (w.state !== "play") return;
         // The hole eats what reaches it. Each star adds the same small area, so it grows very slowly.
         w.eatT -= dt;
         w.nodes = w.nodes.filter((n) => {
-          if (n === w.p.node || far(n.x, n.y) > w.hz + n.r * 0.2) return true;
+          if (n === w.p.node || !within(n.x, n.y, w.hz + n.r * 0.2 + 1e-6)) return true;
+          if (far(n.x, n.y) > w.hz + n.r * 0.2) return true;
           w.hz = Math.sqrt(w.hz * w.hz + EAT);
           burst(n.x, n.y, 6, n.seen ? "#ff9d1f" : "#2fe6ff", 110);
           if (w.eatT <= 0) {
@@ -1780,7 +1852,7 @@
               n.con ||
               n === w.p.node ||
               n === w.p.from ||
-              !w.sign.pts.some((m) => far(m.x - n.bx, m.y - n.by) < 88),
+              !w.sign.pts.some((m) => within(m.x - n.bx, m.y - n.by, 88)),
           );
         w.holes = w.holes.filter((h) => far(h.x, h.y) > w.hz);
         if (w.sign) {
