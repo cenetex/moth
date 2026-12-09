@@ -107,12 +107,10 @@
       // run another sky; copy it to go back in time.
       let w = {
         nodes: undefined,
+        // Every moth in the sky. The first is yours.
+        moths: [],
+        // The moth the rules are working on just now. Between steps it is yours.
         p: undefined,
-        score: undefined,
-        combo: undefined,
-        state: undefined,
-        hops: undefined,
-        buf: 0,
         ra: null,
         hz: 44,
         front: 0,
@@ -121,18 +119,8 @@
         sign: null,
         signN: 0,
         signAt: 3,
-        signsDone: 0,
-        signMul: 1,
-        free: 0,
-        flyTap: -99,
-        bounceAt: -99,
-        sprung: true,
         eatT: 0,
-        peak: 0,
-        bounceN: 0,
-        zoneTop: 0,
         high: 0,
-        comet: 0,
         powN: 0,
         timeK: 1,
         slow: 0,
@@ -142,12 +130,8 @@
         zone: 0,
         runT: 0,
         stepN: 0,
-        taps: [],
         startStep: -1,
         freeze: 0,
-        deadT: undefined,
-        log: [],
-        maxCombo: 0,
       };
       let W, H, S, OX, dpr;
       let camY,
@@ -235,7 +219,7 @@
           store("moth.name", myName);
         }
         setRivals();
-        if (w.state === "ready") reset();
+        if (w.p.state === "ready") reset();
       }
       function loadBoard() {
         board = null;
@@ -247,11 +231,11 @@
           .catch(() => {});
       }
       function submitRun() {
-        if (!API || !daily || !w.score) return;
+        if (!API || !daily || !w.p.score) return;
         fetch(API + "/score", {
           method: "POST",
           headers: { "content-type": "text/plain" },
-          body: JSON.stringify({ day: DAY, id: pid, taps: w.taps, v: SIM }),
+          body: JSON.stringify({ day: DAY, id: pid, taps: w.p.taps, v: SIM }),
         })
           .then((r) => r.json())
           .then((b) => {
@@ -281,7 +265,7 @@
         DRIFT = 0.35;
       const rand = (a, b) => a + Math.random() * (b - a);
       // How far the climb has come. Zones, speed and difficulty follow the score, so a bounce sends you back.
-      const climb = (more = 0) => (w.score + more) / 3;
+      const climb = (more = 0) => (w.p.score + more) / 3;
       const speed = () => Math.min(110 + climb() * 3, 220);
 
       const glc = document.getElementById("gl");
@@ -341,8 +325,8 @@
         playing = false,
         musicOn = store("moth.music") !== "off";
       function music(touch) {
-        songTop = Math.min(songTop, w.zoneTop);
-        while (songTop < w.zoneTop) {
+        songTop = Math.min(songTop, w.p.zoneTop);
+        while (songTop < w.p.zoneTop) {
           const s = songs[songTop++];
           if (s && !queue.includes(s)) queue.push(s);
         }
@@ -379,7 +363,7 @@
       }
       // Off the sky, the top left corner turns the music on and off.
       const inCorner = (e) =>
-        w.state !== "play" && e.clientX < 56 && e.clientY < 56;
+        w.p.state !== "play" && e.clientX < 56 && e.clientY < 56;
       function drawNote() {
         g.globalAlpha = musicOn ? 0.75 : 0.35;
         g.strokeStyle = g.fillStyle = "#fff";
@@ -716,10 +700,16 @@
       };
       // A star the moth is flying toward should not be pruned mid-flight.
       const inFlight = (n) =>
-        !w.p.node &&
-        w.state === "play" &&
-        within(n.x - w.p.x, n.y - w.p.y, 300) &&
-        w.p.vx * (n.x - w.p.x) + w.p.vy * (n.y - w.p.y) > 0;
+        w.moths.some(
+          (m) =>
+            !m.node &&
+            m.state === "play" &&
+            within(n.x - m.x, n.y - m.y, 300) &&
+            m.vx * (n.x - m.x) + m.vy * (n.y - m.y) > 0,
+        );
+      // A star some moth is circling, or has just left.
+      const held = (n) => w.moths.some((m) => m.node === n);
+      const leaving = (n) => w.moths.some((m) => m.from === n);
       // The stars of a sign that may be lit now: any star to begin, then outward along it, either way.
       function need(c) {
         const o = c.z.o;
@@ -736,7 +726,7 @@
       let picks = [];
       let shX = 0,
         shY = 0;
-      // A copy of the world that shares nothing that changes. Stars, holes, the moth and the
+      // A copy of the world that shares nothing that changes. Stars, holes, the moths and the
       // sign are copied and stay joined up; the zodiac figures never change, so they are shared.
       function copyWorld(src) {
         const out = { ...src },
@@ -762,12 +752,16 @@
           };
         out.nodes = src.nodes.map(star);
         out.sign = sign(src.sign);
-        out.p = { ...src.p };
-        out.p.node = star(src.p.node);
-        out.p.from = star(src.p.from);
+        out.moths = src.moths.map((m) => {
+          const k = { ...m };
+          k.node = star(m.node);
+          k.from = star(m.from);
+          k.taps = m.taps.slice();
+          k.log = m.log.slice();
+          return k;
+        });
+        out.p = out.moths[src.moths.indexOf(src.p)];
         out.holes = src.holes.map((h) => ({ ...h }));
-        out.taps = src.taps.slice();
-        out.log = src.log.slice();
         return out;
       }
       function mkNode(x, y, r, o) {
@@ -824,7 +818,7 @@
             y = dsin(th) * R,
             r = 46 - 18 * d + rr(-3, 3),
             roll = rnd(),
-            gold = rnd() < 0.05 && w.hops > 3,
+            gold = rnd() < 0.05 && w.p.hops > 3,
             ph = rr(0, TAU),
             pw = rnd();
           if (!clearOf(x, y, 120)) continue;
@@ -857,8 +851,8 @@
               type === "plain" &&
               !gold &&
               pw < 0.3 &&
-              w.hops >= 4 &&
-              w.hops - w.gift >= 9 &&
+              w.p.hops >= 4 &&
+              w.p.hops - w.gift >= 9 &&
               x * w.p.x + y * w.p.y > 0.88 * far(x, y) * far(w.p.x, w.p.y) &&
               !w.nodes.some(
                 (m) => m.power && !m.seen && far(m.x - w.p.x, m.y - w.p.y) < 1000,
@@ -885,7 +879,7 @@
           ]);
         w.nodes = w.nodes.filter(
           (m) =>
-            m === w.p.node ||
+            held(m) ||
             m.seen ||
             inFlight(m) ||
             !pts.some((q) => far(m.bx - q[0], m.by - q[1]) < 125),
@@ -942,12 +936,13 @@
           h.x -= (h.x / d) * q;
           h.y -= (h.y / d) * q;
         }
-        // In flight the moth is carried too, so a leap stays a straight line across the sky.
-        if (!w.p.node) {
-          const d = far(w.p.x, w.p.y) || 1;
-          w.p.x -= (w.p.x / d) * q;
-          w.p.y -= (w.p.y / d) * q;
-        }
+        // In flight a moth is carried too, so a leap stays a straight line across the sky.
+        for (const m of w.moths)
+          if (!m.node) {
+            const d = far(m.x, m.y) || 1;
+            m.x -= (m.x / d) * q;
+            m.y -= (m.y / d) * q;
+          }
       }
       // Where a leap made now would go, bent by any black hole nearby.
       function aimPath() {
@@ -1003,11 +998,11 @@
         }
       }
       function saveOwnGhost() {
-        if (!daily || !w.score) return;
+        if (!daily || !w.p.score) return;
         const list = ownGhosts();
-        list.push({ score: w.score, taps: w.taps.slice() });
+        list.push({ score: w.p.score, taps: w.p.taps.slice() });
         // Flown just now, so there is no need to work it out again.
-        ghostCache.set(DAY + w.taps.join(), { ...flown, score: w.score });
+        ghostCache.set(DAY + w.p.taps.join(), { ...flown, score: w.p.score });
         list.sort((a, b) => b.score - a.score);
         // Kept in memory too, for pages that may not store anything.
         ownMem = JSON.stringify(list.slice(0, 5));
@@ -1051,7 +1046,7 @@
           const xy = [],
             sc = [];
           let i = 0;
-          for (let s = 0; s < 7200 && w.state !== "dead"; s++) {
+          for (let s = 0; s < 7200 && w.p.state !== "dead"; s++) {
             while (i < r.taps.length && r.taps[i] === s) {
               act();
               i++;
@@ -1060,7 +1055,7 @@
             w.stepN++;
             if (w.startStep >= 0) {
               xy.push(w.p.x, w.p.y);
-              sc.push(w.score);
+              sc.push(w.p.score);
             }
           }
           if (sc.length)
@@ -1070,7 +1065,7 @@
               col: r.me ? "#ffd23f" : GHOST_COLS[ri % GHOST_COLS.length],
               xy,
               sc,
-              score: w.score,
+              score: w.p.score,
             });
           if (sc.length) ghostCache.set(key, ghosts[ghosts.length - 1]);
         });
@@ -1080,7 +1075,7 @@
       const ghostAt = () => w.stepN - w.startStep - 1;
       // Past runs, faint and small, far back in the sky: each circles the hole at half its real height.
       function drawGhosts() {
-        if (w.state === "ready" || w.startStep < 0) return;
+        if (w.p.state === "ready" || w.startStep < 0) return;
         const k = ghostAt();
         const at = (gh, j) => {
           const x = gh.xy[j * 2],
@@ -1127,17 +1122,11 @@
         w.startStep = -1;
         if (!ghosting) flown = { xy: [], sc: [] };
         w.ra = daily ? seeded("moth " + DAY) : null;
-        w.log = [];
-        w.maxCombo = 0;
         w.nodes = [];
         w.zone = 0;
         w.holes = [];
         picks = [];
-        w.peak = 0;
-        w.bounceN = 0;
-        w.zoneTop = 0;
         w.high = 0;
-        w.comet = 0;
         w.powN = 0;
         w.timeK = 1;
         w.slow = 0;
@@ -1145,7 +1134,6 @@
         banner = 0;
         w.runT = 0;
         w.stepN = 0;
-        w.taps = [];
         boardMsg = "";
         w.hz = 44;
         w.idN = 0;
@@ -1153,18 +1141,30 @@
         w.sign = null;
         w.signN = 0;
         w.signAt = 3;
-        w.signsDone = 0;
-        w.signMul = 1;
-        w.free = 0;
         freeT = 0;
-        w.flyTap = w.bounceAt = -99;
-        w.sprung = true;
         w.eatT = 0;
-        w.score = 0;
-        w.hops = 0;
         w.signAt0 = Math.floor(rr(0, 12));
         const s0 = mkNode(0, -(w.hz + 250), 46, { seen: true });
-        w.p = {
+        w.moths = [mkMoth(s0)];
+        w.p = w.moths[0];
+        w.front = 30;
+        while (w.front < w.hz + 1000) addShell();
+        camX = 0;
+        camRot = rotTo = rotV = fr = frV = 0;
+        camY = s0.y + 5;
+        parts = [];
+        pops = [];
+        trail = [];
+        shake = 0;
+        newBest = false;
+        w.freeze = 0;
+        danger = 0;
+        why = "";
+      }
+
+      // A moth, circling star s0. Its score and its luck are its own; the sky is shared.
+      function mkMoth(s0) {
+        return {
           node: s0,
           rad: 46,
           left: false,
@@ -1177,26 +1177,26 @@
           fly: 0,
           from: null,
           comet: 0,
+          charged: 0,
+          state: "ready",
+          deadT: 0,
+          score: 0,
+          peak: 0,
+          combo: 0,
+          maxCombo: 0,
+          hops: 0,
+          buf: 0,
+          free: 0,
+          flyTap: -99,
+          bounceAt: -99,
+          sprung: true,
+          bounceN: 0,
+          zoneTop: 0,
+          signMul: 1,
+          signsDone: 0,
+          taps: [],
+          log: [],
         };
-        w.front = 30;
-        while (w.front < w.hz + 1000) addShell();
-        w.score = 0;
-        w.combo = 0;
-        w.hops = 0;
-        camX = 0;
-        camRot = rotTo = rotV = fr = frV = 0;
-        camY = s0.y + 5;
-        w.deadT = 0;
-        parts = [];
-        pops = [];
-        trail = [];
-        shake = 0;
-        newBest = false;
-        w.buf = 0;
-        w.freeze = 0;
-        danger = 0;
-        why = "";
-        w.state = "ready";
       }
 
       function burst(x, y, n, col, v) {
@@ -1222,8 +1222,8 @@
         w.p.vy = dcos(w.p.ang) * w.p.dir * v;
         w.p.from = w.p.node;
         w.p.node = null;
-        w.p.comet = w.comet ? 2 : 0;
-        w.comet = 0;
+        w.p.comet = w.p.charged ? 2 : 0;
+        w.p.charged = 0;
         w.p.fly = 0;
         w.p.left = false;
         beep(240 + speed() * 0.4, 0.06, "triangle", 0.06);
@@ -1231,7 +1231,7 @@
 
       // A power-up, thrown out of a star when the moth flies through its glowing heart.
       function grant(kind, n) {
-        if (kind === "comet") w.comet = 1;
+        if (kind === "comet") w.p.charged = 1;
         else w.slow = 4;
         picks.push({ x: n.x, y: n.y, kind, t: 0 });
         pops.push({
@@ -1255,17 +1255,17 @@
         c.hi = c.lit ? Math.max(c.hi, i) : i;
         if (++c.lit < c.n) return;
         c.done = true;
-        w.signsDone++;
-        w.signMul++;
-        const bonus = c.n + w.signsDone * 2;
-        w.score += bonus;
-        w.peak = Math.max(w.peak, w.score);
+        w.p.signsDone++;
+        w.p.signMul++;
+        const bonus = c.n + w.p.signsDone * 2;
+        w.p.score += bonus;
+        w.p.peak = Math.max(w.p.peak, w.p.score);
         w.push += 90;
         pops.push({
           x: n.x,
           y: n.y,
           up: n.r + 66,
-          text: c.z.name.toUpperCase() + "  ×" + w.signMul,
+          text: c.z.name.toUpperCase() + "  ×" + w.p.signMul,
           t: 0,
           life: 1.6,
           col: "#6fe9ff",
@@ -1277,10 +1277,10 @@
       // The score, counting from what it was to what it is. Only the newest one shows.
       function popScore(was, at) {
         pops = pops.filter((q) => q.was === undefined);
-        pops.push({ was, n: w.bounceN, text: w.score, t: 0, life: 1.4, ...at });
+        pops.push({ was, n: w.p.bounceN, text: w.p.score, t: 0, life: 1.4, ...at });
       }
       function land(n, perfect, cr, dx, dy) {
-        const was = w.score;
+        const was = w.p.score;
         w.p.node = n;
         w.p.ang = datan2(dy, dx);
         w.p.dir = cr >= 0 ? 1 : -1;
@@ -1294,7 +1294,7 @@
           // Out of order: the sign goes dark, and begins again from this star.
           c.lit = 0;
           for (const m of c.pts) m.seen = false;
-          w.combo = 0;
+          w.p.combo = 0;
           shake = 8;
           pops.push({
             x: n.x,
@@ -1313,24 +1313,24 @@
         } else if (!n.seen) {
           n.paid = true;
           lightSign(n);
-          w.hops++;
+          w.p.hops++;
           if (w.slow > 0) w.slow--;
-          if (!perfect && w.combo >= 3) beep(150, 0.22, "triangle", 0.08);
-          w.combo = perfect ? w.combo + 1 : 0;
-          w.maxCombo = Math.max(w.maxCombo, w.combo);
-          w.log.push(deep ? "D" : perfect ? "C" : ".");
+          if (!perfect && w.p.combo >= 3) beep(150, 0.22, "triangle", 0.08);
+          w.p.combo = perfect ? w.p.combo + 1 : 0;
+          w.p.maxCombo = Math.max(w.p.maxCombo, w.p.combo);
+          w.p.log.push(deep ? "D" : perfect ? "C" : ".");
           // A long leap past nearer stars counts as a skip.
           const skip = w.p.fly <= FLY && w.p.fly * speed() * 2.5 > 330 ? 1 : 0;
           if (n.power) {
             const heart = Math.abs(cr) < n.r * 0.45;
-            w.gift = heart ? w.hops : w.hops - 4;
+            w.gift = heart ? w.p.hops : w.p.hops - 4;
             if (heart) grant(n.power, n);
           }
           const gap = far(n.x, n.y) - w.hz,
             mult = gap < 60 ? 3 : gap < 115 ? 2 : 1,
-            gain = (1 + w.combo + skip * 2) * mult * w.signMul;
-          w.score += gain;
-          w.peak = Math.max(w.peak, w.score);
+            gain = (1 + w.p.combo + skip * 2) * mult * w.p.signMul;
+          w.p.score += gain;
+          w.p.peak = Math.max(w.p.peak, w.p.score);
           findZone();
           w.freeze = deep ? 0.08 : perfect ? 0.04 : 0;
           if (n.gold && perfect) {
@@ -1359,18 +1359,18 @@
             perfect ? 260 : 140,
           );
           if (perfect) {
-            shake = Math.min(3 + w.combo, 9);
+            shake = Math.min(3 + w.p.combo, 9);
             const f =
               392 *
               Math.pow(
                 2,
-                (NOTES[Math.min(w.combo, NOTES.length - 1)] + ZONES[w.zone][2]) /
+                (NOTES[Math.min(w.p.combo, NOTES.length - 1)] + ZONES[w.zone][2]) /
                   12,
               );
             beep(f, 0.28, "sine", 0.16);
             beep(f * 1.5, 0.2, "triangle", 0.04);
           } else beep(262, 0.16, "sine", 0.1);
-          if (w.score > best) {
+          if (w.p.score > best) {
             newBest = true;
           }
         } else beep(196, 0.1, "sine", 0.07);
@@ -1388,10 +1388,10 @@
       // The zone the score belongs to. Only a first arrival is announced.
       function findZone() {
         const z = zoneOf(climb());
-        if (z > w.zoneTop) {
+        if (z > w.p.zoneTop) {
           // Each new zone is a nebula passed, and banks a free bounce.
-          if (w.free < 2) {
-            w.free = Math.min(2, w.free + z - w.zoneTop);
+          if (w.p.free < 2) {
+            w.p.free = Math.min(2, w.p.free + z - w.p.zoneTop);
             pops.push({
               on: w.p,
               up: 62,
@@ -1401,14 +1401,14 @@
               col: "#9dffe0",
             });
           }
-          w.zoneTop = z;
+          w.p.zoneTop = z;
           banner = 2.6;
           beep(523, 0.5, "triangle", 0.08);
           beep(784, 0.6, "sine", 0.06);
         } else if (z < w.zone) beep(196, 0.6, "sine", 0.08);
         w.zone = z;
       }
-      const toll = () => 2 * w.bounceN + 1;
+      const toll = () => 2 * w.p.bounceN + 1;
       // The colour of the moth and its score: how many bounces the score can pay for, from none
       // to as many as your best score could, and never fewer than five.
       const TIERS = ["#c8dce6", "#8cdcff", "#be82ff", "#ffc85a", "#fff082", "#ff9ce6"];
@@ -1419,22 +1419,22 @@
       }
       function tierAt(pts, n) {
         const top = Math.max(5, bouncesFor(bestEver, 0)),
-          k = bouncesFor(pts, n) + w.free;
+          k = bouncesFor(pts, n) + w.p.free;
         return k >= top ? 5 : Math.floor((5 * k) / top);
       }
       const tierOf = (pts, n) => TIERS[tierAt(pts, n)];
       // A black hole throws the moth back, along (ux, uy) from its centre.
       // Each bounce costs more than the last: 1, 3, 5, 7 and so on.
       function bounceOff(ux, uy, v) {
-        const was = w.score,
-          paid = !w.free;
+        const was = w.p.score,
+          paid = !w.p.free;
         // A banked bounce is spent first: it costs nothing, and the multiplier stays.
         if (paid) {
-          w.score -= toll();
-          w.bounceN++;
+          w.p.score -= toll();
+          w.p.bounceN++;
           findZone();
         } else {
-          w.free--;
+          w.p.free--;
           freeT = 1;
         }
         const k = w.p.vx * ux + w.p.vy * uy;
@@ -1447,9 +1447,9 @@
         w.p.vy *= v / q;
         w.p.fly = 0;
         shake = 12;
-        w.bounceAt = w.stepN;
-        w.sprung = false;
-        if (w.stepN - w.flyTap <= SPRING) spring();
+        w.p.bounceAt = w.stepN;
+        w.p.sprung = false;
+        if (w.stepN - w.p.flyTap <= SPRING) spring();
         if (!paid) {
           pops.push({ on: w.p, up: 40, text: "FREE", t: 0, life: 1.2, col: "#9dffe0" });
           burst(w.p.x, w.p.y, 30, "#9dffe0", 300);
@@ -1457,16 +1457,16 @@
           beep(990, 0.35, "sine", 0.08);
           return;
         }
-        if (w.signMul > 1)
+        if (w.p.signMul > 1)
           pops.push({
             on: w.p,
             up: 62,
-            text: "×" + w.signMul + " LOST",
+            text: "×" + w.p.signMul + " LOST",
             t: 0,
             life: 1.4,
             col: "#ff5c8a",
           });
-        w.signMul = 1;
+        w.p.signMul = 1;
         // It stays with the moth, which is thrown far.
         popScore(was, {
           on: w.p,
@@ -1480,24 +1480,24 @@
       }
 
       function die(reason) {
-        w.state = "dead";
-        w.deadT = 0;
+        w.p.state = "dead";
+        w.p.deadT = 0;
         shake = 14;
         why = reason;
         // A run is worth the most it ever held.
-        w.score = w.peak;
+        w.p.score = w.p.peak;
         w.freeze = 0.1;
         danger = 0;
         burst(w.p.x, w.p.y, 40, "#ff3ca0", 320);
         beep(110, 0.5, "sawtooth", 0.12);
         if (ghosting) return;
-        if (w.score > bestEver) store("moth.bestEver", (bestEver = w.score));
-        if (w.score > best) {
-          best = w.score;
-          bestHops = w.hops;
+        if (w.p.score > bestEver) store("moth.bestEver", (bestEver = w.p.score));
+        if (w.p.score > best) {
+          best = w.p.score;
+          bestHops = w.p.hops;
           const k = keys();
           store(k[0], best);
-          store(k[1], w.hops);
+          store(k[1], w.p.hops);
         }
         saveOwnGhost();
         submitRun();
@@ -1510,30 +1510,30 @@
           } catch (e) {}
         }
         wake();
-        if (w.state === "dead") {
-          if (w.deadT > 0.45) reset();
+        if (w.p.state === "dead") {
+          if (w.p.deadT > 0.45) reset();
           return;
         }
         act();
       }
       // One tap as the simulation sees it. Replays call this directly.
       function act() {
-        w.taps.push(w.stepN);
-        if (w.state === "ready") {
-          w.state = "play";
+        w.p.taps.push(w.stepN);
+        if (w.p.state === "ready") {
+          w.p.state = "play";
           w.startStep = w.stepN;
         }
         if (w.p.node) launch();
         else {
-          w.buf = 0.12;
-          w.flyTap = w.stepN;
-          if (!w.sprung && w.stepN - w.bounceAt <= SPRING) spring();
+          w.p.buf = 0.12;
+          w.p.flyTap = w.stepN;
+          if (!w.p.sprung && w.stepN - w.p.bounceAt <= SPRING) spring();
         }
       }
       // How many steps either side of a bounce a tap still counts.
       const SPRING = 10;
       function spring() {
-        w.sprung = true;
+        w.p.sprung = true;
         w.p.vx *= 1.35;
         w.p.vy *= 1.35;
         pops.push({ on: w.p, up: 46, text: "BOOST", t: 0, life: 1, col: "#ffe680" });
@@ -1578,11 +1578,198 @@
         camRot += rotV * dt;
       }
 
+      // One moth for one step: circling, flying, catching stars and bouncing off holes.
+      function flyMoth(dt, real) {
+        const lead = w.p === w.moths[0];
+        CATCH = Math.max(10, 20 - climb() * 0.25);
+        if (w.p.state === "dead") {
+          w.p.deadT += dt;
+          return;
+        }
+        w.p.buf -= dt;
+        if (w.p.node && w.p.buf > 0 && w.p.state === "play") {
+          w.p.buf = 0;
+          launch();
+        }
+
+        if (w.p.node) {
+          w.p.rad += (w.p.node.ot - w.p.rad) * Math.min(1, dt * 9);
+          w.p.ang += w.p.dir * Math.min(speed() / w.p.rad, 4.5) * dt;
+          w.p.x = w.p.node.x + dcos(w.p.ang) * w.p.rad;
+          w.p.y = w.p.node.y + dsin(w.p.ang) * w.p.rad;
+          const on = w.p.node;
+          if (on.type === "fade" && w.p.state === "play") {
+            on.fade -= dt / 3.5;
+            if (on.fade <= 0) {
+              on.gone = true;
+              pops.push({
+                x: on.x,
+                y: on.y,
+                up: on.r + 14,
+                text: "BURNED OUT",
+                t: 0,
+                col: "#ff5c8a",
+              });
+              beep(120, 0.25, "triangle", 0.1);
+              launch();
+            }
+          }
+        } else {
+          w.p.fly += dt;
+          for (const h of w.holes) {
+            const hx = h.x - w.p.x,
+              hy = h.y - w.p.y,
+              d2 = hx * hx + hy * hy;
+            if (d2 < h.r * h.r) {
+              if (!w.p.free && w.p.score < toll()) return die("Fell past the horizon");
+              const d = Math.sqrt(d2) || 1;
+              bounceOff(-hx / d, -hy / d, Math.sqrt(w.p.vx * w.p.vx + w.p.vy * w.p.vy));
+              w.p.x = h.x - (hx / d) * (h.r + 2);
+              w.p.y = h.y - (hy / d) * (h.r + 2);
+              // A small hole never throws the moth down into the big one: the
+              // inward part is dropped, and the moth swings round at the same speed.
+              const pd = far(w.p.x, w.p.y) || 1,
+                sp = Math.sqrt(w.p.vx * w.p.vx + w.p.vy * w.p.vy),
+                out = (w.p.vx * w.p.x + w.p.vy * w.p.y) / pd;
+              if (out < 0) {
+                w.p.vx -= (out * w.p.x) / pd;
+                w.p.vy -= (out * w.p.y) / pd;
+                let t = Math.sqrt(w.p.vx * w.p.vx + w.p.vy * w.p.vy);
+                if (t < sp * 0.05) {
+                  const sd = hx * w.p.y - hy * w.p.x < 0 ? -1 : 1;
+                  w.p.vx = (-w.p.y / pd) * sd;
+                  w.p.vy = (w.p.x / pd) * sd;
+                  t = 1;
+                }
+                w.p.vx *= sp / t;
+                w.p.vy *= sp / t;
+              }
+              continue;
+            }
+            if (d2 < 78400) {
+              const k = ((GM / Math.max(d2, 900)) * dt) / Math.sqrt(d2);
+              w.p.vx += hx * k;
+              w.p.vy += hy * k;
+            }
+          }
+          // Miss, and the hole reels the moth back in: the leap bends, then falls.
+          if (w.p.fly > FLY) {
+            const fd = far(w.p.x, w.p.y) || 1,
+              pullK = Math.min(1, Math.min(4, (w.p.fly - FLY) * 5) * dt);
+            if (w.p.fly - dt <= FLY) {
+              w.p.combo = 0;
+              w.p.comet = 0;
+              beep(300, 0.5, "sine", 0.06);
+              beep(150, 0.7, "triangle", 0.06);
+            }
+            w.p.vx += ((-w.p.x / fd) * 620 - w.p.vx) * pullK;
+            w.p.vy += ((-w.p.y / fd) * 620 - w.p.vy) * pullK;
+          }
+          w.p.x += w.p.vx * dt;
+          w.p.y += w.p.vy * dt;
+          const v = Math.sqrt(w.p.vx * w.p.vx + w.p.vy * w.p.vy);
+          for (const n of w.nodes) {
+            if (n.gone) continue;
+            const dx = w.p.x - n.x,
+              dy = w.p.y - n.y,
+              cat = n.con ? Math.min(CATCH, 9) : CATCH;
+            if (n === w.p.from && !w.p.left) {
+              if (dx * dx + dy * dy > (n.r + cat + 4) * (n.r + cat + 4))
+                w.p.left = true;
+              continue;
+            }
+            if (dx * dx + dy * dy <= (n.r + cat) * (n.r + cat)) {
+              const cr = (dx * w.p.vy - dy * w.p.vx) / v;
+              // A comet flies through stars, lighting them.
+              if (w.p.comet) {
+                if (n.seen || (n.con && !need(n.con).includes(n.k))) continue;
+                w.p.comet--;
+                brush(n, cr, dx, dy);
+              } else land(n, Math.abs(cr) < n.r * 0.35, cr, dx, dy);
+              break;
+            }
+          }
+        }
+        if (!ghosting && lead) {
+          trailT += dt;
+          if (trailT >= 1 / 60) {
+            trailT = 0;
+            trail.push({ x: w.p.x, y: w.p.y });
+            if (trail.length > 22) trail.shift();
+          }
+        }
+
+        if (w.p.state === "play") {
+          const hd = far(w.p.x, w.p.y);
+          if (hd < w.hz + 6) {
+            if (!w.p.free && w.p.score < toll()) return die("The black hole took you");
+            const ux = w.p.x / hd,
+              uy = w.p.y / hd;
+            if (w.p.node) {
+              w.p.from = w.p.node;
+              w.p.node = null;
+            }
+            w.p.left = false;
+            w.p.x = ux * (w.hz + 12);
+            w.p.y = uy * (w.hz + 12);
+            w.p.vx = -ux;
+            w.p.vy = -uy;
+            bounceOff(ux, uy, speed() * 2.5);
+          }
+          if (!ghosting && lead) {
+            danger = Math.max(0, Math.min(1, 1 - (hd - w.hz) / 90));
+            hb -= dt;
+            if (danger > 0.5 && hb <= 0) {
+              hb = 0.5;
+              beep(70, 0.14, "sine", 0.16);
+            }
+          }
+        }
+        if (!ghosting && lead) {
+          // The camera rests on the star and keeps it near the middle.
+          const on = w.p.node || w.p,
+            od = far(on.x, on.y) || 1,
+            ck = Math.min(1, dt * 5);
+          // The view turns to keep the hole below. It starts in flight, when there is nothing to aim,
+          // and holds still while circling, inside a sign, and on a close pass of the hole.
+          const inSign =
+              w.sign && (w.p.node || w.p.fly > FLY ? on : w.p.from || w.p).con === w.sign,
+            face = inSign ? { x: w.sign.cx, y: w.sign.cy } : on;
+          if (w.p.node || (!inSign && od > w.hz + 120)) {
+            let off = (-Math.atan2(face.y, face.x) - HPI - rotTo) % TAU;
+            if (off > Math.PI) off -= TAU;
+            if (off < -Math.PI) off += TAU;
+            // The hole drifts a little to the side before the view turns, and then the view turns
+            // only enough to keep it there. A sign is set upright.
+            const slack = inSign ? 0 : DRIFT;
+            rotTo += off - Math.max(-slack, Math.min(slack, off));
+          }
+          turnView(real);
+          // On a sign, the whole figure is eased into frame.
+          const framed = w.sign && on.con === w.sign;
+          if (framed) {
+            frX = w.sign.cx;
+            frY = w.sign.cy;
+          }
+          frV += (TURN * TURN * ((framed ? 0.85 : 0) - fr) - 2 * TURN * frV) * dt;
+          fr += frV * dt;
+          const mx = ((on.x - (on.x / od) * 5) * (1 - fr) + frX * fr - camX) * ck,
+            my = ((on.y - (on.y / od) * 5) * (1 - fr) + frY * fr - camY) * ck,
+            // The far sky turns only a little, so the eye has something steady.
+            bt = camRot * (1 - FARTURN);
+          camX += mx;
+          camY += my;
+          bgX += mx * Math.cos(bt) - my * Math.sin(bt);
+          bgY += mx * Math.sin(bt) + my * Math.cos(bt);
+        }
+      }
+
       function update(dt) {
         const real = dt;
+        // Your moth leads: the sky falls, and new stars and signs come, by where it is.
+        w.p = w.moths[0];
         w.timeK += ((w.slow > 0 ? 0.6 : 1) - w.timeK) * Math.min(1, dt * 6);
         dt *= w.timeK;
-        CATCH = Math.max(10, 20 - climb() * 0.25);
         // A replay works out the rules only: what is only seen is skipped.
         if (!ghosting) {
           time += dt;
@@ -1591,15 +1778,15 @@
           freeT = Math.max(0, freeT - dt * 1.5);
           hueCur += (ZONES[w.zone][1] - hueCur) * Math.min(1, dt * 1.5);
         }
-        if (w.state === "play") w.runT += dt;
-        if (w.state === "play") {
+        if (w.p.state === "play") w.runT += dt;
+        if (w.p.state === "play") {
           const v = 36 + Math.min(climb(), 60) * 1.5,
             gap = far(w.p.x, w.p.y) - w.hz;
           // The sky falls as fast as the dark used to rise, and the hole is never far behind.
           // A sign you have begun holds the sky up while you finish it.
-          const held = w.sign && w.sign.lit && !w.sign.done;
-          let q = v * (held ? 0.4 : 1);
-          q += Math.max(0, gap - (held ? LEASH + 220 : LEASH)) * 4;
+          const holding = w.sign && w.sign.lit && !w.sign.done;
+          let q = v * (holding ? 0.4 : 1);
+          q += Math.max(0, gap - (holding ? LEASH + 220 : LEASH)) * 4;
           q *= dt;
           if (w.push > 0) {
             const k = Math.min(w.push, 300 * dt);
@@ -1640,191 +1827,16 @@
           pops = pops.filter((q) => (q.t += dt / (q.life || 1)) < 1);
           picks = picks.filter((k) => (k.t += dt) < 0.9);
         }
-        if (w.state === "dead") {
-          w.deadT += dt;
-          return;
+        for (const m of w.moths) {
+          w.p = m;
+          flyMoth(dt, real);
         }
-        w.buf -= dt;
-        if (w.p.node && w.buf > 0 && w.state === "play") {
-          w.buf = 0;
-          launch();
-        }
-
-        if (w.p.node) {
-          w.p.rad += (w.p.node.ot - w.p.rad) * Math.min(1, dt * 9);
-          w.p.ang += w.p.dir * Math.min(speed() / w.p.rad, 4.5) * dt;
-          w.p.x = w.p.node.x + dcos(w.p.ang) * w.p.rad;
-          w.p.y = w.p.node.y + dsin(w.p.ang) * w.p.rad;
-          const on = w.p.node;
-          if (on.type === "fade" && w.state === "play") {
-            on.fade -= dt / 3.5;
-            if (on.fade <= 0) {
-              on.gone = true;
-              pops.push({
-                x: on.x,
-                y: on.y,
-                up: on.r + 14,
-                text: "BURNED OUT",
-                t: 0,
-                col: "#ff5c8a",
-              });
-              beep(120, 0.25, "triangle", 0.1);
-              launch();
-            }
-          }
-        } else {
-          w.p.fly += dt;
-          for (const h of w.holes) {
-            const hx = h.x - w.p.x,
-              hy = h.y - w.p.y,
-              d2 = hx * hx + hy * hy;
-            if (d2 < h.r * h.r) {
-              if (!w.free && w.score < toll()) return die("Fell past the horizon");
-              const d = Math.sqrt(d2) || 1;
-              bounceOff(-hx / d, -hy / d, Math.sqrt(w.p.vx * w.p.vx + w.p.vy * w.p.vy));
-              w.p.x = h.x - (hx / d) * (h.r + 2);
-              w.p.y = h.y - (hy / d) * (h.r + 2);
-              // A small hole never throws the moth down into the big one: the
-              // inward part is dropped, and the moth swings round at the same speed.
-              const pd = far(w.p.x, w.p.y) || 1,
-                sp = Math.sqrt(w.p.vx * w.p.vx + w.p.vy * w.p.vy),
-                out = (w.p.vx * w.p.x + w.p.vy * w.p.y) / pd;
-              if (out < 0) {
-                w.p.vx -= (out * w.p.x) / pd;
-                w.p.vy -= (out * w.p.y) / pd;
-                let t = Math.sqrt(w.p.vx * w.p.vx + w.p.vy * w.p.vy);
-                if (t < sp * 0.05) {
-                  const sd = hx * w.p.y - hy * w.p.x < 0 ? -1 : 1;
-                  w.p.vx = (-w.p.y / pd) * sd;
-                  w.p.vy = (w.p.x / pd) * sd;
-                  t = 1;
-                }
-                w.p.vx *= sp / t;
-                w.p.vy *= sp / t;
-              }
-              continue;
-            }
-            if (d2 < 78400) {
-              const k = ((GM / Math.max(d2, 900)) * dt) / Math.sqrt(d2);
-              w.p.vx += hx * k;
-              w.p.vy += hy * k;
-            }
-          }
-          // Miss, and the hole reels the moth back in: the leap bends, then falls.
-          if (w.p.fly > FLY) {
-            const fd = far(w.p.x, w.p.y) || 1,
-              pullK = Math.min(1, Math.min(4, (w.p.fly - FLY) * 5) * dt);
-            if (w.p.fly - dt <= FLY) {
-              w.combo = 0;
-              w.p.comet = 0;
-              beep(300, 0.5, "sine", 0.06);
-              beep(150, 0.7, "triangle", 0.06);
-            }
-            w.p.vx += ((-w.p.x / fd) * 620 - w.p.vx) * pullK;
-            w.p.vy += ((-w.p.y / fd) * 620 - w.p.vy) * pullK;
-          }
-          w.p.x += w.p.vx * dt;
-          w.p.y += w.p.vy * dt;
-          const v = Math.sqrt(w.p.vx * w.p.vx + w.p.vy * w.p.vy);
-          for (const n of w.nodes) {
-            if (n.gone) continue;
-            const dx = w.p.x - n.x,
-              dy = w.p.y - n.y,
-              cat = n.con ? Math.min(CATCH, 9) : CATCH;
-            if (n === w.p.from && !w.p.left) {
-              if (dx * dx + dy * dy > (n.r + cat + 4) * (n.r + cat + 4))
-                w.p.left = true;
-              continue;
-            }
-            if (dx * dx + dy * dy <= (n.r + cat) * (n.r + cat)) {
-              const cr = (dx * w.p.vy - dy * w.p.vx) / v;
-              // A comet flies through stars, lighting them.
-              if (w.p.comet) {
-                if (n.seen || (n.con && !need(n.con).includes(n.k))) continue;
-                w.p.comet--;
-                brush(n, cr, dx, dy);
-              } else land(n, Math.abs(cr) < n.r * 0.35, cr, dx, dy);
-              break;
-            }
-          }
-        }
-        if (!ghosting) {
-          trailT += dt;
-          if (trailT >= 1 / 60) {
-            trailT = 0;
-            trail.push({ x: w.p.x, y: w.p.y });
-            if (trail.length > 22) trail.shift();
-          }
-        }
-
-        if (w.state === "play") {
-          const hd = far(w.p.x, w.p.y);
-          if (hd < w.hz + 6) {
-            if (!w.free && w.score < toll()) return die("The black hole took you");
-            const ux = w.p.x / hd,
-              uy = w.p.y / hd;
-            if (w.p.node) {
-              w.p.from = w.p.node;
-              w.p.node = null;
-            }
-            w.p.left = false;
-            w.p.x = ux * (w.hz + 12);
-            w.p.y = uy * (w.hz + 12);
-            w.p.vx = -ux;
-            w.p.vy = -uy;
-            bounceOff(ux, uy, speed() * 2.5);
-          }
-          if (!ghosting) {
-            danger = Math.max(0, Math.min(1, 1 - (hd - w.hz) / 90));
-            hb -= dt;
-            if (danger > 0.5 && hb <= 0) {
-              hb = 0.5;
-              beep(70, 0.14, "sine", 0.16);
-            }
-          }
-        }
-        if (!ghosting) {
-          // The camera rests on the star and keeps it near the middle.
-          const on = w.p.node || w.p,
-            od = far(on.x, on.y) || 1,
-            ck = Math.min(1, dt * 5);
-          // The view turns to keep the hole below. It starts in flight, when there is nothing to aim,
-          // and holds still while circling, inside a sign, and on a close pass of the hole.
-          const inSign =
-              w.sign && (w.p.node || w.p.fly > FLY ? on : w.p.from || w.p).con === w.sign,
-            face = inSign ? { x: w.sign.cx, y: w.sign.cy } : on;
-          if (w.p.node || (!inSign && od > w.hz + 120)) {
-            let off = (-Math.atan2(face.y, face.x) - HPI - rotTo) % TAU;
-            if (off > Math.PI) off -= TAU;
-            if (off < -Math.PI) off += TAU;
-            // The hole drifts a little to the side before the view turns, and then the view turns
-            // only enough to keep it there. A sign is set upright.
-            const slack = inSign ? 0 : DRIFT;
-            rotTo += off - Math.max(-slack, Math.min(slack, off));
-          }
-          turnView(real);
-          // On a sign, the whole figure is eased into frame.
-          const framed = w.sign && on.con === w.sign;
-          if (framed) {
-            frX = w.sign.cx;
-            frY = w.sign.cy;
-          }
-          frV += (TURN * TURN * ((framed ? 0.85 : 0) - fr) - 2 * TURN * frV) * dt;
-          fr += frV * dt;
-          const mx = ((on.x - (on.x / od) * 5) * (1 - fr) + frX * fr - camX) * ck,
-            my = ((on.y - (on.y / od) * 5) * (1 - fr) + frY * fr - camY) * ck,
-            // The far sky turns only a little, so the eye has something steady.
-            bt = camRot * (1 - FARTURN);
-          camX += mx;
-          camY += my;
-          bgX += mx * Math.cos(bt) - my * Math.sin(bt);
-          bgY += mx * Math.sin(bt) + my * Math.cos(bt);
-        }
-        if (w.state !== "play") return;
+        w.p = w.moths[0];
+        if (w.p.state !== "play") return;
         // The hole eats what reaches it. Each star adds the same small area, so it grows very slowly.
         w.eatT -= dt;
         w.nodes = w.nodes.filter((n) => {
-          if (n === w.p.node || !within(n.x, n.y, w.hz + n.r * 0.2 + 1e-6)) return true;
+          if (held(n) || !within(n.x, n.y, w.hz + n.r * 0.2 + 1e-6)) return true;
           if (far(n.x, n.y) > w.hz + n.r * 0.2) return true;
           w.hz = Math.sqrt(w.hz * w.hz + EAT);
           burst(n.x, n.y, 6, n.seen ? "#ff9d1f" : "#2fe6ff", 110);
@@ -1848,7 +1860,7 @@
             c.lost++;
             for (const m of c.pts) m.con = null;
             w.sign = null;
-            w.signAt = w.hops + 3;
+            w.signAt = w.p.hops + 3;
           }
           return false;
         });
@@ -1857,8 +1869,8 @@
           w.nodes = w.nodes.filter(
             (n) =>
               n.con ||
-              n === w.p.node ||
-              n === w.p.from ||
+              held(n) ||
+              leaving(n) ||
               inFlight(n) ||
               !w.sign.pts.some((m) => within(m.x - n.bx, m.y - n.by, 88)),
           );
@@ -1866,9 +1878,9 @@
         if (w.sign) {
           if (!w.nodes.some((n) => n.con === w.sign)) {
             w.sign = null;
-            w.signAt = w.hops + 4;
+            w.signAt = w.p.hops + 4;
           }
-        } else if (w.hops >= w.signAt && w.p.node) addSign();
+        } else if (w.p.hops >= w.signAt && w.p.node) addSign();
       }
 
       // Scores are shown in Roman numerals. Nothing is N, for nulla.
@@ -2154,8 +2166,8 @@ void main(){
       // Each zone begins at an aurora. Two of [radius, hue, strength]: your zone's, and the next one up.
       function rings() {
         const out = new Float32Array(6);
-        if (w.state !== "play") return out;
-        w.high = RM ? w.score : w.high + (w.score - w.high) * 0.03;
+        if (w.p.state !== "play") return out;
+        w.high = RM ? w.p.score : w.high + (w.p.score - w.high) * 0.03;
         const z = Math.floor((w.high - 3) / 30);
         for (let i = 0; i < 2; i++) {
           const q = z + i,
@@ -2177,11 +2189,11 @@ void main(){
         0.7 + 1.1 * (((i * 31) % 17) / 17),
       ]);
       function drawBest() {
-        const top = Math.max(best, w.peak);
-        if (w.state !== "play" || !top) return;
+        const top = Math.max(best, w.p.peak);
+        if (w.p.state !== "play" || !top) return;
         const R = heightOf(top),
           fade = clamp01((R - w.hz - 30) / 80);
-        g.fillStyle = w.peak > best ? "#9dffd6" : "#dfe8ff";
+        g.fillStyle = w.p.peak > best ? "#9dffd6" : "#dfe8ff";
         // Only the dots in view.
         const edge = Math.hypot(W, H) / S / 2 + 20;
         if (!fade || Math.abs(Math.hypot(camX, camY) - R) > edge) return;
@@ -2314,7 +2326,7 @@ void main(){
         gl.uniform3fv(u.uH, Hh);
         {
           // The moth's glow is its tier colour, brighter at each tier.
-          const t = tierAt(w.score, w.bounceN),
+          const t = tierAt(w.p.score, w.p.bounceN),
             c = TIERS[t],
             k = (0.7 + 0.45 * t) / 255;
           gl.uniform3f(
@@ -2328,7 +2340,7 @@ void main(){
           u.uM,
           vx(w.p.x, w.p.y),
           vy(w.p.x, w.p.y),
-          w.state === "dead" ? 0 : 1,
+          w.p.state === "dead" ? 0 : 1,
         );
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         return true;
@@ -2411,7 +2423,7 @@ void main(){
         }
         drawBest();
         // Skim bands.
-        if (w.state === "play") {
+        if (w.p.state === "play") {
           g.lineWidth = 1;
           g.setLineDash([2, 9]);
           for (const [r, col] of [
@@ -2426,8 +2438,8 @@ void main(){
           // Banked free bounces light the rings, inner first. One spent flashes out.
           g.globalCompositeOperation = "lighter";
           [60, 115].forEach((r, i) => {
-            const on = i < w.free,
-              out = i === w.free && freeT > 0;
+            const on = i < w.p.free,
+              out = i === w.p.free && freeT > 0;
             if (!on && !out) return;
             const a = on ? 0.55 + (RM ? 0 : 0.2 * Math.sin(time * 3 + i)) : freeT;
             g.lineWidth = 3;
@@ -2448,7 +2460,7 @@ void main(){
           )
             continue;
           const nextN =
-            w.state === "play" && n.con && !n.seen && need(n.con).includes(n.k)
+            w.p.state === "play" && n.con && !n.seen && need(n.con).includes(n.k)
               ? n
               : null;
           const sq = suck(n);
@@ -2566,7 +2578,7 @@ void main(){
             g.stroke();
           }
           if (n.power && !lit) icon(n.power, n.x, n.y, 0, (n.r * 0.45) / 13);
-          if (n === nextN && w.state === "play") {
+          if (n === nextN && w.p.state === "play") {
             const br = n.r + 10 + (RM ? 0 : Math.sin(time * 5) * 2),
               sp = RM ? 0 : time * 0.8;
             for (let q = 0; q < 4; q++) {
@@ -2597,7 +2609,7 @@ void main(){
           g.restore();
         }
 
-        if (w.state !== "dead") {
+        if (w.p.state !== "dead") {
           if (w.p.node) {
             const path = aimPath(),
               m = path.length / 2;
@@ -2613,9 +2625,9 @@ void main(){
           }
           const hot = w.p.comet
             ? POWER.comet[1]
-            : w.combo >= 5
+            : w.p.combo >= 5
               ? "#fff1c0"
-              : w.combo >= 2
+              : w.p.combo >= 2
                 ? "#ff8f1f"
                 : "#ffd23f";
           g.globalCompositeOperation = "lighter";
@@ -2643,7 +2655,7 @@ void main(){
                 ? 0.35 + 0.65 * Math.abs(Math.sin(time * 9))
                 : 0.45 + 0.4 * Math.abs(Math.sin(time * 22));
           // A neon moth: the higher its tier, the brighter it burns. The shader adds its wide glow.
-          const tier = tierAt(w.score, w.bounceN);
+          const tier = tierAt(w.p.score, w.p.bounceN);
           drawMoth(
             w.p.x,
             w.p.y,
@@ -2781,8 +2793,8 @@ void main(){
 
         const cx = W / 2,
           u = Math.max(0.8, Math.min(S, 1.6));
-        if (w.state !== scrState) {
-          scrState = w.state;
+        if (w.p.state !== scrState) {
+          scrState = w.p.state;
           scrT = 0;
         }
         // The shader darkens its own edges.
@@ -2800,9 +2812,9 @@ void main(){
           g.fillStyle = vg;
           g.fillRect(0, 0, W, H);
         }
-        if (w.state === "play") drawHud(cx, u);
-        if (w.state === "play") drawTrack(u);
-        if (banner > 0 && w.state === "play") {
+        if (w.p.state === "play") drawHud(cx, u);
+        if (w.p.state === "play") drawTrack(u);
+        if (banner > 0 && w.p.state === "play") {
           const a = Math.min(1, banner, (2.6 - banner) * 4),
             y = H * 0.3;
           g.globalAlpha = a;
@@ -2823,9 +2835,9 @@ void main(){
           g.stroke();
           g.globalAlpha = 1;
         }
-        if (w.state === "ready") drawTitle(cx, u);
-        if (w.state === "dead") drawResults(cx, u);
-        if (w.state !== "play") drawNote();
+        if (w.p.state === "ready") drawTitle(cx, u);
+        if (w.p.state === "dead") drawResults(cx, u);
+        if (w.p.state !== "play") drawNote();
       }
 
       // ---- screens: small helpers, then the HUD, title and results ----
@@ -2896,7 +2908,7 @@ void main(){
         const topRival = ghosts.reduce((m, gh) => Math.max(m, gh.score), 0),
           goal = Math.max(best, topRival);
         if (!goal) return;
-        const sc = w.state === "play" ? w.score : 0;
+        const sc = w.p.state === "play" ? w.p.score : 0;
         trackS = RM ? sc : trackS + (sc - trackS) * 0.15;
         const top = Math.max(goal, trackS),
           x = W - 18 * u,
@@ -2915,7 +2927,7 @@ void main(){
           "rgba(255,255,255,.16)",
         );
         if (y1 - fy > 1) {
-          panel(x - 1.5 * u, fy, 3 * u, y1 - fy, 1.5 * u, tierOf(sc, w.bounceN));
+          panel(x - 1.5 * u, fy, 3 * u, y1 - fy, 1.5 * u, tierOf(sc, w.p.bounceN));
         }
         const gi = ghostAt();
         for (const gh of ghosts) {
@@ -2924,7 +2936,7 @@ void main(){
           g.fillStyle = gh.col;
           g.globalAlpha = 0.9;
           g.fillRect(x - 9 * u, y - 1, 6 * u, 2);
-          if (w.state === "play" && gi >= 0) {
+          if (w.p.state === "play" && gi >= 0) {
             g.globalAlpha = gi >= gh.sc.length ? 0.35 : 0.95;
             g.beginPath();
             g.arc(
@@ -2952,7 +2964,7 @@ void main(){
           800,
           "right",
         );
-        if (w.state === "play") {
+        if (w.p.state === "play") {
           g.shadowColor = "#ffe680";
           g.shadowBlur = 10;
           g.fillStyle = "#fff";
@@ -3009,10 +3021,10 @@ void main(){
       function drawHud(cx, u) {
         // Held power-ups, as symbols.
         const held = [];
-        if (w.comet || w.p.comet) held.push("comet");
+        if (w.p.charged || w.p.comet) held.push("comet");
         if (w.slow) held.push("slow");
-        if (w.signMul > 1)
-          text("×" + w.signMul, cx, (held.length ? 82 : 48) * u, 24 * u, "#6fe9ff", 800);
+        if (w.p.signMul > 1)
+          text("×" + w.p.signMul, cx, (held.length ? 82 : 48) * u, 24 * u, "#6fe9ff", 800);
         held.forEach((k, i) =>
           icon(
             k,
@@ -3154,7 +3166,7 @@ void main(){
         g.fillStyle = `rgba(5,2,12,${0.72 * (RM ? 1 : clamp01(t / 0.3))})`;
         g.fillRect(0, 0, W, H);
         const done = t > 0.95,
-          shown = Math.round(w.score * eOut(seg(t, 0.15, 0.8))),
+          shown = Math.round(w.p.score * eOut(seg(t, 0.15, 0.8))),
           pop = done ? 1 + 0.12 * (1 - seg(t, 0.95, 0.25)) : 1;
         const rs = roman(shown);
         g.font = `800 ${84 * u}px ${FONT}`;
@@ -3170,7 +3182,7 @@ void main(){
         g.globalAlpha = seg(t, 1, 0.2);
         if (!newBest) {
           const bw = 180 * u,
-            k = clamp01(w.score / Math.max(1, best)) * eOut(seg(t, 0.2, 0.8));
+            k = clamp01(w.p.score / Math.max(1, best)) * eOut(seg(t, 0.2, 0.8));
           panel(
             cx - bw / 2,
             y - 10 * u,
@@ -3189,7 +3201,7 @@ void main(){
         }
         g.globalAlpha = 1;
         drawBoardPanel(cx, y + 40 * u, u, 5, t - 1.1);
-        if (w.deadT > 0.45) {
+        if (w.p.deadT > 0.45) {
           g.globalAlpha =
             (RM ? 0.85 : 0.6 + 0.3 * Math.sin(time * 5)) * seg(t, 0.45, 0.3);
           spaced("0.14em");
@@ -3201,12 +3213,12 @@ void main(){
 
       let last = 0;
       function step() {
-        const on = w.state !== "dead";
+        const on = w.p.state !== "dead";
         update(STEP);
         w.stepN++;
         if (on && w.startStep >= 0) {
           flown.xy.push(w.p.x, w.p.y);
-          flown.sc.push(w.score);
+          flown.sc.push(w.p.score);
         }
       }
       // On a slow phone the sky is drawn with fewer pixels. If that does not help, it goes back.
@@ -3217,7 +3229,7 @@ void main(){
       // On a slow device the sky is drawn with fewer pixels, in steps. A step that does not help is
       // undone, and pacing stops. Software renderers start at the second step.
       function pace(d) {
-        if (paceEnd || w.state !== "play") return;
+        if (paceEnd || w.p.state !== "play") return;
         if (d > 0.2) {
           paceN = paceT = 0;
           return;
