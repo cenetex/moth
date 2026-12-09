@@ -40,6 +40,10 @@ const WORLD_RUN = `(function (name, n, taps, max) {
   taps = taps.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   let i = 0;
   const gone = () => w.moths.every((m) => m.state === 'dead');
+  // The stars the hole ate, by kind. A star's kind is read before each step, since eating it
+  // clears its sign.
+  const stats = { plain: 0, drift: 0, twin: 0, pulsar: 0, fade: 0, sign: 0, revive: 0 };
+  const kinds = new Map();
   while (w.stepN < max && !gone()) {
     while (i < taps.length && taps[i][0] < w.stepN) i++;
     while (i < taps.length && taps[i][0] === w.stepN) {
@@ -47,10 +51,13 @@ const WORLD_RUN = `(function (name, n, taps, max) {
       if (m && m.state !== 'dead') { w.p = m; act(); w.p = lead(); }
       i++;
     }
+    kinds.clear();
+    for (const n of w.nodes) kinds.set(n, n.rev ? 'revive' : n.con ? 'sign' : n.type);
     update(STEP);
     w.stepN++;
+    for (const [n, k] of kinds) if (n.eaten && k in stats) stats[k]++;
   }
-  return { done: gone(), pot: Math.max(...w.moths.map((m) => m.pot.peak)), hash: worldHash(), steps: w.stepN, sim: SIM };
+  return { done: gone(), pot: Math.max(...w.moths.map((m) => m.pot.peak)), hash: worldHash(), steps: w.stepN, sim: SIM, stats };
 })`;
 function gameBox() {
   const noop = () => {};
@@ -221,13 +228,18 @@ function view(day, id) {
 }
 
 // Each world's level: the best pot a round in it has ever made. Kept across versions, since it
-// only ever goes up and is only a number.
+// only ever goes up and is only a number. Beside it, how many stars of each kind its hole has eaten.
 const LEVELS = path.join(DATA, "worlds.json");
 let levels = {};
 try {
   levels = JSON.parse(fs.readFileSync(LEVELS, "utf8")) || {};
 } catch (e) {}
 const levelOf = (name) => (levels[name] && levels[name].level) || 0;
+const KINDS = ["plain", "drift", "twin", "pulsar", "fade", "sign", "revive"];
+function statsOf(name) {
+  const s = (levels[name] && levels[name].stats) || {};
+  return Object.fromEntries(KINDS.map((k) => [k, s[k] || 0]));
+}
 function saveLevels() {
   const names = Object.keys(levels);
   if (names.length > 5000)
@@ -241,10 +253,10 @@ function scoreRound(name, n, taps, steps) {
   if (!n) return Promise.resolve(null);
   return worldReplayLater(name, n, taps, steps).then((run) => {
     if (!run || run.error || run.sim !== SIMV) return null;
-    if (run.pot > levelOf(name)) {
-      levels[name] = { level: run.pot, t: Date.now() };
-      saveLevels();
-    }
+    const stats = statsOf(name);
+    for (const k of KINDS) stats[k] += run.stats[k] || 0;
+    levels[name] = { level: Math.max(run.pot, levelOf(name)), t: Date.now(), stats };
+    saveLevels();
     const room = rooms.get(name);
     if (room) cast(room, { t: "lv", n: levelOf(name) });
     return run;
@@ -461,14 +473,21 @@ const server = http.createServer((req, res) => {
   }
   if (req.method === "POST" && url.pathname === "/api/score")
     return submit(req, res);
-  // The worlds with moths in them now, busiest first, for a player with no address bar.
-  if (req.method === "GET" && url.pathname === "/api/worlds")
+  // The worlds with moths in them now, busiest first, then the rest by level, for a player with
+  // no address bar. A lock shows; its PIN never does.
+  if (req.method === "GET" && url.pathname === "/api/worlds") {
+    const names = [...new Set([...rooms.keys(), ...Object.keys(levels)])];
     return send(res, 200, {
-      worlds: [...rooms.values()]
-        .map((r) => ({ name: r.name, here: r.peers.size, run: r.state !== "open", level: levelOf(r.name) }))
-        .sort((a, b) => b.here - a.here || (a.name < b.name ? -1 : 1))
-        .slice(0, 8),
+      worlds: names
+        .map((name) => {
+          const r = rooms.get(name);
+          return { name, here: r ? r.peers.size : 0, run: !!r && r.state !== "open", level: levelOf(name), locked: !!(r && r.pin), stats: statsOf(name) };
+        })
+        .sort((a, b) => b.here - a.here || b.level - a.level || (a.name < b.name ? -1 : 1))
+        .slice(0, 48),
+      seats: SEATS,
     });
+  }
   if (req.method === "POST" && url.pathname === "/api/blazium/admit") return bzAdmit(req, res);
   if (req.method === "GET" && url.pathname === "/healthz")
     return send(res, 200, "ok", "text/plain");
@@ -651,6 +670,19 @@ function onWorldMsg(room, peer, m) {
     room.names.set(peer.tab, n);
     return cast(room, { t: "names", r: room.r, names: room.seats.map((t) => room.names.get(t) || "") });
   }
+  // Any moth here may lock the world. It gets a PIN to share; only it may unlock. The lock lives
+  // with the room, so it goes when the last moth leaves.
+  if (m.t === "lock" && !room.pin) {
+    room.pin = String(crypto.randomInt(10000)).padStart(4, "0");
+    room.locker = peer.tab;
+    peer.send({ t: "pin", pin: room.pin });
+    return cast(room, { t: "lock", on: true });
+  }
+  if (m.t === "unlock" && room.pin && room.locker === peer.tab) {
+    room.pin = "";
+    room.locker = "";
+    return cast(room, { t: "lock", on: false });
+  }
   if (m.t === "done" && m.r === room.r && room.state !== "open" && typeof m.h === "string") {
     room.done.set(peer.tab, m.h.slice(0, 16));
     return checkEnd(room);
@@ -684,8 +716,19 @@ function joinWorld(req, sock, head) {
       `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
   );
   let room = rooms.get(name);
+  // A locked world lets in only those with its PIN. The socket opens, then closes with the reason.
+  if (room && room.pin) {
+    const pin = url.searchParams.get("pin") || "",
+      why = limited("pin:" + ip) ? "slow down" : pin === room.pin ? "" : pin ? "wrong pin" : "locked";
+    if (why) {
+      const p = Buffer.concat([Buffer.alloc(2), Buffer.from(why)]);
+      p.writeUInt16BE(why === "slow down" ? 4029 : 4003, 0);
+      sock.end(Buffer.concat([Buffer.from([0x88, p.length]), p]));
+      return;
+    }
+  }
   if (!room) {
-    room = { name, peers: new Set(), state: "open", r: 0, t0: 0, seats: [], taps: [], done: new Map(), names: new Map() };
+    room = { name, peers: new Set(), state: "open", r: 0, t0: 0, seats: [], taps: [], done: new Map(), names: new Map(), pin: "", locker: "" };
     rooms.set(name, room);
   }
   perIp.set(ip, (perIp.get(ip) || 0) + 1);
@@ -713,10 +756,11 @@ function joinWorld(req, sock, head) {
   } else if (room.state !== "open") peer.send(roundMsg(room, peer));
   cast(room, { t: "here", n: room.peers.size });
   peer.send({ t: "lv", n: levelOf(name) });
+  if (room.pin) peer.send(room.locker === tab ? { t: "pin", pin: room.pin } : { t: "lock", on: true });
   if (head && head.length) peer.data(head);
 }
 server.on("upgrade", joinWorld);
 
 if (require.main === module)
   server.listen(PORT, () => console.log("moth on :" + PORT));
-module.exports = { server, replay, nameOf, rooms, worldReplay, levelOf };
+module.exports = { server, replay, nameOf, rooms, worldReplay, levelOf, statsOf };
