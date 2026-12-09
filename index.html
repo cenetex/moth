@@ -1735,6 +1735,28 @@
         if (e.code === "KeyM" && !e.repeat) toggleMusic();
       });
       addEventListener("contextmenu", (e) => e.preventDefault());
+      // The expanded list scrolls by dragging or with the wheel; a tap that did not move picks.
+      addEventListener("pointermove", (e) => {
+        const d = menu.drag;
+        if (!d) return;
+        if (Math.abs(e.clientY - d.y) > 6) d.moved = true;
+        if (d.moved) menu.scroll = Math.max(0, Math.min(menu.max, d.s - (e.clientY - d.y)));
+      });
+      addEventListener("pointerup", (e) => {
+        const d = menu.drag;
+        menu.drag = null;
+        if (d && !d.moved) menuAt(e.clientX, e.clientY);
+      });
+      cv.addEventListener(
+        "wheel",
+        (e) => {
+          const v = menu.view;
+          if (!v || !menuOn()) return;
+          e.preventDefault();
+          menu.scroll = Math.max(0, Math.min(menu.max, menu.scroll + e.deltaY));
+        },
+        { passive: false },
+      );
       cv.addEventListener("pointerdown", (e) => {
         if (e.button) return;
         e.preventDefault();
@@ -1742,6 +1764,9 @@
           cv.focus({ preventScroll: true });
         } catch (x) {}
         if (pad) return padAt(e.clientX, e.clientY);
+        const v = menu.view;
+        if (v && menuOn() && e.clientX >= v[0] && e.clientX < v[2] && e.clientY >= v[1] && e.clientY < v[3])
+          return void (menu.drag = { y: e.clientY, s: menu.scroll, moved: false });
         if (menuAt(e.clientX, e.clientY)) return;
         if (inCorner(e)) return toggleMusic();
         press();
@@ -1924,7 +1949,7 @@
       // Off the sky, the worlds are listed under the title. A tap picks a world and shows what its
       // hole has eaten; a second tap flies in it. A world you are in can be locked; the server gives
       // you a PIN to share.
-      const menu = { rows: null, at: -1e9, page: 0, hits: [], sel: undefined };
+      const menu = { rows: null, at: -1e9, hits: [], sel: undefined, big: false, scroll: 0, max: 0, view: null, drag: null };
       const SEATS = 8;
       const KINDS = [
         ["plain", "#00dcff"],
@@ -2000,8 +2025,8 @@
           head = 26 * u,
           foot = 42 * u,
           bottom = H * 0.95 - 28 * u;
-        let top = H * 0.6;
-        if (w.p.state === "dead") top = Math.max(top, H * 0.22 + 110 * u + w.moths.length * 22 * u);
+        let top = menu.big ? Math.max(8, H * 0.08) : H * 0.6;
+        if (w.p.state === "dead" && !menu.big) top = Math.max(top, H * 0.22 + 110 * u + w.moths.length * 22 * u);
         // On a short screen there are fewer rows, but the buttons stay so a player can always leave.
         const all = bzWorlds(menu.rows || []),
           seen = all.find((x) => x.name === WORLD) || {},
@@ -2010,30 +2035,43 @@
           sel = menuSel(),
           opens = all.some((x) => x.name === sel) || here ? oh : 0;
         // Always room for one row and its open line, so a tapped world can be joined.
-        top = Math.max(8, Math.min(top, bottom - head - foot - (all.length || here ? rh + opens : 0)));
+        top = Math.max(8, Math.min(top, bottom - head - foot - (all.length || here ? rh + opens + (others.length > 1 ? rh : 0) : 0)));
         let slots = Math.max(0, Math.floor((bottom - top - head - foot - opens) / rh));
-        const pin = here && slots > 0;
+        const pin = here && (slots > 0 || menu.big);
         if (pin) slots--;
         let rows = others,
           more = 0;
-        if (others.length > slots) {
-          const per = Math.max(1, slots - 1);
-          if (slots) {
-            if (menu.page >= Math.ceil(others.length / per)) menu.page = 0;
-            rows = others.slice(menu.page * per, menu.page * per + per);
-            more = others.length - rows.length;
-          } else rows = [];
-        } else menu.page = 0;
+        if (!menu.big && others.length > slots) {
+          rows = others.slice(0, Math.max(0, slots - 1));
+          more = others.length - rows.length;
+        }
         const list = (pin ? [here] : []).concat(rows),
           open = list.some((x) => x.name === sel);
-        const h = head + (list.length + (more ? 1 : 0)) * rh + (open ? oh : 0) + foot;
+        // Expanded, the rows scroll in a window between the header and the buttons.
+        const body = list.length * rh + (open ? oh : 0) + (more ? rh : 0),
+          win = menu.big ? Math.max(rh, Math.min(body, bottom - top - head - foot)) : body,
+          h = head + win + foot;
+        menu.max = Math.max(0, body - win);
+        menu.scroll = Math.max(0, Math.min(menu.scroll, menu.max));
+        menu.view = menu.big ? [x0, top + head, x1, top + head + win] : null;
         panel(x0, top, mw, h, 12 * u, "rgba(12,8,24,.92)", "rgba(255,255,255,.08)");
         spaced("0.18em");
         text("WORLDS", x0 + pd, top + 17 * u, 10 * u, "#ffe680", 800, "left");
         spaced("0px");
         const live = all.filter((x) => x.name !== WORLD && x.here > 0).length + (here && here.here > 0 ? 1 : 0);
-        text(menu.rows ? (live ? live + " live" : "") : "…", x1 - pd, top + 17 * u, 10 * u, "rgba(255,255,255,.45)", 600, "right");
-        let y = top + head;
+        text(menu.rows ? (menu.big ? "LESS ˄" : live ? live + " live" : "") : "…", x1 - pd, top + 17 * u, 10 * u, menu.big ? "rgba(255,255,255,.7)" : "rgba(255,255,255,.45)", menu.big ? 700 : 600, "right");
+        if (menu.big) menu.hits.push([x0, top, x1, top + head, () => ((menu.big = false), (menu.scroll = 0))]);
+        let y = top + head - (menu.big ? menu.scroll : 0);
+        const y0 = top + head,
+          y1 = top + head + win,
+          hit = (a, b, c, d, go, name) => {
+            if (d <= y0 || b >= y1) return;
+            menu.hits.push([a, Math.max(b, y0), c, Math.min(d, y1), go, name]);
+          };
+        g.save();
+        g.beginPath();
+        g.rect(x0, y0, mw, win);
+        g.clip();
         const rule = () => {
           g.fillStyle = "rgba(255,255,255,.06)";
           g.fillRect(x0 + pd, y, mw - 2 * pd, 1);
@@ -2081,7 +2119,7 @@
             }
           }
           const pick = () => menuPick(x.name, !mineRow && x.locked);
-          menu.hits.push([x0, y, x1, y + rh, pick, x.name]);
+          hit(x0, y, x1, y + rh, pick, x.name);
           y += rh;
           if (!on) continue;
           // The open line: what this world's hole has eaten, and what a tap does.
@@ -2104,17 +2142,25 @@
           if (right) text(right, x1 - pd, y + 14 * u, 11 * u, n >= SEATS && !mineRow ? "#ff7d9c" : "#ffd23f", 800, "right");
           if (mineRow) {
             const can = net.ws && (!net.locked || net.lockMine);
-            menu.hits.push([x0, y, x1 - pd - rw, y + oh, null]);
-            menu.hits.push([x1 - pd - rw, y, x1, y + oh, can ? () => netSend({ t: net.locked ? "unlock" : "lock" }) : null]);
-          } else menu.hits.push([x0, y, x1, y + oh, pick]);
+            hit(x0, y, x1 - pd - rw, y + oh, null);
+            hit(x1 - pd - rw, y, x1, y + oh, can ? () => netSend({ t: net.locked ? "unlock" : "lock" }) : null);
+          } else hit(x0, y, x1, y + oh, pick);
           y += oh;
         }
         if (more) {
           rule();
           text("+ " + more + " more", tx, y + rh / 2 + 4 * u, 11 * u, "rgba(255,255,255,.5)", 700, "left");
-          menu.hits.push([x0, y, x1, y + rh, () => menu.page++]);
+          hit(x0, y, x1, y + rh, () => ((menu.big = true), (menu.scroll = 0)));
           y += rh;
         }
+        g.restore();
+        // A thin bar shows where the list is scrolled to.
+        if (menu.max > 0) {
+          const bh2 = (win * win) / (win + menu.max);
+          g.fillStyle = "rgba(255,255,255,.18)";
+          g.fillRect(x1 - 4 * u, y0 + (menu.scroll / menu.max) * (win - bh2), 2 * u, bh2);
+        }
+        y = y1;
         // The buttons: a new world, and the daily sky when you are in a world.
         const by = y + 7 * u,
           bh = foot - 14 * u,
@@ -2195,7 +2241,8 @@
       // Moves this page into another world, or back to the daily sky, without a reload.
       function enterWorld(name, pin = "") {
         pad = null;
-        menu.page = 0;
+        menu.big = false;
+        menu.scroll = 0;
         menu.sel = undefined;
         menu.at = -1e9;
         name = String(name).toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 24);
