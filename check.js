@@ -7,7 +7,7 @@ const path = require("path");
 const vm = require("vm");
 process.env.MOTH_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "moth-"));
 process.env.MOTH_COUNT_MS = "300";
-const { server, replay, nameOf } = require("./server.js");
+const { server, replay, nameOf, rooms, worldReplay, levelOf } = require("./server.js");
 const SIMV = replay(new Date().toISOString().slice(0, 10), [0]).sim;
 
 const day = new Date().toISOString().slice(0, 10);
@@ -78,6 +78,43 @@ function share(gap) {
   )(day, gap);
 }
 
+// Two moths in a world share one score with the hole: every bounce pays the same rising toll,
+// and a moth dies when the shared score cannot pay. A swallowed moth leaves a revive in the sky.
+function sharedPot() {
+  return vm.runInContext(
+    `(function () {
+    net.n = 2; net.r = 1; reset();
+    const [a, b] = w.moths, out = {};
+    out.one = a.pot === b.pot;
+    const p = a.pot;
+    p.score = p.peak = 5;
+    // Put a moth in flight just inside the hole's edge, so it bounces or is swallowed this step.
+    const drop = (m) => { m.node = null; m.from = null; m.left = true; m.fly = 0; m.x = 0; m.y = -(w.hz + 3); m.vx = 0; m.vy = 0; step(); };
+    drop(a);
+    out.a = [p.score, p.bounceN, a.state];
+    drop(b);
+    out.b = [p.score, p.bounceN, b.state];
+    drop(a);
+    out.dead = [a.state, b.state, p.score];
+    const rev = () => w.nodes.filter((n) => n.rev);
+    out.rev = rev().map((n) => n.rev);
+    const first = rev()[0];
+    // The other moth flies into the revive and catches it.
+    b.node = null; b.from = null; b.left = true; b.fly = 0; b.x = first.x; b.y = first.y + 1; b.vx = 0; b.vy = 1;
+    step();
+    out.back = [a.state, a.node === first, b.node === first, a.combo, rev().length];
+    // Swallowed again, and a new revive comes.
+    p.score = 0;
+    drop(a);
+    out.again = [a.state, rev().length, rev()[0] !== first, rev()[0] && rev()[0].rev];
+    const k = copyWorld(w);
+    out.copy = k.moths[0].pot === k.moths[1].pot && k.moths[0].pot !== p;
+    return JSON.stringify(out);
+  })()`,
+    game("?world=pot"),
+  );
+}
+
 // Three moths in a world. Moth 0 plays a simple bot; the others tap now and then.
 // Returns the taps it made and how the round ended.
 const WORLD_BOT = `
@@ -97,7 +134,8 @@ function worldRound(late, taps) {
     const made = [], lows = [];
     // Late taps arrive this many steps after their step, then the sky goes back for them.
     const due = [];
-    for (let s = 0; s < 60 * 120 && !w.moths.every(m => m.state === "dead"); s++) {
+    // Late taps still on their way keep the round going: they can change how it ended.
+    for (let s = 0; s < 60 * 120 && (due.length || !w.moths.every(m => m.state === "dead")); s++) {
       if (taps) {
         for (const [ts, i] of taps) if (ts === s) { if (late && i) due.push([ts, i, s + late]); else addIn(ts, i); }
         for (let k = due.length - 1; k >= 0; k--) if (due[k][2] === s) { addIn(due[k][0], due[k][1]); rewind(due[k][0]); due.splice(k, 1); }
@@ -108,7 +146,7 @@ function worldRound(late, taps) {
       netStep();
       if (s === 300) lows.push(w.moths.indexOf(lead()), w.moths.map(m => m.state === "play" ? far(m.x, m.y) : 1e9).join(), w.front, Math.max(...w.moths.filter(m => m.state === "play").map(m => far(m.x, m.y))));
     }
-    return { made, lows, hash: worldHash(), scores: w.moths.map(m => m.score), steps: w.stepN };
+    return { made, lows, hash: worldHash(), scores: w.moths.map(m => m.pot.score), steps: w.stepN, revN: w.revN };
   })`,
     game("?world=check"),
   )(late, taps);
@@ -136,7 +174,7 @@ function play(aim, roll = 0) {
       }
       step();
     }
-    const run = { taps: w.p.taps.slice(), score: w.p.score, lights: w.p.hops, dead: w.p.state === 'dead' };
+    const run = { taps: w.p.taps.slice(), score: w.p.pot.score, lights: w.p.hops, dead: w.p.state === 'dead' };
     run.ghost = JSON.stringify([flown.xy.slice(0, 600), flown.xy.length]);
     ghostCache.clear();
     reset();
@@ -179,6 +217,20 @@ const post = (port, body) =>
   assert(soon[0][0] === 1.3 && soon[0][1] > 1 && soon[0][1] < 1.3, "a late moth gets less: " + soon[0]);
   assert.strictEqual(JSON.stringify(late[0]), "[1.3,1]", "a very late moth gets nothing");
 
+  // The score belongs to the hole in a world: bounces cost all moths 1, then 3, then 5.
+  {
+    const r = JSON.parse(sharedPot());
+    assert.strictEqual(r.one, true, "moths in a world share one pot");
+    assert.deepStrictEqual(r.a, [4, 1, "play"], "the first bounce costs 1 from the shared score");
+    assert.deepStrictEqual(r.b, [1, 2, "play"], "the other moth's bounce costs 3, from the same score");
+    assert.deepStrictEqual(r.dead, ["dead", "play", 1], "a moth dies when the shared score cannot pay 5, and the score stays while a moth flies");
+    assert.deepStrictEqual(r.rev, [1], "a swallowed moth leaves one revive");
+    assert.deepStrictEqual(r.back, ["play", true, true, 0, 0], "catching it brings the moth back on the same star, with no combo");
+    assert.strictEqual(r.again[0], "dead");
+    assert.deepStrictEqual([r.again[1], r.again[2], r.again[3]], [1, true, 1], "swallowed again, a new revive comes");
+    assert.strictEqual(r.copy, true, "a copied world keeps one shared pot of its own");
+  }
+
   // In a world the sky follows the lowest moth still playing, and new stars come out ahead of the highest.
   const ontime = worldRound(0, null);
   assert(ontime.made.filter((t) => t[1] === 0).length > 5, "the world bot must play");
@@ -186,12 +238,13 @@ const post = (port, body) =>
   const d = dists.split(",").map(Number);
   assert.strictEqual(low, d.indexOf(Math.min(...d)), "the sky follows the lowest moth");
   assert(front > top + 700, "stars come out ahead of the highest moth");
+  assert(ontime.revN > 0, "the world round must see a revive caught");
   // Taps from other moths that arrive late, within the copies kept or long after, end the same way.
   for (const late of [7, 400]) {
     const r = worldRound(late, ontime.made);
     assert.strictEqual(
-      JSON.stringify([r.hash, r.scores]),
-      JSON.stringify([ontime.hash, ontime.scores]),
+      JSON.stringify([r.hash, r.scores, r.revN]),
+      JSON.stringify([ontime.hash, ontime.scores, ontime.revN]),
       "late taps " + late + " steps late must end the same",
     );
   }
@@ -237,11 +290,21 @@ const post = (port, body) =>
     // Each screen plays its own moth with the bot, frame by frame, until the round ends.
     const tick = (c) =>
       run(c, `(function(){ ${WORLD_BOT} if (net.phase === "run" && mine() && mine().hops < 8 && bot(mine(), 0.99)) netPress(); netFrame(0); return net.phase; })()`);
-    await until(() => [tick(a), tick(b)].join() === "open,open", 60000, "round end " + run(a, "JSON.stringify([w.stepN, w.moths.map(m => [m.state, m.hops, m.score])])"));
-    const ends = [a, b].map((c) => run(c, "JSON.stringify([net.agree, net.hash, w.moths.map(m => m.score)])"));
+    await until(() => [tick(a), tick(b)].join() === "open,open", 60000, "round end " + run(a, "JSON.stringify([w.stepN, w.moths.map(m => [m.state, m.hops, m.pot.score])])"));
+    const ends = [a, b].map((c) => run(c, "JSON.stringify([net.agree, net.hash, w.moths.map(m => m.pot.score)])"));
     assert.strictEqual(ends[0], ends[1], "both screens end the same");
     assert.strictEqual(JSON.parse(ends[0])[0], true, "the server sees the screens agree");
-    console.log("world pair", ends[0], "late test", ontime.scores, ontime.steps);
+    console.log("world pair", ends[0], "late test", ontime.scores, ontime.steps, "revives", ontime.revN);
+    // The world's level is the round's shared score, played again by the server from its own taps.
+    const room = rooms.get("pair"), pot = run(a, "w.moths[0].pot.peak");
+    const again = worldReplay("pair", 2, room.taps, 1e5);
+    assert.strictEqual(again.pot, pot, "the server plays the round to the same score");
+    assert.strictEqual(again.hash, JSON.parse(ends[0])[1], "the server ends the round the same as the screens");
+    await room.scored;
+    assert.strictEqual(levelOf("pair"), pot, "the world's level is its best round");
+    await until(() => run(a, "net.lv") === pot, 3000, "level sent");
+    const listed = await fetch(`http://127.0.0.1:${port}/api/worlds`).then((r) => r.json());
+    assert.strictEqual(listed.worlds[0].level, pot, "the world list gives the level");
     for (const c of [a, b]) run(c, "net.ws.onclose = null; net.ws.close()");
   }
   const idA = "A".repeat(24),
