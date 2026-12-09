@@ -1825,7 +1825,7 @@
       // A player with no address bar (Blazium) picks a world here: the live ones, a new one, or alone.
       const PICK = typeof window !== "undefined" && !!(window.Blazium || (typeof location !== "undefined" && /[?&]worlds\b/.test(location.search)));
       let pick = null;
-      const inPickCorner = (e) => PICK && w.p.state !== "play" && e.clientX > W - 96 && e.clientY < 56;
+      const inPickCorner = (e) => PICK && w.p.state !== "play" && e.clientX >= 56 && e.clientX < 140 && e.clientY < 56;
       function openPick() {
         pick = { rows: null, hits: [] };
         const p = pick;
@@ -3328,7 +3328,7 @@ void main(){
         if (w.p.state === "dead") drawResults(cx, u);
         if (w.p.state !== "play") drawNote();
         if (WORLD) drawWorld(u);
-        if (PICK && w.p.state !== "play" && !pick) text("WORLDS", W - 16, 38, 12, "rgba(255,255,255,.6)", 700, "right");
+        if (PICK && w.p.state !== "play" && !pick) text("WORLDS", 56, 38, 12, "rgba(255,255,255,.6)", 700, "left");
         if (pick) drawPick(u);
       }
 
