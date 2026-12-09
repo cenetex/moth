@@ -362,6 +362,65 @@ function submit(req, res) {
   });
 }
 
+// ---- Blazium lobby admit (remove when api.blazium.online lets the play frame in itself) ----
+// Blazium's lobby API only answers blazium.games, not the game's play frame. So the frame asks here,
+// with the player's own short "lobby" token, and gets back only the ticket. The token is checked to be
+// a lobby token for Moth, passed on once, and never logged, kept or sent back.
+const bzApi = () => process.env.BLAZIUM_API || "https://api.blazium.online/api/v1",
+  BZ_GAME = process.env.BLAZIUM_GAME_UID || "8e4a77a7-0bad-4fef-934c-633a855d296d",
+  BZ_LOBBY = /^[A-Za-z0-9_-]{1,64}$/;
+function bzClaims(auth) {
+  const m = /^Bearer ([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(auth || "");
+  if (!m || auth.length > 4096) return null;
+  try {
+    const c = JSON.parse(Buffer.from(m[2], "base64url").toString("utf8"));
+    if (c.aud !== "blazium.games/scoped/lobby" || c.game_uid !== BZ_GAME) return null;
+    if (typeof c.exp !== "number" || c.exp * 1000 < Date.now()) return null;
+    return c;
+  } catch (e) {
+    return null;
+  }
+}
+function bzAdmit(req, res) {
+  const ip = req.headers["fly-client-ip"] || req.socket.remoteAddress || "";
+  if (limited("bz:" + ip)) return send(res, 429, { error: "slow down" });
+  const auth = req.headers.authorization || "";
+  if (!bzClaims(auth)) return send(res, 401, { error: "not a Moth lobby token" });
+  let raw = "";
+  req.on("data", (c) => {
+    raw += c;
+    if (raw.length > 1024) req.destroy();
+  });
+  req.on("end", async () => {
+    let m;
+    try {
+      m = JSON.parse(raw || "{}");
+    } catch (e) {
+      return send(res, 400, { error: "bad json" });
+    }
+    const lobby = typeof m.lobby_id === "string" ? m.lobby_id : "";
+    if (lobby && !BZ_LOBBY.test(lobby)) return send(res, 400, { error: "bad lobby" });
+    const create = m.op === "create",
+      body = create ? { game_uid: BZ_GAME, lobby_type: "relay" } : { game_uid: BZ_GAME, ...(lobby ? { lobby_id: lobby } : {}) },
+      url = bzApi() + (create ? "/private/lobbies" : "/private/lobbies/" + BZ_GAME + "/join");
+    try {
+      const r = await fetch(url, {
+        method: "POST",
+        headers: { authorization: auth, "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(8000),
+      });
+      const b = await r.json().catch(() => null),
+        d = (b && typeof b.data === "object" && b.data) || b || {};
+      if (!r.ok || typeof d.ticket !== "string")
+        return send(res, r.ok ? 502 : r.status, { error: String((b && b.error && b.error.message) || "admit refused").slice(0, 120) });
+      send(res, 200, { ticket: d.ticket });
+    } catch (e) {
+      send(res, 502, { error: "blazium unreachable" });
+    }
+  });
+}
+
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   if (req.method === "OPTIONS") return send(res, 204, "");
@@ -402,6 +461,15 @@ const server = http.createServer((req, res) => {
         .sort((a, b) => b.here - a.here || (a.name < b.name ? -1 : 1))
         .slice(0, 8),
     });
+  if (req.method === "OPTIONS" && url.pathname === "/api/blazium/admit") {
+    res.writeHead(204, {
+      "access-control-allow-origin": "*",
+      "access-control-allow-headers": "content-type, authorization",
+      "access-control-allow-methods": "POST",
+    });
+    return res.end();
+  }
+  if (req.method === "POST" && url.pathname === "/api/blazium/admit") return bzAdmit(req, res);
   if (req.method === "GET" && url.pathname === "/healthz")
     return send(res, 200, "ok", "text/plain");
   send(res, 404, { error: "not found" });
@@ -575,6 +643,13 @@ function onWorldMsg(room, peer, m) {
     const s = Math.max(0, now - WINDOW, Math.min(m.s, now + 2));
     room.taps.push([s, i]);
     return cast(room, { t: "tap", r: room.r, s, i, q: Number.isInteger(m.q) ? m.q : 0 });
+  }
+  // A Blazium player names its moth with its Blazium name, once it is in the lobby.
+  if (m.t === "name" && typeof m.n === "string") {
+    const n = m.n.replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 24);
+    if (!n || room.names.size >= 64) return;
+    room.names.set(peer.tab, n);
+    return cast(room, { t: "names", r: room.r, names: room.seats.map((t) => room.names.get(t) || "") });
   }
   if (m.t === "done" && m.r === room.r && room.state !== "open" && typeof m.h === "string") {
     room.done.set(peer.tab, m.h.slice(0, 16));

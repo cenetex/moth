@@ -1877,6 +1877,8 @@
           for (const [s, i] of o.taps) addIn(s, i);
           reset();
           w.p = viewMoth();
+        } else if (o.t === "names" && o.r === net.r && Array.isArray(o.names)) {
+          net.names = o.names.map((x) => String(x).slice(0, 32));
         } else if (o.t === "tap" && o.r === net.r) {
           let from = o.s;
           if (o.i === net.me && net.pend.has(o.q)) {
@@ -1902,6 +1904,7 @@
       function openPick() {
         pick = { rows: null, hits: [] };
         const p = pick;
+        bzList();
         if (!API) return (p.rows = []);
         fetch(API + "/worlds")
           .then((r) => r.json())
@@ -1928,7 +1931,7 @@
         text("WORLDS", cx, y, 22 * u, "#ffe680", 800);
         spaced("0px");
         y += 22 * u;
-        const rows = (pick.rows || [])
+        const rows = bzWorlds(pick.rows || [])
           .filter((x) => x.name !== WORLD)
           .slice(0, 6)
           .map((x) => [
@@ -1972,7 +1975,180 @@
           window.mothNet = net;
           netConnect();
         } else loadBoard();
+        bzSync();
       }
+
+      // ---- Blazium lobby (remove this block when api.blazium.online lets the play frame in itself) ----
+      // On Blazium a world is also a relay lobby, "moth:<world>": it says who is there and their Blazium
+      // names. The moths still fly over the Fly room. The lobby API refuses the play frame, so our server
+      // asks it for the ticket (/api/blazium/admit). Anything that fails leaves the game as it was.
+      const bz = { on: false, game: "", url: "", max: 4, ws: null, me: "", sub: "", lobby: "", name: "", lobbies: [], peers: [], want: null, id: 1, wait: new Map() };
+      const bzLobbyName = (world) => "moth:" + world;
+      const bzPeerId = (p) => String((p && (p.peer_id || p.user_id || p.id)) || "");
+      const bzPeerName = (p) => String((p && (p.display_name || p.displayName || p.username || p.name)) || "").slice(0, 24);
+      function bzCall(m) {
+        return new Promise((r) => {
+          setTimeout(() => r({}), 8000);
+          try {
+            window.Blazium.godotCall(m, "", (x) => {
+              try {
+                r(typeof x === "string" ? JSON.parse(x) : x || {});
+              } catch (e) {
+                r({});
+              }
+            });
+          } catch (e) {
+            r({});
+          }
+        });
+      }
+      // A fresh lobby token goes to our server once, for a ticket. It is not kept here.
+      async function bzTicket(op, lobbyId) {
+        const t = await bzCall("lobby.token");
+        const tok = t && t.ok && t.data && t.data.token;
+        if (typeof tok !== "string") return "";
+        try {
+          bz.sub = String(JSON.parse(atob(tok.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sub || "");
+        } catch (e) {}
+        const r = await fetch(API + "/blazium/admit", {
+          method: "POST",
+          headers: { authorization: "Bearer " + tok, "content-type": "application/json" },
+          body: JSON.stringify(lobbyId ? { op, lobby_id: lobbyId } : { op }),
+        });
+        const b = await r.json().catch(() => ({}));
+        return r.ok && typeof b.ticket === "string" ? b.ticket : "";
+      }
+      function bzSend(op, payload, lobby = "") {
+        const ws = bz.ws;
+        if (!ws || ws.readyState !== 1) return Promise.resolve(null);
+        const id = String(bz.id++),
+          layer = op === "chat_lobby" ? "chat" : "data";
+        ws.send(JSON.stringify({ v: 1, id, ts: Date.now(), layer, op, lobby, payload }));
+        return new Promise((r) => {
+          bz.wait.set(id, r);
+          setTimeout(() => bz.wait.delete(id) && r(null), 8000);
+        });
+      }
+      // Opens a lobby socket with a ticket; resolves true once the server accepts it.
+      function bzOpen(ticket) {
+        bzClose();
+        return new Promise((done) => {
+          let ws;
+          try {
+            ws = bz.ws = new WebSocket(bz.url);
+          } catch (e) {
+            return done(false);
+          }
+          setTimeout(() => done(false), 8000);
+          ws.onopen = () => ws.send(JSON.stringify({ v: 1, id: "auth", ts: Date.now(), layer: "data", op: "auth", lobby: "", payload: { ticket, user_id: bz.sub, game_uid: bz.game } }));
+          ws.onclose = () => {
+            if (bz.ws === ws) bzClose();
+            done(false);
+          };
+          ws.onmessage = (e) => {
+            let m;
+            try {
+              m = JSON.parse(e.data);
+            } catch (x) {
+              return;
+            }
+            if (!m || typeof m !== "object") return;
+            const p = m.payload && typeof m.payload === "object" ? m.payload : {};
+            if (m.op === "authorized" || p.op === "authorized" || (m.id === "auth" && m.ok)) {
+              bz.me = String(p.user_id || bz.sub);
+              return done(true);
+            }
+            if (m.id === "auth" && m.ok === false) return done(false);
+            if (m.id && bz.wait.has(String(m.id))) {
+              const r = bz.wait.get(String(m.id));
+              bz.wait.delete(String(m.id));
+              return r(m);
+            }
+            if (Array.isArray(p.peers)) bz.peers = p.peers;
+            else if (m.op === "peer_joined" && !bz.peers.some((x) => bzPeerId(x) === String(p.peer_id))) bz.peers.push(p);
+            else if (m.op === "peer_left") bz.peers = bz.peers.filter((x) => bzPeerId(x) !== String(p.peer_id));
+            bzNames();
+          };
+        });
+      }
+      function bzClose() {
+        const ws = bz.ws;
+        bz.ws = null;
+        bz.lobby = "";
+        bz.peers = [];
+        if (!ws) return;
+        ws.onclose = ws.onmessage = null;
+        try {
+          if (ws.readyState === 1) ws.send(JSON.stringify({ v: 1, id: "bye", ts: Date.now(), layer: "data", op: "leave_lobby", lobby: "", payload: {} }));
+          ws.close();
+        } catch (e) {}
+      }
+      // Your Blazium name, once the lobby shows it, names your moth in the Fly room too.
+      function bzNames() {
+        const me = bz.peers.find((p) => bzPeerId(p) && (bzPeerId(p) === bz.me || bzPeerId(p) === bz.sub));
+        const n = bzPeerName(me);
+        if (n && n !== bz.name) {
+          bz.name = n;
+          netSend({ t: "name", n });
+        }
+      }
+      async function bzList() {
+        if (!bz.ws) return;
+        const l = await bzSend("list_lobbies", {});
+        const rows = l && l.ok && l.payload && l.payload.lobbies;
+        if (Array.isArray(rows)) bz.lobbies = rows.filter((x) => x && typeof x.name === "string");
+      }
+      // The picker shows Fly worlds and Moth lobbies together.
+      function bzWorlds(rows) {
+        const out = rows.slice();
+        for (const l of bz.lobbies) {
+          if (!l.name.startsWith("moth:")) continue;
+          const name = l.name.slice(5).toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 24);
+          if (name && !out.some((x) => x.name === name)) out.push({ name, here: +l.current_players || 0, run: false });
+        }
+        return out;
+      }
+      // Lists the lobbies, then sits in this world's lobby: joins it, or makes it. Full is fine.
+      async function bzSync() {
+        if (!bz.on) return;
+        const world = WORLD;
+        bz.want = world;
+        try {
+          bzClose();
+          const t = await bzTicket("join");
+          if (bz.want !== world || !t || !(await bzOpen(t))) return;
+          await bzList();
+          if (!world || bz.want !== world) return;
+          const row = bz.lobbies.find((x) => x.name === bzLobbyName(world));
+          if (row && +row.current_players >= +row.max_players) return;
+          const t2 = await bzTicket(row ? "join" : "create", row ? String(row.id) : "");
+          if (bz.want !== world || !t2 || !(await bzOpen(t2))) return;
+          const r = row
+            ? await bzSend("join_lobby", { lobby_id: String(row.id), game_uid: bz.game })
+            : await bzSend("create_lobby", { lobby_type: "relay", game_uid: bz.game, name: bzLobbyName(world), max_players: bz.max });
+          if (!r || !r.ok || bz.want !== world) return;
+          const p = r.payload || {};
+          bz.lobby = String(p.lobby_id || (row && row.id) || "");
+          if (Array.isArray(p.peers)) bz.peers = p.peers;
+          bzNames();
+          window.mothLobby = bz;
+        } catch (e) {}
+      }
+      async function bzStart() {
+        if (typeof window === "undefined" || !window.Blazium || !API || typeof WebSocket === "undefined") return;
+        try {
+          const c = await bzCall("lobby.config");
+          if (!c || !c.ok || !c.data || !c.data.enabled) return;
+          bz.game = String(JSON.parse(window.Blazium.getInitDataJson()).game.uid || "");
+          bz.url = String(c.data.url || "wss://lobby.blazium.online/");
+          bz.max = Math.min(+c.data.max_players || 4, 4);
+          if (!bz.game) return;
+          bz.on = true;
+          addEventListener("pagehide", bzClose);
+          bzSync();
+        } catch (e) {}
+      }
+      // ---- end of the Blazium lobby block ----
       function netConnect() {
         if (!WORLD || !API || typeof WebSocket === "undefined") {
           net.msg = WORLD ? "no server" : "";
@@ -1996,6 +2172,7 @@
           timer = 0;
         ws.onopen = () => {
           net.msg = "";
+          if (bz.name) netSend({ t: "name", n: bz.name });
           const ping = () => {
             if (net.ws !== ws) return;
             netSend({ t: "ping", c: performance.now() });
@@ -3870,6 +4047,7 @@ void main(){
       reset();
       loadBoard();
       netConnect();
+      bzStart();
       if (WORLD) window.mothNet = net;
       try {
         cv.focus({ preventScroll: true });
