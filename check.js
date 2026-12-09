@@ -59,11 +59,13 @@ function ember() {
     w.p.state = "play";
     const n = w.nodes.find((k) => k !== w.p.node && !k.rev);
     n.type = "fade"; n.fade = 1;
-    w.p.node = n; w.p.rad = n.ot; w.p.ang = 0; w.p.dir = 1;
-    for (let s = 0; s < 20; s++) flyMoth(STEP, false, true);
-    const burnt = n.fade < 1 && !n.gone && w.p.node === n;
+    w.p.node = null; w.p.x = n.x + n.r + 5; w.p.y = n.y;
+    land(n, true, 5, n.r + 5, 0);
+    for (let s = 0; s < 10; s++) step();
     launch();
-    return [burnt, n.fade];
+    const left = n.fade < 1 && !n.gone && !w.p.node;
+    for (let s = 0; s < 60; s++) step();
+    return [left, !!n.gone];
   })()`,
     game(""),
   );
@@ -235,7 +237,7 @@ const post = (port, body) =>
   assert.strictEqual(good.ghost, good.rebuilt, "ghosts must match");
 
   // A moth that catches an occupied star knocks the first moth off; a quick tap boosts it.
-  assert.strictEqual(JSON.stringify(ember()), "[true,1]", "an ember stops burning once the moth jumps off");
+  assert.strictEqual(JSON.stringify(ember()), "[true,true]", "a lit ember burns down and blows after the moth jumps off");
   const quick = bump(5), slow = bump(60);
   for (const r of [quick, slow])
     assert.strictEqual(JSON.stringify(r[0]), JSON.stringify(r[1]), "a copied world must bump the same way");
