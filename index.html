@@ -1051,7 +1051,7 @@
         acc = 0;
 
       // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
-      const SIM = 113;
+      const SIM = 114;
       const GHOST_COLS = ["#8fb8ff", "#a99bff", "#9aa6d8", "#c3a8e0"];
       let ghosting = false,
         ghosts = [],
@@ -1313,6 +1313,8 @@
         w.p.vy = dcos(w.p.ang) * w.p.dir * v;
         w.p.from = w.p.node;
         w.p.node = null;
+        // An ember left alone goes out, so its fuse is whole again for the next moth.
+        if (n && n.type === "fade" && !n.gone && !held(n)) n.fade = 1;
         w.p.comet = w.p.charged ? 2 : 0;
         w.p.charged = 0;
         w.p.fly = 0;

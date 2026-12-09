@@ -52,6 +52,23 @@ function game(search = "", api = "", extra = {}) {
 // Moth 0 sits on a star; moth 1 catches the same star, which knocks moth 0 off. Moth 0 then
 // taps after wait steps. Returns whether it was knocked off, how much faster the tap made it,
 // and the same again from a copied world.
+function ember() {
+  return vm.runInContext(
+    `(function () {
+    reset();
+    w.p.state = "play";
+    const n = w.nodes.find((k) => k !== w.p.node && !k.rev);
+    n.type = "fade"; n.fade = 1;
+    w.p.node = n; w.p.rad = n.ot; w.p.ang = 0; w.p.dir = 1;
+    for (let s = 0; s < 20; s++) flyMoth(STEP, false, true);
+    const burnt = n.fade < 1 && !n.gone && w.p.node === n;
+    launch();
+    return [burnt, n.fade];
+  })()`,
+    game(""),
+  );
+}
+
 function bump(wait) {
   return vm.runInContext(
     `(function (day, wait) {
@@ -218,6 +235,7 @@ const post = (port, body) =>
   assert.strictEqual(good.ghost, good.rebuilt, "ghosts must match");
 
   // A moth that catches an occupied star knocks the first moth off; a quick tap boosts it.
+  assert.strictEqual(JSON.stringify(ember()), "[true,1]", "an ember stops burning once the moth jumps off");
   const quick = bump(5), slow = bump(60);
   for (const r of [quick, slow])
     assert.strictEqual(JSON.stringify(r[0]), JSON.stringify(r[1]), "a copied world must bump the same way");
