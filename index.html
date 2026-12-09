@@ -140,17 +140,6 @@
       };
       // Each other moth has its own colour.
       const mothCol = (i) => `hsl(${(150 + i * 137.5) % 360},90%,70%)`;
-      // A star two moths have shared throws each of them harder: in full for a while after the
-      // first one leaves, then less and less.
-      const SHARE = 1.3,
-        SHARE_FULL = 8,
-        SHARE_FADE = 45;
-      function together(n) {
-        if (!n.met) return 1;
-        const age = n.leftAt < 0 ? 0 : w.stepN - n.leftAt;
-        if (age <= SHARE_FULL) return SHARE;
-        return Math.max(1, SHARE - ((SHARE - 1) * (age - SHARE_FULL)) / SHARE_FADE);
-      }
       // The world: everything the rules read and change, and nothing else. Swap it to
       // run another sky; copy it to go back in time.
       let w = {
@@ -864,8 +853,6 @@
             gone: false,
             o: r,
             ot: r,
-            met: 0,
-            leftAt: -1,
             // A revive: the number of the swallowed moth it brings back, plus one.
             rev: 0,
           },
@@ -1058,7 +1045,7 @@
         acc = 0;
 
       // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
-      const SIM = 112;
+      const SIM = 113;
       const GHOST_COLS = ["#8fb8ff", "#a99bff", "#9aa6d8", "#c3a8e0"];
       let ghosting = false,
         ghosts = [],
@@ -1284,6 +1271,9 @@
           buf: 0,
           flyTap: -99,
           bounceAt: -99,
+          // The step it was knocked off its star, and the step it caught its star.
+          bumpAt: -99,
+          landAt: -99,
           sprung: true,
           signMul: 1,
           signsDone: 0,
@@ -1311,21 +1301,7 @@
 
       function launch() {
         const n = w.p.node;
-        let v = speed() * 2.5;
-        if (n.met) {
-          const k = together(n);
-          if (n.leftAt < 0) n.leftAt = w.stepN;
-          v *= k;
-          if (k > 1.01)
-            pops.push({
-              on: w.p,
-              up: 46,
-              text: "TOGETHER ×" + k.toFixed(2),
-              t: 0,
-              life: 1.2,
-              col: "#fff6d0",
-            });
-        }
+        const v = speed() * 2.5;
         w.p.vx = -dsin(w.p.ang) * w.p.dir * v;
         w.p.vy = dcos(w.p.ang) * w.p.dir * v;
         w.p.from = w.p.node;
@@ -1334,7 +1310,6 @@
         w.p.charged = 0;
         w.p.fly = 0;
         w.p.left = false;
-        if (n.met && !held(n)) n.met = 0;
         beep(240 + speed() * 0.4, 0.06, "triangle", 0.06);
       }
 
@@ -1391,6 +1366,7 @@
       function land(n, perfect, cr, dx, dy) {
         const was = w.p.pot.score;
         w.p.node = n;
+        w.p.landAt = w.stepN;
         w.p.ang = datan2(dy, dx);
         w.p.dir = cr >= 0 ? 1 : -1;
         w.p.rad = Math.sqrt(dx * dx + dy * dy);
@@ -1510,6 +1486,7 @@
           charged: 0,
           combo: 0,
           deadT: 0,
+          landAt: w.stepN,
         });
         m.x = n.x + dcos(m.ang) * m.rad;
         m.y = n.y + dsin(m.ang) * m.rad;
@@ -1714,11 +1691,21 @@
         else {
           w.p.buf = 0.12;
           w.p.flyTap = w.stepN;
-          if (!w.p.sprung && w.stepN - w.p.bounceAt <= SPRING) spring();
+          if (!w.p.sprung && (w.stepN - w.p.bounceAt <= SPRING || w.stepN - w.p.bumpAt <= BUMP_TAP)) spring();
         }
       }
       // How many steps either side of a bounce a tap still counts.
       const SPRING = 10;
+      // How many steps after a moth is knocked off its star a tap still boosts it.
+      const BUMP_TAP = 34;
+      // A moth catches a star another moth is on: the one already there is thrown off.
+      function bump() {
+        launch();
+        w.p.bumpAt = w.stepN;
+        w.p.sprung = false;
+        pops.push({ on: w.p, up: 46, text: "BUMPED", t: 0, life: 1, col: "#fff6d0" });
+        burst(w.p.x, w.p.y, 10, "#fff6d0", 220);
+      }
       function spring() {
         w.p.sprung = true;
         w.p.vx *= 1.35;
@@ -2304,7 +2291,7 @@
           w.p.y = w.p.node.y + dsin(w.p.ang) * w.p.rad;
           const on = w.p.node;
           if (on.type === "fade" && w.p.state === "play") {
-            on.fade -= dt / 3.5;
+            on.fade -= dt / 0.875;
             if (on.fade <= 0) {
               on.gone = true;
               pops.push({
@@ -2540,14 +2527,16 @@
           w.p = m;
           flyMoth(dt, real, m === first);
         }
-        // Moths on one star together: it will throw them harder.
+        // A moth that has just caught a star knocks off any moth that was on it first.
         if (w.moths.length > 1)
           for (const m of w.moths) {
             const n = m.node;
-            if (n && m.state !== "dead" && w.moths.some((k) => k !== m && k.node === n && k.state !== "dead")) {
-              n.met = 1;
-              n.leftAt = -1;
-            }
+            if (!n || m.state === "dead") continue;
+            for (const k of w.moths)
+              if (k.node === n && k.state !== "dead" && k.landAt < m.landAt) {
+                w.p = k;
+                bump();
+              }
           }
         w.p = lead();
         if (w.p.state !== "play") return;
@@ -3235,17 +3224,6 @@ void main(){
             g.lineWidth = 1 + 3 * pk;
             g.beginPath();
             g.arc(n.x, n.y, R + (1 - pk) * (n.r * 0.9 + 22), 0, TAU);
-            g.stroke();
-            g.globalAlpha = 1;
-          }
-          // A star moths have shared glows while it will still throw them harder.
-          if (n.met) {
-            const k = (together(n) - 1) / (SHARE - 1);
-            g.globalAlpha = 0.25 + 0.65 * k;
-            g.strokeStyle = "#fff6d0";
-            g.lineWidth = 1.5 + 2.5 * k;
-            g.beginPath();
-            g.arc(n.x, n.y, R + 6 + 10 * k, 0, TAU);
             g.stroke();
             g.globalAlpha = 1;
           }

@@ -49,36 +49,42 @@ function game(search = "", api = "", extra = {}) {
   return ctx;
 }
 
-// Two moths start on one star. The second leaves gap steps after the first. Returns how much
-// harder each was thrown than a moth alone, and the same again from a copied world.
-function share(gap) {
+// Moth 0 sits on a star; moth 1 catches the same star, which knocks moth 0 off. Moth 0 then
+// taps after wait steps. Returns whether it was knocked off, how much faster the tap made it,
+// and the same again from a copied world.
+function bump(wait) {
   return vm.runInContext(
-    `(function (day, gap) {
+    `(function (day, wait) {
     DAY = day; net.n = 2; net.r = 1; reset();
     if (w.moths.length !== 2) throw new Error("a world round of two must give two moths");
     step(); step();
     const keep = copyWorld(w);
-    const fly = () => {
-      const k = [];
-      const base = speed() * 2.5;
+    const go = () => {
+      const [a, b] = w.moths;
+      const n = w.nodes.find((k) => k !== a.node && !k.rev && k.type === "plain");
+      a.node = n; a.landAt = w.stepN; a.rad = n.ot; a.ang = 0; a.dir = 1;
+      step();
+      w.p = b;
+      b.node = null;
+      b.x = n.x + n.r + 5; b.y = n.y;
+      land(n, true, 5, n.r + 5, 0);
+      w.p = lead();
+      step();
+      const off = !a.node && b.node === n;
+      const v0 = Math.hypot(a.vx, a.vy);
+      for (let s = 0; s < wait; s++) step();
+      const v1 = Math.hypot(a.vx, a.vy);
       tap(0);
-      k.push(Math.hypot(w.moths[0].vx, w.moths[0].vy) / base);
-      for (let s = 0; s < gap; s++) step();
-      w.p = w.moths[1];
-      const b = speed() * 2.5;
-      tap(1);
-      k.push(Math.hypot(w.moths[1].vx, w.moths[1].vy) / b);
-      return k.map((v) => +v.toFixed(4));
+      return [off, +(Math.hypot(a.vx, a.vy) / v1).toFixed(4), v0 > 0];
     };
-    const a = fly();
+    const r = go();
     w = keep;
-    return [a, fly()];
+    return [r, go()];
   })`,
     game("?world=test"),
-  )(day, gap);
+  )(day, wait);
 }
 
-// Two moths in a world share one score with the hole: every bounce pays the same rising toll,
 // and a moth dies when the shared score cannot pay. A swallowed moth leaves a revive in the sky.
 function sharedPot() {
   return vm.runInContext(
@@ -146,6 +152,8 @@ function worldRound(late, taps) {
       netStep();
       if (s === 300) lows.push(w.moths.indexOf(lead()), w.moths.map(m => m.state === "play" ? far(m.x, m.y) : 1e9).join(), w.front, Math.max(...w.moths.filter(m => m.state === "play").map(m => far(m.x, m.y))));
     }
+    // The round stopped with late taps still on their way: they come in now.
+    for (const [ts, i] of due) { addIn(ts, i); rewind(ts); }
     return { made, lows, hash: worldHash(), scores: w.moths.map(m => m.pot.score), steps: w.stepN, revN: w.revN };
   })`,
     game("?world=check"),
@@ -209,13 +217,12 @@ const post = (port, body) =>
   // A ghost recorded in flight must match the same run worked out from its taps.
   assert.strictEqual(good.ghost, good.rebuilt, "ghosts must match");
 
-  // Two moths on one star: leave together for the whole boost, late for less, very late for none.
-  const now = share(0), soon = share(20), late = share(200);
-  for (const r of [now, soon, late])
-    assert.strictEqual(JSON.stringify(r[0]), JSON.stringify(r[1]), "a copied world must share the same way");
-  assert.strictEqual(JSON.stringify(now[0]), "[1.3,1.3]", "moths that leave together are both thrown harder");
-  assert(soon[0][0] === 1.3 && soon[0][1] > 1 && soon[0][1] < 1.3, "a late moth gets less: " + soon[0]);
-  assert.strictEqual(JSON.stringify(late[0]), "[1.3,1]", "a very late moth gets nothing");
+  // A moth that catches an occupied star knocks the first moth off; a quick tap boosts it.
+  const quick = bump(5), slow = bump(60);
+  for (const r of [quick, slow])
+    assert.strictEqual(JSON.stringify(r[0]), JSON.stringify(r[1]), "a copied world must bump the same way");
+  assert.strictEqual(JSON.stringify(quick[0]), "[true,1.35,true]", "a knocked-off moth that taps quickly gets a boost");
+  assert.strictEqual(JSON.stringify(slow[0]), "[true,1,true]", "a knocked-off moth that taps late gets none");
 
   // The score belongs to the hole in a world: bounces cost all moths 1, then 3, then 5.
   {
