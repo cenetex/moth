@@ -787,6 +787,8 @@
         slow: ["SLOW TIME", "#3dffa8"],
       };
       let picks = [];
+      // Burned-out stars: a flash, a shock ring, and a gas cloud that spreads and fades. Looks only.
+      let novas = [];
       let shX = 0,
         shY = 0;
       // A copy of the world that shares nothing that changes. Stars, holes, the moths and the
@@ -1239,6 +1241,7 @@
         camY = s0.y + 5;
         parts = [];
         pops = [];
+        novas = [];
         trail = [];
         shake = 0;
         newBest = false;
@@ -2452,6 +2455,13 @@
                 col: "#ff5c8a",
               });
               beep(120, 0.25, "triangle", 0.1);
+              if (!ghosting) {
+                novas.push({ x: on.x, y: on.y, r: on.r, t: 0, ph: rand(0, TAU) });
+                burst(on.x, on.y, 40, "#ffd9a8", 420);
+                burst(on.x, on.y, 24, "#b98cff", 260);
+                beep(70, 0.6, "sine", 0.1);
+                shake = Math.max(shake, 10);
+              }
               launch();
             }
           }
@@ -2669,6 +2679,7 @@
           }
           pops = pops.filter((q) => (q.t += dt / (q.life || 1)) < 1);
           picks = picks.filter((k) => (k.t += dt) < 0.9);
+          novas = novas.filter((v) => (v.t += dt) < NOVA_LIFE);
         }
         // The view follows your moth.
         const first = WORLD ? viewMoth() : w.p;
@@ -3566,6 +3577,7 @@ void main(){
 
         drawPicks();
         g.globalCompositeOperation = "lighter";
+        drawNovas();
         g.lineCap = "round";
         for (const q of parts) {
           const k = 1 - q.t / q.life;
@@ -3904,6 +3916,52 @@ void main(){
         }
         g.stroke();
         g.restore();
+      }
+      const NOVA_LIFE = 10;
+      function drawNovas() {
+        for (const v of novas) {
+          const k = v.t / NOVA_LIFE;
+          // The flash: white-hot, gone in a moment.
+          if (v.t < 0.35) {
+            const f = 1 - v.t / 0.35,
+              R = v.r * (1.5 + 3 * (1 - f));
+            const gr = g.createRadialGradient(v.x, v.y, 0, v.x, v.y, R);
+            gr.addColorStop(0, `rgba(255,250,235,${f})`);
+            gr.addColorStop(1, "rgba(255,200,140,0)");
+            g.fillStyle = gr;
+            g.beginPath();
+            g.arc(v.x, v.y, R, 0, TAU);
+            g.fill();
+          }
+          // The shock ring: fast, thin, fading.
+          if (v.t < 0.9) {
+            const f = v.t / 0.9;
+            g.globalAlpha = (1 - f) * 0.8;
+            g.strokeStyle = "#ffe2b8";
+            g.lineWidth = 1 + 3 * (1 - f);
+            g.beginPath();
+            g.arc(v.x, v.y, v.r + 160 * Math.sqrt(f), 0, TAU);
+            g.stroke();
+            g.globalAlpha = 1;
+          }
+          // The cloud: a few soft lobes that spread slowly, then thin out.
+          const a = Math.min(1, v.t / 0.4) * Math.min(1, (1 - k) * 2) * 0.5,
+            R = v.r * (1.4 + 3.2 * Math.sqrt(k));
+          for (let i = 0; i < 4; i++) {
+            const an = v.ph + i * 1.7 + v.t * 0.12,
+              d = R * 0.35 * Math.sqrt(k + 0.1),
+              cx = v.x + Math.cos(an) * d,
+              cy = v.y + Math.sin(an) * d,
+              rr = R * (0.7 + 0.15 * i);
+            const gr = g.createRadialGradient(cx, cy, 0, cx, cy, rr);
+            gr.addColorStop(0, i % 2 ? `rgba(185,140,255,${a})` : `rgba(255,150,170,${a * 0.8})`);
+            gr.addColorStop(1, "rgba(60,30,120,0)");
+            g.fillStyle = gr;
+            g.beginPath();
+            g.arc(cx, cy, rr, 0, TAU);
+            g.fill();
+          }
+        }
       }
       function drawPicks() {
         for (const o of picks) {
