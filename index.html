@@ -2161,11 +2161,10 @@
           g.fillRect(x1 - 4 * u, y0 + (menu.scroll / menu.max) * (win - bh2), 2 * u, bh2);
         }
         y = y1;
-        // The buttons: a new world, and the daily sky when you are in a world.
+        // The button: a new world.
         const by = y + 7 * u,
           bh = foot - 14 * u,
-          gap = 8 * u,
-          bw = WORLD ? (mw - 2 * pd - gap) / 2 : mw - 2 * pd;
+          bw = mw - 2 * pd;
         const button = (bx, label, col, go) => {
           panel(bx, by, bw, bh, 8 * u, "rgba(255,255,255,.05)", "rgba(255,255,255,.1)");
           spaced("0.12em");
@@ -2174,7 +2173,6 @@
           menu.hits.push([bx, by, bx + bw, by + bh, go]);
         };
         button(x0 + pd, "NEW WORLD", "#ffd23f", () => enterWorld(newWorldName()));
-        if (WORLD) button(x0 + pd + bw + gap, "DAILY SKY", "rgba(255,255,255,.7)", () => enterWorld(""));
         menu.hits.push([x0, top, x1, top + h, null]);
       }
       // A tap on the list: true if the list took it.
