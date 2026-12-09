@@ -423,6 +423,14 @@ function bzAdmit(req, res) {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
+  if (req.method === "OPTIONS" && url.pathname === "/api/blazium/admit") {
+    res.writeHead(204, {
+      "access-control-allow-origin": "*",
+      "access-control-allow-headers": "content-type, authorization",
+      "access-control-allow-methods": "POST",
+    });
+    return res.end();
+  }
   if (req.method === "OPTIONS") return send(res, 204, "");
   if (req.method === "GET" && url.pathname === "/") {
     return send(
@@ -461,14 +469,6 @@ const server = http.createServer((req, res) => {
         .sort((a, b) => b.here - a.here || (a.name < b.name ? -1 : 1))
         .slice(0, 8),
     });
-  if (req.method === "OPTIONS" && url.pathname === "/api/blazium/admit") {
-    res.writeHead(204, {
-      "access-control-allow-origin": "*",
-      "access-control-allow-headers": "content-type, authorization",
-      "access-control-allow-methods": "POST",
-    });
-    return res.end();
-  }
   if (req.method === "POST" && url.pathname === "/api/blazium/admit") return bzAdmit(req, res);
   if (req.method === "GET" && url.pathname === "/healthz")
     return send(res, 200, "ok", "text/plain");

@@ -336,6 +336,8 @@ const post = (port, body) =>
         headers: auth ? { authorization: auth, "content-type": "application/json" } : { "content-type": "application/json" },
         body: JSON.stringify(body),
       }).then(async (r) => ({ status: r.status, text: await r.text() }));
+    const pre = await fetch(`http://127.0.0.1:${port}/api/blazium/admit`, { method: "OPTIONS" });
+    assert.match(pre.headers.get("access-control-allow-headers") || "", /authorization/, "the browser may send the token");
     assert.strictEqual((await admit("", { op: "join" })).status, 401, "no token, no ticket");
     const other = jwt({ aud: "blazium.games/scoped/lobby", game_uid: "00000000-0000-0000-0000-000000000000", exp: Date.now() / 1000 + 600 });
     assert.strictEqual((await admit("Bearer " + other, { op: "join" })).status, 401, "another game's token is refused");
