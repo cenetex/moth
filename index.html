@@ -2003,13 +2003,15 @@
         let top = H * 0.6;
         if (w.p.state === "dead") top = Math.max(top, H * 0.22 + 110 * u + w.moths.length * 22 * u);
         // On a short screen there are fewer rows, but the buttons stay so a player can always leave.
-        top = Math.max(8, Math.min(top, bottom - head - foot));
         const all = bzWorlds(menu.rows || []),
           seen = all.find((x) => x.name === WORLD) || {},
           here = WORLD ? { ...seen, name: WORLD, here: net.here, level: Math.max(net.lv || 0, seen.level || 0), locked: net.locked } : null,
           others = all.filter((x) => x.name !== WORLD),
-          sel = menuSel();
-        let slots = Math.max(0, Math.floor((bottom - top - head - foot - (all.some((x) => x.name === sel) || here ? oh : 0)) / rh));
+          sel = menuSel(),
+          opens = all.some((x) => x.name === sel) || here ? oh : 0;
+        // Always room for one row and its open line, so a tapped world can be joined.
+        top = Math.max(8, Math.min(top, bottom - head - foot - (all.length || here ? rh + opens : 0)));
+        let slots = Math.max(0, Math.floor((bottom - top - head - foot - opens) / rh));
         const pin = here && slots > 0;
         if (pin) slots--;
         let rows = others,
