@@ -1702,6 +1702,21 @@
         } else if (hops >= signAt && p.node) addSign();
       }
 
+      // Scores are shown in Roman numerals. Nothing is N, for nulla.
+      function roman(n) {
+        n = Math.round(n);
+        if (n <= 0) return "N";
+        let out = "";
+        for (const [v, r] of [
+          [1000, "M"], [900, "CM"], [500, "D"], [400, "CD"], [100, "C"], [90, "XC"],
+          [50, "L"], [40, "XL"], [10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"],
+        ])
+          while (n >= v) {
+            out += r;
+            n -= v;
+          }
+        return out;
+      }
       function text(s, x, y, size, col, weight = 600, align = "center") {
         g.font = `${weight} ${size}px ${FONT}`;
         g.textAlign = align;
@@ -2470,8 +2485,9 @@ void main(){
             const m = g.getTransform(),
               d = Math.hypot(m.a, m.b),
               pull = eOut(seg(q.t * q.life, 0.85, q.life - 0.85)),
+              rn = roman(shown),
               size =
-                Math.min(hz * 0.42, (hz * 1.05) / String(shown).length) *
+                Math.min(hz * 0.42, (hz * 1.05) / rn.length) *
                 grow *
                 (1 + 0.12 * Math.sin(Math.PI * k)) *
                 (1 - pull),
@@ -2485,7 +2501,7 @@ void main(){
             g.globalAlpha = 0.55 * Math.min(1, q.t * 6) * (1 - pull * 0.6);
             g.shadowColor = col;
             g.shadowBlur = 10 * d;
-            text(shown, 0, size * 0.36, size, col, 800);
+            text(rn, 0, size * 0.36, size, col, 800);
             g.globalCompositeOperation = "source-over";
           } else {
             // Text is lifted above its star on screen, whichever way the sky is turned.
@@ -2703,7 +2719,7 @@ void main(){
           g.fillRect(x - 9 * u, y - 1, 18 * u, 2);
         }
         text(
-          past ? sc : goal,
+          roman(past ? sc : goal),
           x + 6 * u,
           y0 - 10 * u,
           15 * u,
@@ -2840,7 +2856,7 @@ void main(){
             "left",
           );
           text(
-            sc,
+            sc === "" ? "" : roman(sc),
             x + w - 16 * u + dx,
             y,
             15 * u,
@@ -2915,11 +2931,13 @@ void main(){
         const done = t > 0.95,
           shown = Math.round(score * eOut(seg(t, 0.15, 0.8))),
           pop = done ? 1 + 0.12 * (1 - seg(t, 0.95, 0.25)) : 1;
+        const rs = roman(shown);
+        g.font = `800 ${84 * u}px ${FONT}`;
         text(
-          shown,
+          rs,
           cx,
           top,
-          84 * u * pop,
+          Math.min(84 * u, (84 * u * W * 0.9) / g.measureText(rs).width) * pop,
           done && newBest ? "#3dffa8" : "#fff",
           800,
         );
@@ -2938,7 +2956,7 @@ void main(){
           );
           if (k > 0.03)
             panel(cx - bw / 2, y - 10 * u, bw * k, 6 * u, 3 * u, "#ffd23f");
-          text(best, cx + bw / 2, y + 14 * u, 13 * u, "#ffd23f", 700, "right");
+          text(roman(best), cx + bw / 2, y + 14 * u, 13 * u, "#ffd23f", 700, "right");
         }
         if (boardMsg) {
           y += 36 * u;
