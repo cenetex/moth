@@ -103,10 +103,40 @@
         return y < 0 ? -r : r;
       }
       const NOTES = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
-      // ?two: two moths in one sky on one screen. The right half or Space is the first,
-      // the left half or A is the second. Two-moth runs are not scored on the board.
-      const TWO = typeof location !== "undefined" && /[?&]two\b/.test(location.search);
-      const TWOCOL = "#7dffb4";
+      // ?world=name: a shared sky. Every moth in that world at the same time flies in it.
+      // World runs are not scored on the board.
+      const WORLD = (() => {
+        const m = typeof location !== "undefined" && /[?&]world=([^&#]*)/.exec(location.search);
+        if (!m) return "";
+        let n = m[1];
+        try {
+          n = decodeURIComponent(n);
+        } catch (e) {}
+        return n.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 24);
+      })();
+      // Being in a world: how many moths, which one is yours (-1 to watch), the round and its taps.
+      const net = {
+        n: 1,
+        me: 0,
+        r: 0,
+        phase: WORLD ? "open" : "",
+        t0: 0,
+        off: 0,
+        rtt: 1e9,
+        q: 0,
+        here: 0,
+        ws: null,
+        pend: new Map(),
+        ins: new Map(),
+        snaps: new Map(),
+        deadAt: -1,
+        sent: false,
+        hash: "",
+        agree: null,
+        msg: "",
+      };
+      // Each other moth has its own colour.
+      const mothCol = (i) => `hsl(${(150 + i * 137.5) % 360},90%,70%)`;
       // A star two moths have shared throws each of them harder: in full for a while after the
       // first one leaves, then less and less.
       const SHARE = 1.3,
@@ -163,7 +193,7 @@
       let best = 0,
         bestEver = 0,
         bestHops = 0,
-        daily = true;
+        daily = !WORLD;
       let DAY = new Date().toISOString().slice(0, 10);
       const store = (k, v) => {
         try {
@@ -725,8 +755,26 @@
       // A star some moth is circling, or has just left.
       const held = (n) => w.moths.some((m) => m.node === n);
       const leaving = (n) => w.moths.some((m) => m.from === n);
-      // The moth the sky follows: the first still playing, or else yours.
-      const lead = () => w.moths.find((m) => m.state === "play") || w.moths[0];
+      // The moth the sky follows: the lowest still playing, nearest the hole, or else the first.
+      const lead = () => {
+        let b = null,
+          bd = 0;
+        for (const m of w.moths)
+          if (m.state === "play") {
+            const d = far(m.x, m.y);
+            if (!b || d < bd) {
+              b = m;
+              bd = d;
+            }
+          }
+        return b || w.moths[0];
+      };
+      // How far out the highest moth still playing is. New stars come out ahead of it.
+      const highest = () => {
+        let d = -1;
+        for (const m of w.moths) if (m.state === "play") d = Math.max(d, far(m.x, m.y));
+        return d < 0 ? far(w.p.x, w.p.y) : d;
+      };
       // The stars of a sign that may be lit now: any star to begin, then outward along it, either way.
       function need(c) {
         const o = c.z.o;
@@ -1046,7 +1094,7 @@
       // Re-play each rival on today's sky and keep where it was at every step.
       function buildGhosts() {
         ghosts = [];
-        if (!daily || TWO || !rivals.length) return;
+        if (!daily || WORLD || !rivals.length) return;
         const keep = [time, hueCur, boardMsg];
         ghosting = true;
         rivals.forEach((r, ri) => {
@@ -1140,7 +1188,7 @@
         if (!ghosting) buildGhosts();
         w.startStep = -1;
         if (!ghosting) flown = { xy: [], sc: [] };
-        w.ra = daily ? seeded("moth " + DAY) : null;
+        w.ra = WORLD ? seeded("moth world " + WORLD) : daily ? seeded("moth " + DAY) : null;
         w.nodes = [];
         w.zone = 0;
         w.holes = [];
@@ -1165,13 +1213,20 @@
         w.signAt0 = Math.floor(rr(0, 12));
         const s0 = mkNode(0, -(w.hz + 250), 46, { seen: true });
         w.moths = [mkMoth(s0)];
-        if (TWO) {
-          // The second moth starts on the far side of the same star.
+        // Other moths start round the same star, evenly spaced.
+        for (let i = 1; i < net.n; i++) {
           const m = mkMoth(s0);
-          m.ang = -Math.PI / 2;
-          m.y = s0.y - 46;
+          m.ang = HPI + (i * TAU) / net.n;
+          m.x = s0.x + 46 * dcos(m.ang);
+          m.y = s0.y + 46 * dsin(m.ang);
           w.moths.push(m);
         }
+        // In a world everyone starts together, so the sky falls from the start.
+        if (WORLD && net.r)
+          for (const m of w.moths) {
+            m.state = "play";
+            w.startStep = 0;
+          }
         w.p = w.moths[0];
         w.front = 30;
         while (w.front < w.hz + 1000) addShell();
@@ -1524,15 +1579,17 @@
       function die(reason) {
         w.p.state = "dead";
         w.p.deadT = 0;
-        shake = 14;
-        why = reason;
+        if (!WORLD || w.p === mine()) {
+          shake = 14;
+          why = reason;
+        }
         // A run is worth the most it ever held.
         w.p.score = w.p.peak;
         w.freeze = 0.1;
         danger = 0;
         burst(w.p.x, w.p.y, 40, "#ff3ca0", 320);
         beep(110, 0.5, "sawtooth", 0.12);
-        if (ghosting || TWO) return;
+        if (ghosting || WORLD) return;
         if (w.p.score > bestEver) store("moth.bestEver", (bestEver = w.p.score));
         if (w.p.score > best) {
           best = w.p.score;
@@ -1545,13 +1602,22 @@
         submitRun();
       }
 
-      function tap(i = 0) {
+      function sound() {
         if (!ac) {
           try {
             ac = new (window.AudioContext || window.webkitAudioContext)();
           } catch (e) {}
         }
         wake();
+      }
+      // A tap from the player: alone it acts at once; in a world it goes to everyone.
+      function press() {
+        if (!WORLD) return tap();
+        sound();
+        netPress();
+      }
+      function tap(i = 0) {
+        sound();
         const m = w.moths[i];
         if (!m) return;
         if (m.state === "dead") {
@@ -1607,15 +1673,268 @@
           cv.focus({ preventScroll: true });
         } catch (x) {}
         if (inCorner(e)) return toggleMusic();
-        tap(TWO && e.clientX < innerWidth / 2 ? 1 : 0);
+        press();
       });
       addEventListener("keydown", (e) => {
         if (e.repeat) return;
-        if (e.code === "Space" || e.code === "Enter" || (TWO && e.code === "KeyL")) {
+        if (e.code === "Space" || e.code === "Enter") {
           e.preventDefault();
-          tap();
-        } else if (TWO && e.code === "KeyA") tap(1);
+          press();
+        }
       });
+
+      // ---- a world: one sky shared online ----
+      // Everyone runs the same rules from the same seed and the same taps. A tap from another
+      // moth arrives a little late, so the sky goes back to a copy from just before it and plays
+      // the steps again. Older than the copies kept, it plays the whole round again from the start.
+      const NET_KEEP = 240,
+        STEP_MS = 1000 * STEP;
+      const mine = () => (WORLD ? w.moths[net.me] : w.moths[0]);
+      // Your moth while it flies, then whichever moth the sky follows.
+      function viewMoth() {
+        const m = mine();
+        if (m && m.state !== "dead") return m;
+        const l = lead();
+        return l.state === "play" || !m ? l : m;
+      }
+      const serverNow = () => performance.now() + net.off;
+      const netStepAt = () => Math.floor((serverNow() - net.t0) / STEP_MS);
+      function netSend(o) {
+        if (net.ws && net.ws.readyState === 1) net.ws.send(JSON.stringify(o));
+      }
+      function addIn(s, i) {
+        const a = net.ins.get(s);
+        if (!a) return net.ins.set(s, [i]);
+        let k = a.length;
+        while (k && a[k - 1] > i) k--;
+        a.splice(k, 0, i);
+      }
+      function dropIn(s, i) {
+        const a = net.ins.get(s);
+        if (!a) return;
+        const k = a.indexOf(i);
+        if (k >= 0) a.splice(k, 1);
+        if (!a.length) net.ins.delete(s);
+      }
+      // One step of the shared sky: this step's taps, lowest moth number first, then the step.
+      function netStep() {
+        net.snaps.set(w.stepN, copyWorld(w));
+        net.snaps.delete(w.stepN - NET_KEEP);
+        const a = net.ins.get(w.stepN);
+        if (a)
+          for (const i of a) {
+            const m = w.moths[i];
+            if (!m || m.state === "dead") continue;
+            w.p = m;
+            act();
+            w.p = lead();
+          }
+        update(STEP);
+        w.stepN++;
+      }
+      // A tap at step s came late: play again from just before it.
+      function rewind(s) {
+        if (s >= w.stepN) return;
+        const to = w.stepN,
+          snap = net.snaps.get(s),
+          was = ghosting;
+        ghosting = true;
+        if (snap) w = copyWorld(snap);
+        else reset();
+        while (w.stepN < to) netStep();
+        ghosting = was;
+        w.p = viewMoth();
+      }
+      // A short fingerprint of how the round ended, to see that every screen agrees.
+      function worldHash() {
+        let h = 2166136261;
+        const add = (v) => {
+          const t = String(v);
+          for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619);
+        };
+        for (const m of w.moths) add([m.x, m.y, m.score, m.hops, m.state, m.taps.join(".")].join());
+        add([w.ra, w.hz, w.nodes.length].join());
+        return (h >>> 0).toString(16);
+      }
+      function netPress() {
+        if (net.phase === "open") {
+          const m = mine();
+          if (!m || m.state !== "dead" || m.deadT > 0.45) netSend({ t: "go" });
+          return;
+        }
+        const m = mine();
+        if (net.phase !== "run" || !m || m.state === "dead" || serverNow() < net.t0) return;
+        const q = ++net.q,
+          s = w.stepN;
+        net.pend.set(q, s);
+        addIn(s, net.me);
+        netSend({ t: "tap", r: net.r, s, q });
+      }
+      function netMsg(o) {
+        if (o.t === "pong") {
+          const now = performance.now(),
+            rtt = now - o.c;
+          net.rtt *= 1.02;
+          if (rtt <= net.rtt) {
+            net.rtt = rtt;
+            net.off = o.s + rtt / 2 - now;
+          }
+        } else if (o.t === "here") net.here = o.n;
+        else if (o.t === "round") {
+          // A round is about to start, or is under way and you watch it.
+          net.r = o.r;
+          net.n = o.n;
+          net.me = o.seat;
+          net.t0 = o.t0;
+          net.phase = o.seat >= 0 ? "run" : "watch";
+          net.ins.clear();
+          net.pend.clear();
+          net.snaps.clear();
+          net.deadAt = -1;
+          net.sent = false;
+          net.agree = null;
+          for (const [s, i] of o.taps) addIn(s, i);
+          reset();
+          w.p = viewMoth();
+        } else if (o.t === "tap" && o.r === net.r) {
+          let from = o.s;
+          if (o.i === net.me && net.pend.has(o.q)) {
+            // Your own tap, back with the step everyone uses.
+            const was = net.pend.get(o.q);
+            net.pend.delete(o.q);
+            if (was === o.s) return;
+            dropIn(was, o.i);
+            from = Math.min(was, o.s);
+          }
+          addIn(o.s, o.i);
+          rewind(from);
+        } else if (o.t === "end" && o.r === net.r) {
+          net.phase = "open";
+          net.agree = o.agree;
+          console.log("moth world", WORLD, "round", o.r, "hash", net.hash, o.agree ? "all agree" : "differ", o.hashes);
+        }
+      }
+      function netConnect() {
+        if (!WORLD || !API || typeof WebSocket === "undefined") {
+          net.msg = WORLD ? "no server" : "";
+          return;
+        }
+        let tab = "";
+        try {
+          tab = sessionStorage.getItem("moth.tab") || "";
+        } catch (e) {}
+        if (!tab) {
+          tab = (pid || "").slice(0, 8) + Math.random().toString(36).slice(2, 12);
+          try {
+            sessionStorage.setItem("moth.tab", tab);
+          } catch (e) {}
+        }
+        const u = new URL(API + "/world", location.href);
+        u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
+        u.search = "name=" + encodeURIComponent(WORLD) + "&tab=" + encodeURIComponent(tab);
+        const ws = (net.ws = new WebSocket(u));
+        let pings = 0,
+          timer = 0;
+        ws.onopen = () => {
+          net.msg = "";
+          const ping = () => {
+            netSend({ t: "ping", c: performance.now() });
+            timer = setTimeout(ping, ++pings < 6 ? 150 : 2000);
+          };
+          ping();
+        };
+        ws.onmessage = (e) => {
+          try {
+            netMsg(JSON.parse(e.data));
+          } catch (x) {}
+        };
+        ws.onclose = () => {
+          clearTimeout(timer);
+          net.ws = null;
+          net.msg = "reconnecting";
+          setTimeout(netConnect, 2000);
+        };
+      }
+      // Each frame in a world: catch the sky up to the shared clock.
+      function netFrame(d) {
+        if (net.phase === "open") {
+          acc += d;
+          while (acc >= STEP) {
+            update(STEP);
+            w.stepN++;
+            acc -= STEP;
+          }
+          w.p = viewMoth();
+          return;
+        }
+        if (serverNow() < net.t0) return;
+        const to = netStepAt();
+        for (let k = 0; w.stepN < to && k < 1200; k++) {
+          ghosting = to - w.stepN > 3;
+          netStep();
+        }
+        ghosting = false;
+        w.p = viewMoth();
+        // Once every moth is down and no late tap can change that, say how it ended.
+        if (w.moths.every((m) => m.state === "dead")) {
+          if (net.deadAt < 0) net.deadAt = w.stepN;
+          if (!net.sent && to > net.deadAt + 90) {
+            net.sent = true;
+            net.hash = worldHash();
+            netSend({ t: "done", r: net.r, h: net.hash });
+          }
+        } else net.deadAt = -1;
+      }
+      // How the moths of a round placed.
+      function drawPlaces(cx, y, u) {
+        if (w.moths.length < 2) return;
+        w.moths
+          .map((m, i) => [m, i])
+          .sort((a, b) => b[0].score - a[0].score || a[1] - b[1])
+          .forEach(([m, i], k) =>
+            text(
+              roman(k + 1) + "   " + (m === mine() ? "you" : "moth " + roman(i + 1)) + "   " + roman(m.score),
+              cx,
+              y + k * 22 * u,
+              15 * u,
+              m === mine() ? "#ffd23f" : mothCol(i),
+              m === mine() ? 800 : 600,
+            ),
+          );
+        if (net.phase !== "open") text("waiting for the round to end", cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, "rgba(255,255,255,.5)", 600);
+        else if (net.agree === false) text("screens differ", cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, "#ff5c8a", 600);
+      }
+      // The world's name, who is here, the countdown, and every moth's score.
+      function drawWorld(u) {
+        const left = 16 * u;
+        text(WORLD.toUpperCase(), left, H - 18 * u, 11 * u, "rgba(255,255,255,.5)", 700, "left");
+        const status =
+          net.msg ||
+          (net.phase === "open"
+            ? net.here > 1
+              ? net.here + " moths here · tap to start"
+              : "tap to start"
+            : net.phase === "watch"
+              ? "watching · next round soon"
+              : mine() && mine().state === "dead" && w.p !== mine()
+                ? "watching"
+                : "");
+        if (status) text(status, W - left, H - 18 * u, 11 * u, "rgba(255,255,255,.5)", 600, "right");
+        if (net.phase !== "open" && serverNow() < net.t0)
+          text(roman(Math.ceil((net.t0 - serverNow()) / 1000)), W / 2, H * 0.4, 72 * u, "#ffe680", 800);
+        if (net.r && w.moths.length > 1)
+          w.moths.forEach((m, i) =>
+            text(
+              (m === mine() ? "▸ " : "") + roman(m.score),
+              left,
+              70 * u + i * 18 * u,
+              14 * u,
+              m.state === "dead" ? "#5a6470" : m === mine() ? "#fff" : mothCol(i),
+              800,
+              "left",
+            ),
+          );
+      }
 
       function turnView(dt) {
         // A damped spring: slow in, slow out, no overshoot, and a new target never jerks it.
@@ -1799,14 +2118,8 @@
           }
           frV += (TURN * TURN * ((framed ? 0.85 : 0) - fr) - 2 * TURN * frV) * dt;
           fr += frV * dt;
-          // With two moths the view sits between them.
-          let ax = on.x - (on.x / od) * 5,
+          const ax = on.x - (on.x / od) * 5,
             ay = on.y - (on.y / od) * 5;
-          const pair = w.moths.find((m) => m !== w.p && m.state !== "dead");
-          if (pair) {
-            ax = (ax + pair.x) / 2;
-            ay = (ay + pair.y) / 2;
-          }
           const mx = (ax * (1 - fr) + frX * fr - camX) * ck,
             my = (ay * (1 - fr) + frY * fr - camY) * ck,
             // The far sky turns only a little, so the eye has something steady.
@@ -1848,7 +2161,7 @@
             q -= k;
           }
           fall(q);
-          while (w.front < far(w.p.x, w.p.y) + 800) addShell();
+          while (w.front < highest() + 800) addShell();
         }
         for (const n of w.nodes) {
           n.d = far(n.x, n.y);
@@ -1881,7 +2194,8 @@
           pops = pops.filter((q) => (q.t += dt / (q.life || 1)) < 1);
           picks = picks.filter((k) => (k.t += dt) < 0.9);
         }
-        const first = w.p;
+        // The view follows your moth.
+        const first = WORLD ? viewMoth() : w.p;
         for (const m of w.moths) {
           w.p = m;
           flyMoth(dt, real, m === first);
@@ -2731,7 +3045,7 @@ void main(){
                 : 0.45 + 0.4 * Math.abs(Math.sin(time * 22));
           // A neon moth: the higher its tier, the brighter it burns. The shader adds its wide glow.
           const tier = tierAt(w.p.score, w.p.bounceN),
-            col = w.p === w.moths[0] ? TIERS[tier] : TWOCOL;
+            col = w.p === mine() ? TIERS[tier] : mothCol(w.moths.indexOf(w.p));
           drawMoth(
             w.p.x,
             w.p.y,
@@ -2747,7 +3061,7 @@ void main(){
         // The other moths in the sky.
         for (const m of w.moths) {
           if (m === w.p || m.state === "dead") continue;
-          const col = m === w.moths[0] ? TIERS[tierAt(m.score, m.bounceN)] : TWOCOL;
+          const col = m === mine() ? TIERS[tierAt(m.score, m.bounceN)] : mothCol(w.moths.indexOf(m));
           drawMoth(
             m.x,
             m.y,
@@ -2929,6 +3243,7 @@ void main(){
         if (w.p.state === "ready") drawTitle(cx, u);
         if (w.p.state === "dead") drawResults(cx, u);
         if (w.p.state !== "play") drawNote();
+        if (WORLD) drawWorld(u);
       }
 
       // ---- screens: small helpers, then the HUD, title and results ----
@@ -3110,18 +3425,6 @@ void main(){
         }
       }
       function drawHud(cx, u) {
-        // Two moths: each score in its own corner, the second on the left.
-        if (TWO)
-          w.moths.forEach((m, i) =>
-            text(
-              roman(m.score),
-              i ? 44 * u : W - 44 * u,
-              40 * u,
-              22 * u,
-              m.state === "dead" ? "#5a6470" : i ? TWOCOL : TIERS[tierAt(m.score, m.bounceN)],
-              800,
-            ),
-          );
         // Held power-ups, as symbols.
         const held = [];
         if (w.p.charged || w.p.comet) held.push("comet");
@@ -3283,7 +3586,7 @@ void main(){
         );
         let y = top + 34 * u;
         g.globalAlpha = seg(t, 1, 0.2);
-        if (!newBest) {
+        if (!newBest && !WORLD) {
           const bw = 180 * u,
             k = clamp01(w.p.score / Math.max(1, best)) * eOut(seg(t, 0.2, 0.8));
           panel(
@@ -3303,8 +3606,9 @@ void main(){
           text(boardMsg, cx, y, 13 * u, "#3dffa8", 600);
         }
         g.globalAlpha = 1;
-        drawBoardPanel(cx, y + 40 * u, u, 5, t - 1.1);
-        if (w.p.deadT > 0.45) {
+        if (WORLD) drawPlaces(cx, y + 40 * u, u);
+        else drawBoardPanel(cx, y + 40 * u, u, 5, t - 1.1);
+        if (w.p.deadT > 0.45 && (!WORLD || net.phase === "open")) {
           g.globalAlpha =
             (RM ? 0.85 : 0.6 + 0.3 * Math.sin(time * 5)) * seg(t, 0.45, 0.3);
           spaced("0.14em");
@@ -3360,7 +3664,8 @@ void main(){
         let d = Math.min(0.1, (t - last) / 1000 || 0);
         last = t;
         scrT += d;
-        if (w.freeze > 0) {
+        if (WORLD) netFrame(d);
+        else if (w.freeze > 0) {
           w.freeze -= d;
           // A deep hit stops the moth, but the turn glides on.
           turnView(Math.min(d, 0.05));
@@ -3378,6 +3683,8 @@ void main(){
       setRivals();
       reset();
       loadBoard();
+      netConnect();
+      if (WORLD) window.mothNet = net;
       try {
         cv.focus({ preventScroll: true });
       } catch (e) {}

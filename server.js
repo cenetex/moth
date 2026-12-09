@@ -293,6 +293,235 @@ const server = http.createServer((req, res) => {
   send(res, 404, { error: "not found" });
 });
 
+
+// ---- worlds: a shared sky per name, over a WebSocket ----
+// The server keeps the clock and the taps of each round, and sends every tap to every moth.
+// It does not play the rules: each screen does, from the same seed and the same taps.
+const STEP_MS = 1000 / 60,
+  WINDOW = 30, // a tap may be this many steps late; older ones are moved up to it
+  COUNT_MS = +process.env.MOTH_COUNT_MS || 3000,
+  SEATS = 8,
+  ROUND_MS = 30 * 60e3,
+  MAX_ROOMS = 1000,
+  MAX_PER_IP = 8;
+const rooms = new Map(),
+  perIp = new Map();
+
+// A WebSocket with text messages only, no extensions. Frames from the browser are masked.
+class Peer {
+  constructor(sock) {
+    this.sock = sock;
+    this.buf = Buffer.alloc(0);
+    this.open = true;
+    this.tokens = 80;
+    this.at = Date.now();
+    sock.setNoDelay(true);
+    sock.on("data", (d) => this.data(d));
+    sock.on("close", () => this.end());
+    sock.on("error", () => sock.destroy());
+  }
+  data(d) {
+    this.buf = this.buf.length ? Buffer.concat([this.buf, d]) : d;
+    if (this.buf.length > 8192) return this.kill();
+    for (;;) {
+      const b = this.buf;
+      if (b.length < 2) return;
+      const fin = b[0] & 0x80,
+        op = b[0] & 15;
+      let len = b[1] & 127,
+        off = 2;
+      if (!(b[1] & 0x80) || len === 127) return this.kill();
+      if (len === 126) {
+        if (b.length < 4) return;
+        len = b.readUInt16BE(2);
+        off = 4;
+      }
+      if (len > 1024) return this.kill();
+      if (b.length < off + 4 + len) return;
+      const body = Buffer.alloc(len);
+      for (let i = 0; i < len; i++) body[i] = b[off + 4 + i] ^ b[off + (i & 3)];
+      this.buf = b.subarray(off + 4 + len);
+      if (!fin) return this.kill();
+      if (op === 1) {
+        // About 40 messages a second, with some to spare.
+        const now = Date.now();
+        this.tokens = Math.min(80, this.tokens + ((now - this.at) * 40) / 1000);
+        this.at = now;
+        if (--this.tokens < 0) return this.kill();
+        let m;
+        try {
+          m = JSON.parse(body.toString("utf8"));
+        } catch (e) {
+          return this.kill();
+        }
+        if (m && typeof m === "object" && this.onMsg) this.onMsg(m);
+      } else if (op === 8) return this.kill();
+      else if (op === 9) this.frame(0x8a, body);
+      else if (op !== 10) return this.kill();
+    }
+  }
+  frame(h, p) {
+    if (!this.open) return;
+    const n = p.length,
+      head = Buffer.alloc(n < 126 ? 2 : n < 65536 ? 4 : 10);
+    head[0] = h;
+    if (n < 126) head[1] = n;
+    else if (n < 65536) {
+      head[1] = 126;
+      head.writeUInt16BE(n, 2);
+    } else {
+      head[1] = 127;
+      head.writeBigUInt64BE(BigInt(n), 2);
+    }
+    this.sock.write(Buffer.concat([head, p]));
+  }
+  send(o) {
+    this.frame(0x81, Buffer.from(JSON.stringify(o)));
+  }
+  kill() {
+    if (this.open) this.frame(0x88, Buffer.alloc(0));
+    this.sock.destroy();
+    this.end();
+  }
+  end() {
+    if (!this.open) return;
+    this.open = false;
+    if (this.onEnd) this.onEnd();
+  }
+}
+
+const stepNow = (room) => Math.floor((Date.now() - room.t0) / STEP_MS);
+function roundMsg(room, peer) {
+  return {
+    t: "round",
+    r: room.r,
+    t0: room.t0,
+    n: room.seats.length,
+    seat: room.seats.indexOf(peer.tab),
+    taps: room.taps,
+  };
+}
+function sendRound(room) {
+  for (const p of room.peers) p.send(roundMsg(room, p));
+}
+function cast(room, o) {
+  const s = JSON.stringify(o);
+  for (const p of room.peers) p.frame(0x81, Buffer.from(s));
+}
+function endRound(room) {
+  if (room.state === "open") return;
+  clearTimeout(room.timer);
+  clearTimeout(room.late);
+  room.late = 0;
+  const hashes = [...room.done.values()];
+  room.state = "open";
+  cast(room, {
+    t: "end",
+    r: room.r,
+    agree: hashes.length > 0 && hashes.every((h) => h === hashes[0]),
+    hashes: hashes.length,
+  });
+}
+// The round ends once every seated moth still here has said how it ended, or soon after the first.
+function checkEnd(room) {
+  if (room.state === "open" || Date.now() < room.t0) return;
+  const here = new Set([...room.peers].map((p) => p.tab));
+  const waiting = room.seats.filter((t) => here.has(t) && !room.done.has(t));
+  if (!waiting.length) return endRound(room);
+  if (room.done.size && !room.late) room.late = setTimeout(() => endRound(room), 8000);
+}
+function startRound(room) {
+  room.state = "count";
+  room.r++;
+  room.t0 = Date.now() + COUNT_MS;
+  room.seats = [];
+  room.taps = [];
+  room.done = new Map();
+  clearTimeout(room.late);
+  room.late = 0;
+  for (const p of room.peers)
+    if (room.seats.length < SEATS && !room.seats.includes(p.tab)) room.seats.push(p.tab);
+  sendRound(room);
+  clearTimeout(room.timer);
+  room.timer = setTimeout(() => {
+    room.state = "run";
+    room.timer = setTimeout(() => endRound(room), ROUND_MS);
+  }, COUNT_MS);
+}
+function onWorldMsg(room, peer, m) {
+  if (m.t === "ping" && typeof m.c === "number") return peer.send({ t: "pong", c: m.c, s: Date.now() });
+  if (m.t === "go" && room.state === "open") return startRound(room);
+  if (m.t === "tap" && room.state !== "open" && Date.now() >= room.t0 && m.r === room.r && Number.isInteger(m.s)) {
+    const i = room.seats.indexOf(peer.tab);
+    if (i < 0 || room.taps.length > 100000) return;
+    const now = stepNow(room);
+    // A tap too far in the past or the future is moved to the nearest step it may have.
+    const s = Math.max(0, now - WINDOW, Math.min(m.s, now + 2));
+    room.taps.push([s, i]);
+    return cast(room, { t: "tap", r: room.r, s, i, q: Number.isInteger(m.q) ? m.q : 0 });
+  }
+  if (m.t === "done" && m.r === room.r && room.state !== "open" && typeof m.h === "string") {
+    room.done.set(peer.tab, m.h.slice(0, 16));
+    return checkEnd(room);
+  }
+}
+function joinWorld(req, sock, head) {
+  const url = new URL(req.url, "http://x"),
+    name = url.searchParams.get("name") || "",
+    tab = url.searchParams.get("tab") || "",
+    key = req.headers["sec-websocket-key"],
+    ip = req.headers["fly-client-ip"] || req.socket.remoteAddress || "";
+  if (
+    url.pathname !== "/api/world" ||
+    !/^[a-z0-9-]{1,24}$/.test(name) ||
+    !/^[A-Za-z0-9_-]{6,40}$/.test(tab) ||
+    typeof key !== "string" ||
+    !/websocket/i.test(req.headers.upgrade || "") ||
+    (perIp.get(ip) || 0) >= MAX_PER_IP ||
+    (!rooms.has(name) && rooms.size >= MAX_ROOMS)
+  ) {
+    sock.end("HTTP/1.1 400 Bad Request\r\n\r\n");
+    return;
+  }
+  const accept = crypto
+    .createHash("sha1")
+    .update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+    .digest("base64");
+  sock.write(
+    "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
+      `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
+  );
+  let room = rooms.get(name);
+  if (!room) {
+    room = { name, peers: new Set(), state: "open", r: 0, t0: 0, seats: [], taps: [], done: new Map() };
+    rooms.set(name, room);
+  }
+  perIp.set(ip, (perIp.get(ip) || 0) + 1);
+  const peer = new Peer(sock);
+  peer.tab = tab;
+  room.peers.add(peer);
+  peer.onMsg = (m) => onWorldMsg(room, peer, m);
+  peer.onEnd = () => {
+    perIp.set(ip, perIp.get(ip) - 1);
+    if (!perIp.get(ip)) perIp.delete(ip);
+    room.peers.delete(peer);
+    cast(room, { t: "here", n: room.peers.size });
+    if (!room.peers.size) {
+      clearTimeout(room.timer);
+      clearTimeout(room.late);
+      rooms.delete(name);
+    } else checkEnd(room);
+  };
+  // Arriving in a countdown takes a seat. Arriving in a round, you watch it, or get your seat back.
+  if (room.state === "count" && room.seats.length < SEATS && !room.seats.includes(tab)) {
+    room.seats.push(tab);
+    sendRound(room);
+  } else if (room.state !== "open") peer.send(roundMsg(room, peer));
+  cast(room, { t: "here", n: room.peers.size });
+  if (head && head.length) peer.data(head);
+}
+server.on("upgrade", joinWorld);
+
 if (require.main === module)
   server.listen(PORT, () => console.log("moth on :" + PORT));
-module.exports = { server, replay, nameOf };
+module.exports = { server, replay, nameOf, rooms };
