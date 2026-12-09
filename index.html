@@ -103,6 +103,21 @@
         return y < 0 ? -r : r;
       }
       const NOTES = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+      // ?two: two moths in one sky on one screen. The right half or Space is the first,
+      // the left half or A is the second. Two-moth runs are not scored on the board.
+      const TWO = typeof location !== "undefined" && /[?&]two\b/.test(location.search);
+      const TWOCOL = "#7dffb4";
+      // A star two moths have shared throws each of them harder: in full for a while after the
+      // first one leaves, then less and less.
+      const SHARE = 1.3,
+        SHARE_FULL = 8,
+        SHARE_FADE = 45;
+      function together(n) {
+        if (!n.met) return 1;
+        const age = n.leftAt < 0 ? 0 : w.stepN - n.leftAt;
+        if (age <= SHARE_FULL) return SHARE;
+        return Math.max(1, SHARE - ((SHARE - 1) * (age - SHARE_FULL)) / SHARE_FADE);
+      }
       // The world: everything the rules read and change, and nothing else. Swap it to
       // run another sky; copy it to go back in time.
       let w = {
@@ -710,6 +725,8 @@
       // A star some moth is circling, or has just left.
       const held = (n) => w.moths.some((m) => m.node === n);
       const leaving = (n) => w.moths.some((m) => m.from === n);
+      // The moth the sky follows: the first still playing, or else yours.
+      const lead = () => w.moths.find((m) => m.state === "play") || w.moths[0];
       // The stars of a sign that may be lit now: any star to begin, then outward along it, either way.
       function need(c) {
         const o = c.z.o;
@@ -790,6 +807,8 @@
             gone: false,
             o: r,
             ot: r,
+            met: 0,
+            leftAt: -1,
           },
           o,
         );
@@ -1027,7 +1046,7 @@
       // Re-play each rival on today's sky and keep where it was at every step.
       function buildGhosts() {
         ghosts = [];
-        if (!daily || !rivals.length) return;
+        if (!daily || TWO || !rivals.length) return;
         const keep = [time, hueCur, boardMsg];
         ghosting = true;
         rivals.forEach((r, ri) => {
@@ -1146,6 +1165,13 @@
         w.signAt0 = Math.floor(rr(0, 12));
         const s0 = mkNode(0, -(w.hz + 250), 46, { seen: true });
         w.moths = [mkMoth(s0)];
+        if (TWO) {
+          // The second moth starts on the far side of the same star.
+          const m = mkMoth(s0);
+          m.ang = -Math.PI / 2;
+          m.y = s0.y - 46;
+          w.moths.push(m);
+        }
         w.p = w.moths[0];
         w.front = 30;
         while (w.front < w.hz + 1000) addShell();
@@ -1217,7 +1243,22 @@
       }
 
       function launch() {
-        const v = speed() * 2.5;
+        const n = w.p.node;
+        let v = speed() * 2.5;
+        if (n.met) {
+          const k = together(n);
+          if (n.leftAt < 0) n.leftAt = w.stepN;
+          v *= k;
+          if (k > 1.01)
+            pops.push({
+              on: w.p,
+              up: 46,
+              text: "TOGETHER ×" + k.toFixed(2),
+              t: 0,
+              life: 1.2,
+              col: "#fff6d0",
+            });
+        }
         w.p.vx = -dsin(w.p.ang) * w.p.dir * v;
         w.p.vy = dcos(w.p.ang) * w.p.dir * v;
         w.p.from = w.p.node;
@@ -1226,6 +1267,7 @@
         w.p.charged = 0;
         w.p.fly = 0;
         w.p.left = false;
+        if (n.met && !held(n)) n.met = 0;
         beep(240 + speed() * 0.4, 0.06, "triangle", 0.06);
       }
 
@@ -1490,7 +1532,7 @@
         danger = 0;
         burst(w.p.x, w.p.y, 40, "#ff3ca0", 320);
         beep(110, 0.5, "sawtooth", 0.12);
-        if (ghosting) return;
+        if (ghosting || TWO) return;
         if (w.p.score > bestEver) store("moth.bestEver", (bestEver = w.p.score));
         if (w.p.score > best) {
           best = w.p.score;
@@ -1503,18 +1545,22 @@
         submitRun();
       }
 
-      function tap() {
+      function tap(i = 0) {
         if (!ac) {
           try {
             ac = new (window.AudioContext || window.webkitAudioContext)();
           } catch (e) {}
         }
         wake();
-        if (w.p.state === "dead") {
-          if (w.p.deadT > 0.45) reset();
+        const m = w.moths[i];
+        if (!m) return;
+        if (m.state === "dead") {
+          if (w.moths.every((k) => k.state === "dead") && w.p.deadT > 0.45) reset();
           return;
         }
+        w.p = m;
         act();
+        w.p = lead();
       }
       // One tap as the simulation sees it. Replays call this directly.
       function act() {
@@ -1561,13 +1607,14 @@
           cv.focus({ preventScroll: true });
         } catch (x) {}
         if (inCorner(e)) return toggleMusic();
-        tap();
+        tap(TWO && e.clientX < innerWidth / 2 ? 1 : 0);
       });
       addEventListener("keydown", (e) => {
-        if ((e.code === "Space" || e.code === "Enter") && !e.repeat) {
+        if (e.repeat) return;
+        if (e.code === "Space" || e.code === "Enter" || (TWO && e.code === "KeyL")) {
           e.preventDefault();
           tap();
-        }
+        } else if (TWO && e.code === "KeyA") tap(1);
       });
 
       function turnView(dt) {
@@ -1579,8 +1626,7 @@
       }
 
       // One moth for one step: circling, flying, catching stars and bouncing off holes.
-      function flyMoth(dt, real) {
-        const lead = w.p === w.moths[0];
+      function flyMoth(dt, real, lead) {
         CATCH = Math.max(10, 20 - climb() * 0.25);
         if (w.p.state === "dead") {
           w.p.deadT += dt;
@@ -1753,8 +1799,16 @@
           }
           frV += (TURN * TURN * ((framed ? 0.85 : 0) - fr) - 2 * TURN * frV) * dt;
           fr += frV * dt;
-          const mx = ((on.x - (on.x / od) * 5) * (1 - fr) + frX * fr - camX) * ck,
-            my = ((on.y - (on.y / od) * 5) * (1 - fr) + frY * fr - camY) * ck,
+          // With two moths the view sits between them.
+          let ax = on.x - (on.x / od) * 5,
+            ay = on.y - (on.y / od) * 5;
+          const pair = w.moths.find((m) => m !== w.p && m.state !== "dead");
+          if (pair) {
+            ax = (ax + pair.x) / 2;
+            ay = (ay + pair.y) / 2;
+          }
+          const mx = (ax * (1 - fr) + frX * fr - camX) * ck,
+            my = (ay * (1 - fr) + frY * fr - camY) * ck,
             // The far sky turns only a little, so the eye has something steady.
             bt = camRot * (1 - FARTURN);
           camX += mx;
@@ -1766,8 +1820,8 @@
 
       function update(dt) {
         const real = dt;
-        // Your moth leads: the sky falls, and new stars and signs come, by where it is.
-        w.p = w.moths[0];
+        // One moth leads: the sky falls, and new stars and signs come, by where it is.
+        w.p = lead();
         w.timeK += ((w.slow > 0 ? 0.6 : 1) - w.timeK) * Math.min(1, dt * 6);
         dt *= w.timeK;
         // A replay works out the rules only: what is only seen is skipped.
@@ -1827,11 +1881,21 @@
           pops = pops.filter((q) => (q.t += dt / (q.life || 1)) < 1);
           picks = picks.filter((k) => (k.t += dt) < 0.9);
         }
+        const first = w.p;
         for (const m of w.moths) {
           w.p = m;
-          flyMoth(dt, real);
+          flyMoth(dt, real, m === first);
         }
-        w.p = w.moths[0];
+        // Moths on one star together: it will throw them harder.
+        if (w.moths.length > 1)
+          for (const m of w.moths) {
+            const n = m.node;
+            if (n && m.state !== "dead" && w.moths.some((k) => k !== m && k.node === n && k.state !== "dead")) {
+              n.met = 1;
+              n.leftAt = -1;
+            }
+          }
+        w.p = lead();
         if (w.p.state !== "play") return;
         // The hole eats what reaches it. Each star adds the same small area, so it grows very slowly.
         w.eatT -= dt;
@@ -2519,6 +2583,17 @@ void main(){
             g.stroke();
             g.globalAlpha = 1;
           }
+          // A star moths have shared glows while it will still throw them harder.
+          if (n.met) {
+            const k = (together(n) - 1) / (SHARE - 1);
+            g.globalAlpha = 0.25 + 0.65 * k;
+            g.strokeStyle = "#fff6d0";
+            g.lineWidth = 1.5 + 2.5 * k;
+            g.beginPath();
+            g.arc(n.x, n.y, R + 6 + 10 * k, 0, TAU);
+            g.stroke();
+            g.globalAlpha = 1;
+          }
           if (lit && depth > 0.05) {
             g.strokeStyle = "rgba(255,176,46,.18)";
             g.lineWidth = 1;
@@ -2655,18 +2730,34 @@ void main(){
                 ? 0.35 + 0.65 * Math.abs(Math.sin(time * 9))
                 : 0.45 + 0.4 * Math.abs(Math.sin(time * 22));
           // A neon moth: the higher its tier, the brighter it burns. The shader adds its wide glow.
-          const tier = tierAt(w.p.score, w.p.bounceN);
+          const tier = tierAt(w.p.score, w.p.bounceN),
+            col = w.p === w.moths[0] ? TIERS[tier] : TWOCOL;
           drawMoth(
             w.p.x,
             w.p.y,
             head,
             flap,
-            TIERS[tier],
+            col,
             1.25 * (w.p.node ? 1 + Math.min(1, w.p.node.pulse) * 0.2 : 1),
-            TIERS[tier],
+            col,
             (4 + 2 * tier) * S,
           );
           g.globalAlpha = 1;
+        }
+        // The other moths in the sky.
+        for (const m of w.moths) {
+          if (m === w.p || m.state === "dead") continue;
+          const col = m === w.moths[0] ? TIERS[tierAt(m.score, m.bounceN)] : TWOCOL;
+          drawMoth(
+            m.x,
+            m.y,
+            m.node ? m.ang + m.dir * HPI : Math.atan2(m.vy, m.vx),
+            RM ? 0.8 : 0.45 + 0.4 * Math.abs(Math.sin(time * 11 + 2)),
+            col,
+            1.25,
+            col,
+            8 * S,
+          );
         }
 
         drawPicks();
@@ -3019,6 +3110,18 @@ void main(){
         }
       }
       function drawHud(cx, u) {
+        // Two moths: each score in its own corner, the second on the left.
+        if (TWO)
+          w.moths.forEach((m, i) =>
+            text(
+              roman(m.score),
+              i ? 44 * u : W - 44 * u,
+              40 * u,
+              22 * u,
+              m.state === "dead" ? "#5a6470" : i ? TWOCOL : TIERS[tierAt(m.score, m.bounceN)],
+              800,
+            ),
+          );
         // Held power-ups, as symbols.
         const held = [];
         if (w.p.charged || w.p.comet) held.push("comet");

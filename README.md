@@ -19,6 +19,7 @@ Tap, click or press space to leap from star to star.
 - Reach zone 2 to start the music. Each deeper zone adds a song. Press M to turn the music off.
 - Light the twelve signs of the zodiac, star by star.
 - Each sign you finish makes every star worth more, until you bounce.
+- Two players on one screen: add `?two` to the address. The right half of the screen or Space is the first moth; the left half or A is the second. Two moths that share a star are thrown harder if they leave it together. Two-player runs do not go on the board.
 
 Everyone gets the same sky each day. You can race the ghosts of the best flights.
 

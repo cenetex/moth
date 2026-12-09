@@ -12,8 +12,8 @@ const SIMV = replay(new Date().toISOString().slice(0, 10), [0]).sim;
 const day = new Date().toISOString().slice(0, 10);
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 
-// Play one daily run with a simple aiming bot inside the real game code. It stops at 40 lights so the run ends.
-function play(aim, roll = 0) {
+// The real game code in a box. search is the page address after "?".
+function game(search = "") {
   const noop = () => {};
   const canvas = {
     getContext: () => ({}),
@@ -26,10 +26,46 @@ function play(aim, roll = 0) {
     requestAnimationFrame: noop,
     innerWidth: 400,
     innerHeight: 640,
+    location: { search },
   };
   box.window = box;
   const ctx = vm.createContext(box);
   vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], ctx);
+  return ctx;
+}
+
+// Two moths start on one star. The second leaves gap steps after the first. Returns how much
+// harder each was thrown than a moth alone, and the same again from a copied world.
+function share(gap) {
+  return vm.runInContext(
+    `(function (day, gap) {
+    DAY = day; daily = true; reset();
+    if (w.moths.length !== 2) throw new Error("?two must give two moths");
+    step(); step();
+    const keep = copyWorld(w);
+    const fly = () => {
+      const k = [];
+      const base = speed() * 2.5;
+      tap(0);
+      k.push(Math.hypot(w.moths[0].vx, w.moths[0].vy) / base);
+      for (let s = 0; s < gap; s++) step();
+      w.p = w.moths[1];
+      const b = speed() * 2.5;
+      tap(1);
+      k.push(Math.hypot(w.moths[1].vx, w.moths[1].vy) / b);
+      return k.map((v) => +v.toFixed(4));
+    };
+    const a = fly();
+    w = keep;
+    return [a, fly()];
+  })`,
+    game("?two"),
+  )(day, gap);
+}
+
+// Play one daily run with a simple aiming bot inside the real game code. It stops at 40 lights so the run ends.
+function play(aim, roll = 0) {
+  const ctx = game();
   return vm.runInContext(
     `(function (day, aim, roll) {
     DAY = day; daily = true; reset();
@@ -83,6 +119,14 @@ const post = (port, body) =>
   );
   // A ghost recorded in flight must match the same run worked out from its taps.
   assert.strictEqual(good.ghost, good.rebuilt, "ghosts must match");
+
+  // Two moths on one star: leave together for the whole boost, late for less, very late for none.
+  const now = share(0), soon = share(20), late = share(200);
+  for (const r of [now, soon, late])
+    assert.strictEqual(JSON.stringify(r[0]), JSON.stringify(r[1]), "a copied world must share the same way");
+  assert.strictEqual(JSON.stringify(now[0]), "[1.3,1.3]", "moths that leave together are both thrown harder");
+  assert(soon[0][0] === 1.3 && soon[0][1] > 1 && soon[0][1] < 1.3, "a late moth gets less: " + soon[0]);
+  assert.strictEqual(JSON.stringify(late[0]), "[1.3,1]", "a very late moth gets nothing");
 
   await new Promise((r) => server.listen(0, r));
   const port = server.address().port;
