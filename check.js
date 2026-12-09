@@ -33,17 +33,17 @@ function play(aim) {
   return vm.runInContext(
     `(function (day, aim) {
     DAY = day; daily = true; reset();
-    for (let s = 0; s < 60 * 600 && state !== 'dead'; s++) {
-      if (p.node && hops < 40) {
-        const tx = -dsin(p.ang) * p.dir, ty = dcos(p.ang) * p.dir, home = far(p.x, p.y);
-        if (nodes.some(n => {
-          const dx = n.x - p.x, dy = n.y - p.y, d = far(dx, dy);
-          return !n.seen && !n.gone && n !== p.node && d < 300 && far(n.x, n.y) > home && (tx * dx + ty * dy) / d > aim;
+    for (let s = 0; s < 60 * 600 && w.state !== 'dead'; s++) {
+      if (w.p.node && w.hops < 40) {
+        const tx = -dsin(w.p.ang) * w.p.dir, ty = dcos(w.p.ang) * w.p.dir, home = far(w.p.x, w.p.y);
+        if (w.nodes.some(n => {
+          const dx = n.x - w.p.x, dy = n.y - w.p.y, d = far(dx, dy);
+          return !n.seen && !n.gone && n !== w.p.node && d < 300 && far(n.x, n.y) > home && (tx * dx + ty * dy) / d > aim;
         })) tap();
       }
       step();
     }
-    const run = { taps: taps.slice(), score, lights: hops, dead: state === 'dead' };
+    const run = { taps: w.taps.slice(), score: w.score, lights: w.hops, dead: w.state === 'dead' };
     run.ghost = JSON.stringify([flown.xy.slice(0, 600), flown.xy.length]);
     ghostCache.clear();
     reset();
