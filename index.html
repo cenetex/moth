@@ -595,13 +595,11 @@
       ];
       const suck = (n) => [n.x, n.y, 1, 1];
       const far = (x, y) => Math.sqrt(x * x + y * y);
-      // The stars of a sign that may be lit now: either end to begin, then one at a time along it.
+      // The stars of a sign that may be lit now: any star to begin, then outward along it, either way.
       function need(c) {
         const o = c.z.o;
         if (c.done || c.lost) return [];
-        return c.lit
-          ? [c.dir > 0 ? o[c.lit] : o[c.n - 1 - c.lit]]
-          : [o[0], o[c.n - 1]];
+        return c.lit ? o.filter((k, i) => i === c.lo - 1 || i === c.hi + 1) : o;
       }
       // Stars shrink as they near the hole.
       const shrink = (d) =>
@@ -741,7 +739,9 @@
           n: z.p.length,
           lit: 0,
           lost: 0,
-          dir: 1,
+          // The lit stretch, as places in the order.
+          lo: 0,
+          hi: 0,
           done: false,
         };
         const rad = Math.max(16, 19 - climb() * 0.05);
@@ -824,7 +824,7 @@
         acc = 0;
 
       // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
-      const SIM = 106;
+      const SIM = 107;
       const GHOST_COLS = ["#8fb8ff", "#a99bff", "#9aa6d8", "#c3a8e0"];
       let ghosting = false,
         ghosts = [],
@@ -1084,7 +1084,9 @@
         const c = n.con;
         n.seen = true;
         if (!c || c.lost) return;
-        if (!c.lit) c.dir = n.k === c.z.o[0] ? 1 : -1;
+        const i = c.z.o.indexOf(n.k);
+        c.lo = c.lit ? Math.min(c.lo, i) : i;
+        c.hi = c.lit ? Math.max(c.hi, i) : i;
         if (++c.lit < c.n) return;
         c.done = true;
         signsDone++;
@@ -1120,34 +1122,29 @@
         const deep = Math.abs(cr) < n.r * 0.2;
         n.pulse = deep ? 2 : 1;
         const c = n.con;
-        let wrong = false;
         if (c && !n.seen && !need(c).includes(n.k)) {
-          if (c.lit) {
-            wrong = true;
-            // Out of order: the whole sign goes dark again.
-            c.lit = 0;
-            for (const m of c.pts) m.seen = false;
-            combo = 0;
-            shake = 8;
-            pops.push({
-              x: n.x,
-              y: n.y,
-              up: n.r + 14,
-              text: c.z.name.toUpperCase() + " RESTARTS",
-              t: 0,
-              col: "#ff5c8a",
-            });
-            beep(180, 0.3, "sawtooth", 0.07);
-          }
+          // Out of order: the sign goes dark, and begins again from this star.
+          c.lit = 0;
+          for (const m of c.pts) m.seen = false;
+          combo = 0;
+          shake = 8;
+          pops.push({
+            x: n.x,
+            y: n.y,
+            up: n.r + 52,
+            text: c.z.name.toUpperCase() + " RESTARTS",
+            t: 0,
+            col: "#ff5c8a",
+          });
+          beep(180, 0.3, "sawtooth", 0.07);
         }
-        const ok = !c || need(c).includes(n.k);
         if (!n.seen && n.paid) {
           // Lit again after a restart: it counts for the sign, not for points.
-          if (ok) lightSign(n);
+          lightSign(n);
           beep(330, 0.1, "sine", 0.08);
-        } else if (!n.seen && (ok || !wrong)) {
+        } else if (!n.seen) {
           n.paid = true;
-          if (ok) lightSign(n);
+          lightSign(n);
           hops++;
           if (slow > 0) slow--;
           if (!perfect && combo >= 3) beep(150, 0.22, "triangle", 0.08);
