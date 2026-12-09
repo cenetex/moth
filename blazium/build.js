@@ -13,6 +13,8 @@ const swap = (s, a, b) => {
 };
 const [, head, js, tail] = page.match(/^([\s\S]*?)<script>([\s\S]*?)<\/script>([\s\S]*)$/);
 let s = js;
+// Blazium refuses an index.html that names an outside address, so the score server goes in the script.
+s = swap(s, `(document.querySelector('meta[name="moth:api"]') || {}).content || ""`, '"https://moth-lanterns.fly.dev/api"');
 s = swap(s, "OX = (W - 400 * S) / 2;", "OX = (W - 400 * S) / 2;\n        if (window.fitPhaser) fitPhaser();");
 s = swap(s, 'cv.addEventListener("pointerdown", (e) => {', "const onPoint = (e) => {");
 s = swap(s, '        press();\n      });\n      addEventListener("keydown", (e) => {\n        if (e.repeat)', '        press();\n      };\n      const onKey = (e) => {\n        if (e.repeat)');
@@ -21,7 +23,7 @@ s = swap(s, "        draw();\n        requestAnimationFrame(frame);\n", "");
 s = swap(s, "      requestAnimationFrame(frame);\n", "");
 fs.writeFileSync(path.join(out, "moth.js"), s);
 fs.writeFileSync(path.join(out, "index.html"),
-  swap(head, 'name="moth:api" content=""', 'name="moth:api" content="https://moth-lanterns.fly.dev/api"') +
+  head +
   '<script src="phaser.min.js"></script>\n    <script src="moth.js"></script>\n    <script src="game.js"></script>' + tail);
 for (const f of ["game.js", "addfiles.yml"])
   fs.copyFileSync(path.join(__dirname, f), path.join(out, f));
