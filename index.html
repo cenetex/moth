@@ -2424,7 +2424,7 @@ void main(){
           g.save();
           if (num) {
             // The score counts softly in the middle of the black hole, then is pulled in:
-            // it shrinks and turns away. Too far from the hole, it is out of sight.
+            // it shrinks away. Too far from the hole, it is out of sight.
             const m = g.getTransform(),
               d = Math.hypot(m.a, m.b),
               pull = eOut(seg(q.t * q.life, 0.85, q.life - 0.85)),
@@ -2439,7 +2439,6 @@ void main(){
               continue;
             }
             g.setTransform(d, 0, 0, d, m.e, m.f);
-            g.rotate(pull * 1.2);
             g.globalCompositeOperation = "lighter";
             g.globalAlpha = 0.55 * Math.min(1, q.t * 6) * (1 - pull * 0.6);
             g.shadowColor = col;
