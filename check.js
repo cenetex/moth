@@ -347,6 +347,59 @@ const post = (port, body) =>
     run(a, 'netSend({ t: "unlock" })');
     await until(() => !run(b, "net.locked") && !run(a, "net.lockMine") && !run(d, "net.locked"), 3000, "unlocked");
     for (const c of [a, b, d]) run(c, "net.ws.onclose = null; net.ws.close()");
+    await until(() => !rooms.has("pair"), 3000, "the pair left");
+  }
+
+  // Worlds when things go wrong: refusals, a dropped socket, a watcher, a locker who leaves.
+  {
+    const api = `http://127.0.0.1:${port}/api`;
+    const run = (c, src) => vm.runInContext(src, c);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const until = async (f, ms, what) => {
+      for (const t0 = Date.now(); !f(); await wait(5))
+        if (Date.now() - t0 > ms) throw new Error("timed out: " + what);
+    };
+    const refused = (q) =>
+      new Promise((r) => {
+        const s = new WebSocket(`ws://127.0.0.1:${port}/api/world?${q}`);
+        s.onclose = (e) => r(e.code + " " + e.reason);
+      });
+    assert.strictEqual(await refused("name=old&tab=abcdefgh&v=" + (SIMV + 1)), "4009 new version", "another version is refused");
+    assert.strictEqual(await refused("name=Bad!&tab=abcdefgh&v=" + SIMV), "4000 bad name", "a bad name is refused with its reason");
+    const old = game("?world=old", api, { WebSocket: function (u) { return new WebSocket(String(u).replace(/&v=\d+/, "&v=1")); } });
+    await until(() => run(old, "net.msg") === "NEW VERSION · RELOAD", 3000, "an old page is told to reload");
+    await wait(50);
+    assert.strictEqual(run(old, "net.ws === null && !netRetry"), true, "an old page stops trying");
+    assert(!rooms.has("old"), "a refused page makes no world");
+
+    // A socket that drops comes back into an open world: no round runs, and no lock is left over.
+    const a = game("?world=fall", api),
+      b = game("?world=fall", api);
+    await until(() => run(a, "net.here") === 2 && run(b, "net.here") === 2, 3000, "both here");
+    run(a, 'net.phase = "run"; net.locked = true; netConnect()');
+    await until(() => run(a, "net.phase") === "open" && run(a, "!net.locked && net.ws.readyState === 1"), 3000, "back in an open world");
+    await until(() => rooms.get("fall").peers.size === 2, 3000, "the old socket is closed");
+
+    // A moth that comes in late watches. Its done is not counted, and one done of two is not enough.
+    run(a, "netPress()");
+    await until(() => rooms.get("fall").state === "run", 3000, "the round runs");
+    const c = game("?world=fall", api);
+    await until(() => run(c, "net.phase") === "watch", 3000, "a late moth watches");
+    assert.strictEqual(run(c, "menuOn()"), true, "a watcher may leave by the list");
+    assert.strictEqual(run(a, "menuOn()"), false, "no list over a moth still flying");
+    run(c, 'netSend({ t: "done", r: net.r, h: "x" })');
+    run(a, 'netSend({ t: "done", r: net.r, h: "x" })');
+    await wait(100);
+    const room = rooms.get("fall");
+    assert.deepStrictEqual([room.state, room.done.size, !!room.late], ["run", 1, false], "only seated moths end a round");
+
+    // The moth that locked the world leaves, and the lock goes with it.
+    run(b, 'netSend({ t: "lock" })');
+    await until(() => run(a, "net.locked") && run(b, "net.lockMine"), 3000, "locked");
+    run(b, "netDrop()");
+    await until(() => !run(a, "net.locked") && !run(c, "net.locked") && !room.pin, 3000, "the lock goes with its locker");
+    for (const x of [a, c]) run(x, "netDrop()");
+    await until(() => !rooms.has("fall"), 3000, "all left");
   }
 
   // Blazium lobbies: our server gets the ticket for the play frame, and a world is also a lobby.

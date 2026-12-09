@@ -625,13 +625,15 @@ function endRound(room) {
     hashes: hashes.length,
   });
 }
-// The round ends once every seated moth still here has said how it ended, or soon after the first.
+// The round ends once every seated moth still here has said how it ended, or soon after more
+// than half of them have.
 function checkEnd(room) {
   if (room.state === "open" || Date.now() < room.t0) return;
   const here = new Set([...room.peers].map((p) => p.tab));
-  const waiting = room.seats.filter((t) => here.has(t) && !room.done.has(t));
-  if (!waiting.length) return endRound(room);
-  if (room.done.size && !room.late) room.late = setTimeout(() => endRound(room), 8000);
+  const seated = room.seats.filter((t) => here.has(t)),
+    done = seated.filter((t) => room.done.has(t)).length;
+  if (done === seated.length) return endRound(room);
+  if (done * 2 > seated.length && !room.late) room.late = setTimeout(() => endRound(room), 8000);
 }
 function startRound(room) {
   room.state = "count";
@@ -654,7 +656,7 @@ function startRound(room) {
 function onWorldMsg(room, peer, m) {
   if (m.t === "ping" && typeof m.c === "number") return peer.send({ t: "pong", c: m.c, s: Date.now() });
   if (m.t === "go" && room.state === "open") return startRound(room);
-  if (m.t === "tap" && room.state !== "open" && Date.now() >= room.t0 && m.r === room.r && Number.isInteger(m.s)) {
+  if (m.t === "tap" && room.state !== "open" && m.r === room.r && Number.isInteger(m.s)) {
     const i = room.seats.indexOf(peer.tab);
     if (i < 0 || room.taps.length > 100000) return;
     const now = stepNow(room);
@@ -670,8 +672,8 @@ function onWorldMsg(room, peer, m) {
     room.names.set(peer.tab, n);
     return cast(room, { t: "names", r: room.r, names: room.seats.map((t) => room.names.get(t) || "") });
   }
-  // Any moth here may lock the world. It gets a PIN to share; only it may unlock. The lock lives
-  // with the room, so it goes when the last moth leaves.
+  // Any moth here may lock the world. It gets a PIN to share; only it may unlock. The lock goes
+  // when that moth leaves.
   if (m.t === "lock" && !room.pin) {
     room.pin = String(crypto.randomInt(10000)).padStart(4, "0");
     room.locker = peer.tab;
@@ -683,7 +685,7 @@ function onWorldMsg(room, peer, m) {
     room.locker = "";
     return cast(room, { t: "lock", on: false });
   }
-  if (m.t === "done" && m.r === room.r && room.state !== "open" && typeof m.h === "string") {
+  if (m.t === "done" && m.r === room.r && room.state !== "open" && typeof m.h === "string" && room.seats.includes(peer.tab)) {
     room.done.set(peer.tab, m.h.slice(0, 16));
     return checkEnd(room);
   }
@@ -695,15 +697,7 @@ function joinWorld(req, sock, head) {
     id = url.searchParams.get("id") || "",
     key = req.headers["sec-websocket-key"],
     ip = req.headers["fly-client-ip"] || req.socket.remoteAddress || "";
-  if (
-    url.pathname !== "/api/world" ||
-    !/^[a-z0-9-]{1,24}$/.test(name) ||
-    !/^[A-Za-z0-9_-]{6,40}$/.test(tab) ||
-    typeof key !== "string" ||
-    !/websocket/i.test(req.headers.upgrade || "") ||
-    (perIp.get(ip) || 0) >= MAX_PER_IP ||
-    (!rooms.has(name) && rooms.size >= MAX_ROOMS)
-  ) {
+  if (url.pathname !== "/api/world" || typeof key !== "string" || !/websocket/i.test(req.headers.upgrade || "")) {
     sock.end("HTTP/1.1 400 Bad Request\r\n\r\n");
     return;
   }
@@ -715,17 +709,22 @@ function joinWorld(req, sock, head) {
     "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
       `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
   );
+  // A refusal opens the socket, then closes it with a code and the reason, so the page can say why.
+  const refuse = (code, why) => {
+    const p = Buffer.concat([Buffer.alloc(2), Buffer.from(why)]);
+    p.writeUInt16BE(code, 0);
+    sock.end(Buffer.concat([Buffer.from([0x88, p.length]), p]));
+  };
+  if (+url.searchParams.get("v") !== SIMV) return refuse(4009, "new version");
+  if (!/^[a-z0-9-]{1,24}$/.test(name) || !/^[A-Za-z0-9_-]{6,40}$/.test(tab)) return refuse(4000, "bad name");
+  if ((perIp.get(ip) || 0) >= MAX_PER_IP) return refuse(4029, "slow down");
+  if (!rooms.has(name) && rooms.size >= MAX_ROOMS) return refuse(4013, "too many worlds");
   let room = rooms.get(name);
-  // A locked world lets in only those with its PIN. The socket opens, then closes with the reason.
+  // A locked world lets in only those with its PIN.
   if (room && room.pin) {
     const pin = url.searchParams.get("pin") || "",
       why = limited("pin:" + ip) ? "slow down" : pin === room.pin ? "" : pin ? "wrong pin" : "locked";
-    if (why) {
-      const p = Buffer.concat([Buffer.alloc(2), Buffer.from(why)]);
-      p.writeUInt16BE(why === "slow down" ? 4029 : 4003, 0);
-      sock.end(Buffer.concat([Buffer.from([0x88, p.length]), p]));
-      return;
-    }
+    if (why) return refuse(why === "slow down" ? 4029 : 4003, why);
   }
   if (!room) {
     room = { name, peers: new Set(), state: "open", r: 0, t0: 0, seats: [], taps: [], done: new Map(), names: new Map(), pin: "", locker: "" };
@@ -747,16 +746,24 @@ function joinWorld(req, sock, head) {
       clearTimeout(room.timer);
       clearTimeout(room.late);
       rooms.delete(name);
-    } else checkEnd(room);
+      return;
+    }
+    if (room.pin && room.locker === tab && ![...room.peers].some((p) => p.tab === tab)) {
+      room.pin = "";
+      room.locker = "";
+      cast(room, { t: "lock", on: false });
+    }
+    checkEnd(room);
   };
   // Arriving in a countdown takes a seat. Arriving in a round, you watch it, or get your seat back.
   if (room.state === "count" && room.seats.length < SEATS && !room.seats.includes(tab)) {
     room.seats.push(tab);
     sendRound(room);
   } else if (room.state !== "open") peer.send(roundMsg(room, peer));
+  else peer.send({ t: "open", r: room.r });
   cast(room, { t: "here", n: room.peers.size });
   peer.send({ t: "lv", n: levelOf(name) });
-  if (room.pin) peer.send(room.locker === tab ? { t: "pin", pin: room.pin } : { t: "lock", on: true });
+  peer.send(room.pin && room.locker === tab ? { t: "pin", pin: room.pin } : { t: "lock", on: !!room.pin });
   if (head && head.length) peer.data(head);
 }
 server.on("upgrade", joinWorld);
