@@ -2014,10 +2014,30 @@ void main(){
   float rim = rC - uC.z + (fbm(dir * 8. + uT * .3) - .5) * 9.;
   below = smoothstep(8., -30., rim);
   float swirl = fbm(dir * (7. + min(uC.z, 400.) * .03) + vec2(0., rim * .012 - uT * .35));
-  col += vec3(.46, .03, .95) * smoothstep(190., 0., rim) * swirl * swirl * .55 * (1. - below);
+  // Doppler beaming: the approaching side of the accretion flow glows brighter.
+  // The orbital direction rotates slowly; relativistic beaming is exaggerated for drama
+  // (Disney exaggeration principle — push the asymmetry past physical to sell the rotation).
+  float orbAng = atan(dC.y, dC.x) - uT * .18;
+  float doppler = .55 + .45 * cos(orbAng);
+  float doppler3 = doppler * doppler * doppler;
+  col += vec3(.46, .03, .95) * smoothstep(190., 0., rim) * swirl * swirl * .55 * (1. - below) * doppler;
   col = mix(col, vec3(.002, 0., .006), below);
-  col += vec3(1.5, .0, .62) * exp(-abs(rim) / 13.) * (.4 + .6 * swirl) * (1. + uDanger);
-  col += vec3(1., .3, .68) * exp(-abs(rim + 4.) / 3.) * .6;
+  col += vec3(1.5, .0, .62) * exp(-abs(rim) / 13.) * (.4 + .6 * swirl) * (1. + uDanger) * doppler3;
+  col += vec3(1., .3, .68) * exp(-abs(rim + 4.) / 3.) * .6 * doppler;
+  // Disc warp: the far side of the accretion disc bends over the top of the hole
+  // due to gravitational lensing. We draw a faint arc above the hole center.
+  // Disney "secondary action" — it's not the main event but reinforces the gravity.
+  float warpR = uC.z * 1.15;
+  vec2 warpD = dC;
+  // The warp is an elliptical band tilted so the far side arcs over the top.
+  float warpY = warpD.y - warpR * .3;
+  float warpEr = length(vec2(warpD.x * 1.0, warpY * 2.8));
+  float warpBand = smoothstep(warpR * .6, warpR * 1.1, warpEr) * smoothstep(warpR * 2.6, warpR * 1.4, warpEr);
+  float warpAng = atan(warpY * 2.8, warpD.x);
+  float warpSw = .5 + .5 * vn(vec2(warpAng * 4. - uT * 1.6, warpEr * .15));
+  // Only visible above the hole center (the far side bent toward the observer).
+  float warpMask = smoothstep(0., -uC.z * .4, warpD.y) * (1. - below);
+  col += mix(vec3(.6, .1, 1.), vec3(1., .35, .7), .5 + .5 * cos(warpAng)) * warpBand * warpSw * warpMask * .35 * doppler;
   }
   col += vec3(.5, .03, .28) * uDanger * (1. - below) * .55 * smoothstep(-.2, 1., px.y / uRes.y);
   vec2 q = px / uRes - .5;
@@ -2714,11 +2734,32 @@ void main(){
           g.beginPath();
           g.arc(0, 0, w.hz + 60, 0, TAU);
           g.fill();
-          g.strokeStyle = "rgba(255,130,210,.7)";
-          g.lineWidth = 2;
+          // Doppler beaming in 2D fallback: brighter arc on the approaching side.
+          const orbAng2d = time * 0.18;
+          g.globalCompositeOperation = "lighter";
+          for (let a = 0; a < 32; a++) {
+            const th = (a / 32) * TAU;
+            const dop = 0.55 + 0.45 * Math.cos(th - orbAng2d);
+            const dop3 = dop * dop * dop;
+            g.strokeStyle = `rgba(255,130,210,${0.7 * dop3})`;
+            g.lineWidth = 2;
+            g.beginPath();
+            g.arc(0, 0, w.hz, th, th + TAU / 31);
+            g.stroke();
+          }
+          g.globalCompositeOperation = "source-over";
+          // Disc warp in 2D fallback: a faint elliptical arc above the hole.
+          g.save();
+          g.scale(1, 0.35);
+          g.translate(0, -w.hz * 0.85);
+          g.globalAlpha = 0.25;
+          g.strokeStyle = "rgba(180,80,255,.5)";
+          g.lineWidth = 4;
           g.beginPath();
-          g.arc(0, 0, w.hz, 0, TAU);
+          g.arc(0, 0, w.hz * 1.3, Math.PI * 0.15, Math.PI * 0.85);
           g.stroke();
+          g.globalAlpha = 1;
+          g.restore();
         }
         g.restore();
         // The shader draws its own danger glow, and keeps the hole black.
