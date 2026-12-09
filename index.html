@@ -392,6 +392,9 @@
         signsDone = 0,
         // Each finished sign adds one. A bounce takes it back to one.
         signMul = 1,
+        // Free bounces banked by passing nebulas, at most two. Each lights a ring round the hole.
+        free = 0,
+        freeT = 0,
         eatT = 0;
       // The zodiac. p: stars, from the real figures, north up. o: the order to light them. e: which stars join. f: filled parts.
       const ZODIAC = [
@@ -899,7 +902,7 @@
         acc = 0;
 
       // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
-      const SIM = 108;
+      const SIM = 109;
       const GHOST_COLS = ["#8fb8ff", "#a99bff", "#9aa6d8", "#c3a8e0"];
       let ghosting = false,
         ghosts = [],
@@ -1070,6 +1073,8 @@
         signAt = 3;
         signsDone = 0;
         signMul = 1;
+        free = 0;
+        freeT = 0;
         eatT = 0;
         score = 0;
         hops = 0;
@@ -1299,6 +1304,18 @@
       function findZone() {
         const z = zoneOf(climb());
         if (z > zoneTop) {
+          // Each new zone is a nebula passed, and banks a free bounce.
+          if (free < 2) {
+            free = Math.min(2, free + z - zoneTop);
+            pops.push({
+              on: p,
+              up: 62,
+              text: "FREE BOUNCE",
+              t: 0,
+              life: 1.4,
+              col: "#9dffe0",
+            });
+          }
           zoneTop = z;
           banner = 2.6;
           beep(523, 0.5, "triangle", 0.08);
@@ -1317,17 +1334,24 @@
       }
       function tierAt(pts, n) {
         const top = Math.max(5, bouncesFor(best, 0)),
-          k = bouncesFor(pts, n);
+          k = bouncesFor(pts, n) + free;
         return k >= top ? 5 : Math.floor((5 * k) / top);
       }
       const tierOf = (pts, n) => TIERS[tierAt(pts, n)];
       // A black hole throws the moth back, along (ux, uy) from its centre.
       // Each bounce costs more than the last: 1, 3, 5, 7 and so on.
       function bounceOff(ux, uy, v) {
-        const was = score;
-        score -= toll();
-        bounceN++;
-        findZone();
+        const was = score,
+          paid = !free;
+        // A banked bounce is spent first: it costs nothing, and the multiplier stays.
+        if (paid) {
+          score -= toll();
+          bounceN++;
+          findZone();
+        } else {
+          free--;
+          freeT = 1;
+        }
         const k = p.vx * ux + p.vy * uy;
         if (k < 0) {
           p.vx -= 2 * k * ux;
@@ -1338,6 +1362,13 @@
         p.vy *= v / q;
         p.fly = 0;
         shake = 12;
+        if (!paid) {
+          pops.push({ on: p, up: 40, text: "FREE", t: 0, life: 1.2, col: "#9dffe0" });
+          burst(p.x, p.y, 30, "#9dffe0", 300);
+          beep(660, 0.3, "triangle", 0.12);
+          beep(990, 0.35, "sine", 0.08);
+          return;
+        }
         if (signMul > 1)
           pops.push({
             on: p,
@@ -1451,6 +1482,7 @@
         time += dt;
         shake *= Math.pow(0.002, dt);
         banner = Math.max(0, banner - dt);
+        freeT = Math.max(0, freeT - dt * 1.5);
         hueCur += (ZONES[zone][1] - hueCur) * Math.min(1, dt * 1.5);
         if (state === "play") runT += dt;
         if (state === "play") {
@@ -1536,7 +1568,7 @@
               hy = h.y - p.y,
               d2 = hx * hx + hy * hy;
             if (d2 < h.r * h.r) {
-              if (score < toll()) return die("Fell past the horizon");
+              if (!free && score < toll()) return die("Fell past the horizon");
               const d = Math.sqrt(d2) || 1;
               bounceOff(-hx / d, -hy / d, Math.sqrt(p.vx * p.vx + p.vy * p.vy));
               p.x = h.x - (hx / d) * (h.r + 2);
@@ -1597,7 +1629,7 @@
         if (state === "play") {
           const hd = far(p.x, p.y);
           if (hd < hz + 6) {
-            if (score < toll()) return die("The black hole took you");
+            if (!free && score < toll()) return die("The black hole took you");
             const ux = p.x / hd,
               uy = p.y / hd;
             if (p.node) {
@@ -2234,6 +2266,21 @@ void main(){
             g.arc(0, 0, hz + r, 0, TAU);
             g.stroke();
           }
+          // Banked free bounces light the rings, inner first. One spent flashes out.
+          g.globalCompositeOperation = "lighter";
+          [60, 115].forEach((r, i) => {
+            const on = i < free,
+              out = i === free && freeT > 0;
+            if (!on && !out) return;
+            const a = on ? 0.55 + (RM ? 0 : 0.2 * Math.sin(time * 3 + i)) : freeT;
+            g.lineWidth = 3;
+            g.strokeStyle = `rgba(157,255,224,${a})`;
+            g.beginPath();
+            g.arc(0, 0, hz + r, 0, TAU);
+            g.stroke();
+          });
+          g.globalCompositeOperation = "source-over";
+          g.lineWidth = 1;
           g.setLineDash([]);
         }
         g.globalAlpha = 1;
