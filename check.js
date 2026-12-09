@@ -131,6 +131,19 @@ const post = (port, body) =>
     "served page points at the api",
   );
 
+  const song = (range) =>
+    fetch(`http://127.0.0.1:${port}/songs/1.m4a`, { headers: range ? { range } : {} });
+  const whole = await song();
+  const size = (await whole.arrayBuffer()).byteLength;
+  assert.strictEqual(whole.status, 200);
+  const some = await song("bytes=0-1");
+  assert.strictEqual(some.status, 206);
+  assert.strictEqual(some.headers.get("content-range"), `bytes 0-1/${size}`);
+  assert.strictEqual((await some.arrayBuffer()).byteLength, 2);
+  const end = await song("bytes=-100");
+  assert.strictEqual((await end.arrayBuffer()).byteLength, 100);
+  assert.strictEqual((await song(`bytes=${size}-`)).status, 416);
+
   server.close();
   console.log("ok", {
     good: good.score,

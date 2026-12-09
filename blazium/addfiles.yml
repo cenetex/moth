@@ -17,3 +17,7 @@ asset:
     - file: game.js
     - file: phaser.min.js
     - file: phaser-license.txt
+    - file: songs/1.m4a
+    - file: songs/2.m4a
+    - file: songs/3.m4a
+    - file: songs/4.m4a

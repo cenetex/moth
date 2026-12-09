@@ -13,6 +13,7 @@ Tap, click or press space to leap from star to star.
 - Land dead centre to grow your combo.
 - Fly close to the black hole and stars are worth two or three times as much.
 - Fall in and you bounce out, but each bounce costs more points than the last.
+- Go deeper to hear new songs. Press M to turn the music off.
 - Light the twelve signs of the zodiac, star by star.
 
 Everyone gets the same sky each day. You can race the ghosts of the best flights.
@@ -39,6 +40,7 @@ Then open <http://localhost:8080>.
 
 - [index.html](index.html) is the whole game: rules, drawing and sound, with no libraries.
 - [server.js](server.js) serves the game and keeps the daily leaderboard.
+- [songs](songs) holds the music, made with Suno.
 - [blazium](blazium) wraps the game in Phaser for Blazium.
 
 The server does not trust scores. The game sends a list of taps, and the server plays the run again with the same code to work out the score. So the game must give the same result on every device.

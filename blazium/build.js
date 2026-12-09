@@ -25,6 +25,7 @@ fs.writeFileSync(path.join(out, "index.html"),
   '<script src="phaser.min.js"></script>\n    <script src="moth.js"></script>\n    <script src="game.js"></script>' + tail);
 for (const f of ["game.js", "addfiles.yml"])
   fs.copyFileSync(path.join(__dirname, f), path.join(out, f));
+fs.cpSync(path.join(root, "songs"), path.join(out, "songs"), { recursive: true });
 if (!fs.existsSync(path.join(out, "phaser.min.js"))) {
   const tmp = fs.mkdtempSync(path.join(require("os").tmpdir(), "phaser-"));
   execFileSync("npm", ["pack", "phaser@" + PHASER, "--silent"], { cwd: tmp });
