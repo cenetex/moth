@@ -2423,20 +2423,27 @@ void main(){
           g.globalAlpha = num ? Math.min(1, (1 - q.t) * 2) : 1 - q.t;
           g.save();
           if (num) {
-            // The score counts in the middle of the black hole, upright and glowing into it,
-            // sized to fit. Too far from the hole, it is out of sight.
+            // The score counts softly in the middle of the black hole, then is pulled in:
+            // it shrinks and turns away. Too far from the hole, it is out of sight.
             const m = g.getTransform(),
               d = Math.hypot(m.a, m.b),
+              pull = eOut(seg(q.t * q.life, 0.85, q.life - 0.85)),
               size =
-                Math.min(hz * 0.85, (hz * 2.1) / String(shown).length) *
+                Math.min(hz * 0.42, (hz * 1.05) / String(shown).length) *
                 grow *
-                (1 + 0.15 * Math.sin(Math.PI * k)),
+                (1 + 0.12 * Math.sin(Math.PI * k)) *
+                (1 - pull),
               col = tierOf(shown, q.n);
+            if (size < 1) {
+              g.restore();
+              continue;
+            }
             g.setTransform(d, 0, 0, d, m.e, m.f);
+            g.rotate(pull * 1.2);
             g.globalCompositeOperation = "lighter";
-            g.globalAlpha *= 0.8;
+            g.globalAlpha = 0.55 * Math.min(1, q.t * 6) * (1 - pull * 0.6);
             g.shadowColor = col;
-            g.shadowBlur = 18 * d;
+            g.shadowBlur = 10 * d;
             text(shown, 0, size * 0.36, size, col, 800);
             g.globalCompositeOperation = "source-over";
           } else {
