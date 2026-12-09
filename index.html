@@ -1314,11 +1314,12 @@
         while ((pts -= 2 * n++ + 1) >= 0) k++;
         return k;
       }
-      function tierOf(pts, n) {
+      function tierAt(pts, n) {
         const top = Math.max(5, bouncesFor(best, 0)),
           k = bouncesFor(pts, n);
-        return TIERS[k >= top ? 5 : Math.floor((5 * k) / top)];
+        return k >= top ? 5 : Math.floor((5 * k) / top);
       }
+      const tierOf = (pts, n) => TIERS[tierAt(pts, n)];
       // A black hole throws the moth back, along (ux, uy) from its centre.
       // Each bounce costs more than the last: 1, 3, 5, 7 and so on.
       function bounceOff(ux, uy, v) {
@@ -2379,14 +2380,18 @@ void main(){
               : p.node
                 ? 0.35 + 0.65 * Math.abs(Math.sin(time * 9))
                 : 0.45 + 0.4 * Math.abs(Math.sin(time * 22));
+          // A neon moth: the higher its tier, the brighter it burns.
+          const tier = tierAt(score, bounceN);
           drawMoth(
             p.x,
             p.y,
             head,
             flap,
-            tierOf(score, bounceN),
+            TIERS[tier],
             1.25 * (p.node ? 1 + Math.min(1, p.node.pulse) * 0.2 : 1),
-            hot,
+            TIERS[tier],
+            (6 + 5 * tier) * S,
+            1 + (tier >> 1),
           );
           g.globalAlpha = 1;
         }
@@ -2557,42 +2562,43 @@ void main(){
           g.stroke();
         }
       }
-      // The moth: nose along +x, wings folded by flap (0 shut, 1 open).
-      function drawMoth(x, y, rot, flap, col, sc, glow) {
+      // The moth, all one colour: nose along +x, wings folded by flap (0 shut, 1 open).
+      // Each pass of glow is drawn over the last, so more passes burn brighter.
+      function drawMoth(x, y, rot, flap, col, sc, glow, blur = 16, passes = 1) {
         g.save();
         g.translate(x, y);
         g.rotate(rot);
         g.scale(sc, sc);
-        if (glow) {
-          g.shadowColor = glow;
-          g.shadowBlur = 16;
-        }
-        g.fillStyle = col;
-        for (const sd of [-flap, flap]) {
+        g.fillStyle = g.strokeStyle = col;
+        g.lineWidth = 0.8;
+        for (let i = 0; i < passes; i++) {
+          if (glow) {
+            g.shadowColor = glow;
+            g.shadowBlur = blur;
+          }
+          for (const sd of [-flap, flap]) {
+            g.beginPath();
+            g.moveTo(2, 0);
+            g.bezierCurveTo(9, sd * 4, 7, sd * 15, -3, sd * 13);
+            g.bezierCurveTo(-6, sd * 9, -3, sd * 3, 0, 0);
+            g.fill();
+            g.beginPath();
+            g.moveTo(-1, 0);
+            g.bezierCurveTo(-3, sd * 5, -10, sd * 10, -11, sd * 5);
+            g.bezierCurveTo(-11, sd * 2, -5, sd, -1, 0);
+            g.fill();
+          }
           g.beginPath();
-          g.moveTo(2, 0);
-          g.bezierCurveTo(9, sd * 4, 7, sd * 15, -3, sd * 13);
-          g.bezierCurveTo(-6, sd * 9, -3, sd * 3, 0, 0);
-          g.fill();
+          g.moveTo(4, 0);
+          g.quadraticCurveTo(8, -2, 10, -5);
+          g.moveTo(4, 0);
+          g.quadraticCurveTo(8, 2, 10, 5);
+          g.stroke();
           g.beginPath();
-          g.moveTo(-1, 0);
-          g.bezierCurveTo(-3, sd * 5, -10, sd * 10, -11, sd * 5);
-          g.bezierCurveTo(-11, sd * 2, -5, sd, -1, 0);
+          g.ellipse(-1, 0, 6, 1.8, 0, 0, TAU);
           g.fill();
         }
         g.shadowBlur = 0;
-        g.strokeStyle = col;
-        g.lineWidth = 0.8;
-        g.beginPath();
-        g.moveTo(4, 0);
-        g.quadraticCurveTo(8, -2, 10, -5);
-        g.moveTo(4, 0);
-        g.quadraticCurveTo(8, 2, 10, 5);
-        g.stroke();
-        g.fillStyle = "#fff";
-        g.beginPath();
-        g.ellipse(-1, 0, 6, 1.8, 0, 0, TAU);
-        g.fill();
         g.restore();
       }
       // Right-hand track: your score climbing to today's best and the rivals' scores.
