@@ -1104,7 +1104,13 @@
         beep(659, 0.35, "triangle", 0.08);
         beep(784, 0.5, "sine", 0.08);
       }
+      // The score, counting from what it was to what it is. Only the newest one shows.
+      function popScore(was, at) {
+        pops = pops.filter((q) => q.was === undefined);
+        pops.push({ was, text: score, t: 0, life: 1.4, ...at });
+      }
       function land(n, perfect, cr, dx, dy) {
+        const was = score;
         p.node = n;
         p.ang = datan2(dy, dx);
         p.dir = cr >= 0 ? 1 : -1;
@@ -1174,13 +1180,11 @@
             });
             beep(784, 0.4, "triangle", 0.1);
           }
-          pops.push({
+          popScore(was, {
             x: n.x,
             y: n.y,
             up: n.r + 14,
-            text: score,
             size: deep ? 34 : perfect ? 28 : 22,
-            t: 0,
             col:
               score > best && best ? "#3dffa8" : perfect ? "#ffd23f" : "#fff",
           });
@@ -1233,6 +1237,7 @@
       // A black hole throws the moth back, along (ux, uy) from its centre.
       // Each bounce costs more than the last: 1, 3, 5, 7 and so on.
       function bounceOff(ux, uy, v) {
+        const was = score;
         score -= toll();
         bounceN++;
         findZone();
@@ -1246,13 +1251,12 @@
         p.vy *= v / q;
         p.fly = 0;
         shake = 12;
-        pops.push({
-          x: p.x,
-          y: p.y,
+        // It stays with the moth, which is thrown far.
+        popScore(was, {
+          on: p,
           up: 24,
-          text: score,
-          size: 28,
-          t: 0,
+          size: 32,
+          life: 1.8,
           col: "#ff5cae",
         });
         burst(p.x, p.y, 30, "#ff3ca0", 300);
@@ -1389,7 +1393,7 @@
           q.vx *= damp;
           q.vy *= damp;
         }
-        pops = pops.filter((q) => (q.t += dt) < 1);
+        pops = pops.filter((q) => (q.t += dt / (q.life || 1)) < 1);
         picks = picks.filter((k) => (k.t += dt) < 0.9);
         if (state === "dead") {
           deadT += dt;
@@ -2306,17 +2310,22 @@ void main(){
         g.shadowColor = "rgba(5,2,12,.9)";
         g.shadowBlur = 6;
         for (const q of pops) {
-          g.globalAlpha = 1 - q.t;
-
+          const num = q.was !== undefined,
+            k = num ? seg(q.t * q.life, 0.2, 0.6) : 0,
+            at = q.on || q;
+          // A counting number stays bright until the count is done.
+          g.globalAlpha = num ? Math.min(1, (1 - q.t) * 2) : 1 - q.t;
           g.save();
           // Text is lifted above its star on screen, whichever way the sky is turned.
-          g.translate(q.x, q.y);
+          g.translate(at.x, at.y);
           g.rotate(-camRot);
           text(
-            q.text,
+            num ? Math.round(q.was + (q.text - q.was) * k) : q.text,
             0,
             -(q.up || 0) - (1 - Math.pow(1 - q.t, 3)) * 40,
-            (q.size || 18) * Math.min(1, 0.5 + q.t / 0.3),
+            (q.size || 18) *
+              Math.min(1, 0.5 + q.t / 0.3) *
+              (1 + 0.3 * Math.sin(Math.PI * k)),
             q.col,
             800,
           );
