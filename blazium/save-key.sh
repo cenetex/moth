@@ -8,7 +8,7 @@ if [ -z "$token" ] || [ -z "$secret" ]; then
   echo "The clipboard does not hold both parts of the key. Copy the whole key box, then run this again."
   exit 1
 fi
-BLAZIUM_ACCESS_TOKEN=$token BLAZIUM_SECRET_KEY=$secret npx --yes @blazium-games/cli@0.1.35 info > /dev/null ||
+BLAZIUM_ACCESS_TOKEN=$token BLAZIUM_SECRET_KEY=$secret npx --yes @blazium-games/cli@0.1.36 info > /dev/null ||
   { echo "That key did not work. Nothing was saved."; exit 1; }
 printf %s "$token" | gh secret set BLAZIUM_ACCESS_TOKEN -R cenetex/moth
 printf %s "$secret" | gh secret set BLAZIUM_SECRET_KEY -R cenetex/moth

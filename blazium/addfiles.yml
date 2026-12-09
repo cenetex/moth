@@ -8,15 +8,11 @@ asset:
   os: web
   arch: wasm32
   channel: stable
-  web_engine: phaser
-  web_version: "4.2.1"
-  web_variant: browser
+  web_engine: web
+  web_version: "1"
+  web_variant: custom
   files:
     - file: index.html
-    - file: moth.js
-    - file: game.js
-    - file: phaser.min.js
-    - file: phaser-license.txt
     - file: songs/1.m4a
     - file: songs/2.m4a
     - file: songs/3.m4a
