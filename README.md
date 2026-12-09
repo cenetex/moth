@@ -39,14 +39,14 @@ Then open <http://localhost:8080>.
 | --- | --- |
 | `npm start` | Runs the game and the leaderboard |
 | `npm run check` | Plays test runs and checks their scores |
-| `npm run blazium` | Builds the Phaser version in `dist/blazium/phaser` |
+| `npm run blazium` | Builds the Blazium version in `dist/blazium/web` |
 
 ## How it works
 
 - [index.html](index.html) is the whole game: rules, drawing and sound, with no libraries.
 - [server.js](server.js) serves the game and keeps the daily leaderboard.
 - [songs](songs) holds the music, made with Suno.
-- [blazium](blazium) wraps the game in Phaser for Blazium.
+- [blazium](blazium) builds the plain page for Blazium.
 
 The server does not trust scores. The game sends a list of taps, and the server plays the run again with the same code to work out the score. So the game must give the same result on every device.
 
