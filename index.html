@@ -126,6 +126,8 @@
         trailT = 0,
         why = "";
       let best = 0,
+        // Your best score ever, on any day. Colours are measured against it.
+        bestEver = 0,
         bestHops = 0,
         daily = true,
         rnd = Math.random,
@@ -147,6 +149,16 @@
         const k = keys();
         best = +store(k[0]) || 0;
         bestHops = +store(k[1]) || 0;
+        bestEver = +store("moth.bestEver") || 0;
+        if (!bestEver)
+          try {
+            for (let i = 0; i < localStorage.length; i++) {
+              const n = localStorage.key(i);
+              if (/^moth\.(best|open\.daily\.)/.test(n) && !/Hops/.test(n))
+                bestEver = Math.max(bestEver, +localStorage.getItem(n) || 0);
+            }
+          } catch (e) {}
+        bestEver = Math.max(bestEver, best);
       }
       loadBest();
       function seeded(str) {
@@ -395,6 +407,10 @@
         // Free bounces banked by passing nebulas, at most two. Each lights a ring round the hole.
         free = 0,
         freeT = 0,
+        // The trampoline: a tap close to a bounce, before or after, throws the moth harder.
+        flyTap = -99,
+        bounceAt = -99,
+        sprung = true,
         eatT = 0;
       // The zodiac. p: stars, from the real figures, north up. o: the order to light them. e: which stars join. f: filled parts.
       const ZODIAC = [
@@ -902,7 +918,7 @@
         acc = 0;
 
       // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
-      const SIM = 109;
+      const SIM = 110;
       const GHOST_COLS = ["#8fb8ff", "#a99bff", "#9aa6d8", "#c3a8e0"];
       let ghosting = false,
         ghosts = [],
@@ -1075,6 +1091,8 @@
         signMul = 1;
         free = 0;
         freeT = 0;
+        flyTap = bounceAt = -99;
+        sprung = true;
         eatT = 0;
         score = 0;
         hops = 0;
@@ -1333,7 +1351,7 @@
         return k;
       }
       function tierAt(pts, n) {
-        const top = Math.max(5, bouncesFor(best, 0)),
+        const top = Math.max(5, bouncesFor(bestEver, 0)),
           k = bouncesFor(pts, n) + free;
         return k >= top ? 5 : Math.floor((5 * k) / top);
       }
@@ -1362,6 +1380,9 @@
         p.vy *= v / q;
         p.fly = 0;
         shake = 12;
+        bounceAt = stepN;
+        sprung = false;
+        if (stepN - flyTap <= SPRING) spring();
         if (!paid) {
           pops.push({ on: p, up: 40, text: "FREE", t: 0, life: 1.2, col: "#9dffe0" });
           burst(p.x, p.y, 30, "#9dffe0", 300);
@@ -1403,6 +1424,7 @@
         burst(p.x, p.y, 40, "#ff3ca0", 320);
         beep(110, 0.5, "sawtooth", 0.12);
         if (ghosting) return;
+        if (score > bestEver) store("moth.bestEver", (bestEver = score));
         if (score > best) {
           best = score;
           bestHops = hops;
@@ -1435,7 +1457,22 @@
           startStep = stepN;
         }
         if (p.node) launch();
-        else buf = 0.12;
+        else {
+          buf = 0.12;
+          flyTap = stepN;
+          if (!sprung && stepN - bounceAt <= SPRING) spring();
+        }
+      }
+      // How many steps either side of a bounce a tap still counts.
+      const SPRING = 10;
+      function spring() {
+        sprung = true;
+        p.vx *= 1.35;
+        p.vy *= 1.35;
+        pops.push({ on: p, up: 46, text: "BOOST", t: 0, life: 1, col: "#ffe680" });
+        burst(p.x, p.y, 16, "#ffe680", 360);
+        beep(880, 0.12, "triangle", 0.1);
+        beep(1320, 0.18, "sine", 0.06);
       }
       function wake() {
         try {
