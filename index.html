@@ -1765,6 +1765,7 @@
       // moth arrives a little late, so the sky goes back to a copy from just before it and plays
       // the steps again. Older than the copies kept, it plays the whole round again from the start.
       const NET_KEEP = 240,
+        NET_LATE = 90,
         STEP_MS = 1000 * STEP;
       const mine = () => (WORLD ? w.moths[net.me] : w.moths[0]);
       // Your moth while it flies, then whichever moth the sky follows.
@@ -1834,6 +1835,7 @@
         return (h >>> 0).toString(16);
       }
       function netPress() {
+        if (!net.ws || net.ws.readyState !== 1) return;
         if (net.phase === "open") {
           const m = mine();
           if (!m || m.state !== "dead" || m.deadT > 0.45) netSend({ t: "go" });
@@ -1880,6 +1882,15 @@
           for (const [s, i] of o.taps) addIn(s, i);
           reset();
           w.p = viewMoth();
+        } else if (o.t === "open") {
+          // No round is running. One that ran while you were away is gone.
+          if (net.phase === "open") return;
+          Object.assign(net, { n: 1, me: 0, r: o.r, phase: "open", t0: 0, deadAt: -1, sent: false, agree: null, names: [] });
+          net.ins.clear();
+          net.pend.clear();
+          net.snaps.clear();
+          reset();
+          w.p = viewMoth();
         } else if (o.t === "names" && o.r === net.r && Array.isArray(o.names)) {
           net.names = o.names.map((x) => String(x).slice(0, 32));
         } else if (o.t === "tap" && o.r === net.r) {
@@ -1897,7 +1908,6 @@
         } else if (o.t === "end" && o.r === net.r) {
           net.phase = "open";
           net.agree = o.agree;
-          console.log("moth world", WORLD, "round", o.r, "hash", net.hash, o.agree ? "all agree" : "differ", o.hashes);
         }
       }
       const PICK = typeof window !== "undefined";
@@ -1924,8 +1934,12 @@
         ["sign", "#b082ff"],
         ["revive", mothCol(0)],
       ];
-      const menuOn = () =>
-        PICK && !pad && (!WORLD || net.phase === "open") && (w.p.state === "ready" || (WORLD && w.p.state === "dead" && w.p.deadT > 0.45));
+      // In a round the list shows only while you watch or your moth is down, so you can leave.
+      const menuOn = () => {
+        if (!PICK || pad) return false;
+        if (WORLD && net.phase !== "open") return (!mine() || mine().state === "dead") && (w.p.state !== "dead" || w.p.deadT > 0.45);
+        return w.p.state === "ready" || (WORLD && w.p.state === "dead" && w.p.deadT > 0.45);
+      };
       function menuLoad() {
         menu.at = performance.now();
         if (!API) return (menu.rows = []);
@@ -2093,12 +2107,8 @@
         menu.page = 0;
         menu.at = -1e9;
         name = String(name).toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 24);
-        if (net.ws) {
-          const ws = net.ws;
-          net.ws = null;
-          ws.onclose = null;
-          ws.close();
-        }
+        netDrop();
+        netWait = 2000;
         WORLD = name;
         daily = !WORLD;
         Object.assign(net, { n: 1, me: 0, r: 0, phase: WORLD ? "open" : "", t0: 0, here: 0, deadAt: -1, sent: false, agree: null, msg: "", names: [], lv: 0, pin, locked: false, lockMine: false });
@@ -2284,6 +2294,9 @@
         } catch (e) {}
       }
       // ---- end of the Blazium lobby block ----
+      // Only one socket and one retry at a time; each retry waits twice as long, up to 30 s.
+      let netRetry = 0,
+        netWait = 2000;
       function netConnect() {
         if (!WORLD || !API || typeof WebSocket === "undefined") {
           net.msg = WORLD ? "no server" : "";
@@ -2301,12 +2314,16 @@
         }
         const u = new URL(API + "/world", location.href);
         u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
-        u.search = "name=" + encodeURIComponent(WORLD) + "&tab=" + encodeURIComponent(tab) + "&id=" + encodeURIComponent(pid) + (net.pin ? "&pin=" + net.pin : "");
+        u.search = "name=" + encodeURIComponent(WORLD) + "&tab=" + encodeURIComponent(tab) + "&id=" + encodeURIComponent(pid) + "&v=" + SIM + (net.pin ? "&pin=" + net.pin : "");
+        netDrop();
         const ws = (net.ws = new WebSocket(u));
         let pings = 0,
           timer = 0;
         ws.onopen = () => {
+          if (net.ws !== ws) return;
           net.msg = "";
+          // The server says again whether the world is locked, and gives the PIN only to its locker.
+          net.locked = net.lockMine = false;
           if (bz.name) netSend({ t: "name", n: bz.name });
           const ping = () => {
             if (net.ws !== ws) return;
@@ -2316,22 +2333,35 @@
           ping();
         };
         ws.onmessage = (e) => {
+          if (net.ws !== ws) return;
+          netWait = 2000;
           try {
             netMsg(JSON.parse(e.data));
           } catch (x) {}
         };
         ws.onclose = (e) => {
+          if (net.ws !== ws) return;
           clearTimeout(timer);
           net.ws = null;
+          const code = (e && e.code) || 0,
+            why = code >= 4000 ? String(e.reason || "").slice(0, 24) : "";
           // A locked world said no: ask for its PIN instead of trying again.
-          if (e && (e.code === 4003 || e.code === 4029)) {
-            net.msg = String(e.reason || "locked").slice(0, 24);
-            if (e.code === 4003) openPad(WORLD, net.msg);
-            return;
-          }
-          net.msg = "reconnecting";
-          setTimeout(netConnect, 2000);
+          if (code === 4003) return openPad(WORLD, (net.msg = why || "locked"));
+          // An old page, or a name the server will never take: trying again cannot help.
+          if (code === 4009) return (net.msg = "NEW VERSION · RELOAD");
+          if (code === 4000) return (net.msg = why || "refused");
+          net.msg = why || "reconnecting";
+          netRetry = setTimeout(netConnect, netWait);
+          netWait = Math.min(30000, netWait * 2);
         };
+      }
+      function netDrop() {
+        clearTimeout(netRetry);
+        netRetry = 0;
+        if (!net.ws) return;
+        const ws = net.ws;
+        net.ws = null;
+        ws.close();
       }
       // Each frame in a world: catch the sky up to the shared clock.
       function netFrame(d) {
@@ -2352,6 +2382,13 @@
           netStep();
         }
         ghosting = false;
+        // Your tap that never came back was dropped by the server: the sky plays on without it.
+        for (const [q, s] of net.pend)
+          if (w.stepN - s > NET_LATE) {
+            net.pend.delete(q);
+            dropIn(s, net.me);
+            rewind(s);
+          }
         w.p = viewMoth();
         // Once every moth is down and no late tap can change that, say how it ended.
         if (w.moths.every((m) => m.state === "dead")) {
