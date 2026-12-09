@@ -13,7 +13,7 @@ Tap, click or press space to leap from star to star.
 - Land dead centre to grow your combo.
 - Fly close to the black hole and stars are worth two or three times as much.
 - Fall in and you bounce out, but each bounce costs more points than the last.
-- Go deeper to hear new songs. Press M to turn the music off.
+- Reach zone 2 to start the music. Each deeper zone adds a song. Press M to turn the music off.
 - Light the twelve signs of the zodiac, star by star.
 
 Everyone gets the same sky each day. You can race the ghosts of the best flights.

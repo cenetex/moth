@@ -282,41 +282,38 @@
         } catch (e) {}
       }
 
-      // Four songs. The first plays from the start, and each deeper zone brings the next.
-      // Each goes on from where it last stopped.
-      const songs = [1, 2, 3, 4].map((n) => ({ src: "songs/" + n + ".m4a" }));
-      let song = null,
+      // No music until zone 2. Each new zone queues its song, and the queue plays round and round,
+      // run after run. File names never change, as browsers keep them.
+      const songs = [5, 1, 2, 3, 4];
+      let el,
+        vol,
+        songAt = 0,
+        queued = 0,
+        playing = false,
         musicOn = store("moth.music") !== "off";
+      const songSrc = () => "songs/" + songs[songAt] + ".m4a";
       function music(touch) {
-        const want =
-          ac && musicOn && !document.hidden
-            ? songs[Math.min(songs.length - 1, zoneTop)]
-            : null;
+        queued = Math.max(queued, Math.min(songs.length, zoneTop));
+        const on = !!(ac && queued && musicOn && !document.hidden);
         // A browser may refuse a song until the next touch.
-        if (want === song && !(touch && want && want.el.paused)) return;
+        if (on === playing && !(touch && on && el && el.paused)) return;
+        playing = on;
         try {
-          if (song && song !== want) {
-            const old = song;
-            old.vol.gain.setTargetAtTime(0, ac.currentTime, 0.6);
-            if (document.hidden || !musicOn) old.el.pause();
-            else
-              setTimeout(() => {
-                if (song !== old) old.el.pause();
-              }, 3000);
+          if (!on) return el && el.pause();
+          if (!el) {
+            el = new Audio(songSrc());
+            el.onended = () => {
+              songAt = (songAt + 1) % queued;
+              el.src = songSrc();
+              if (playing) el.play().catch(() => {});
+            };
+            vol = ac.createGain();
+            ac.createMediaElementSource(el).connect(vol).connect(ac.destination);
           }
-          song = want;
-          if (!want) return;
-          if (!want.el) {
-            want.el = new Audio(want.src);
-            want.el.loop = true;
-            want.vol = ac.createGain();
-            want.vol.gain.value = 0;
-            ac.createMediaElementSource(want.el)
-              .connect(want.vol)
-              .connect(ac.destination);
-          }
-          want.vol.gain.setTargetAtTime(0.35, ac.currentTime, 0.6);
-          want.el.play().catch(() => {});
+          vol.gain.cancelScheduledValues(ac.currentTime);
+          vol.gain.setValueAtTime(0, ac.currentTime);
+          vol.gain.setTargetAtTime(0.35, ac.currentTime, 0.6);
+          el.play().catch(() => {});
         } catch (e) {}
       }
       function toggleMusic() {
