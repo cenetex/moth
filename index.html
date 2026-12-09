@@ -1051,7 +1051,7 @@
         acc = 0;
 
       // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
-      const SIM = 114;
+      const SIM = 115;
       const GHOST_COLS = ["#8fb8ff", "#a99bff", "#9aa6d8", "#c3a8e0"];
       let ghosting = false,
         ghosts = [],
@@ -1313,13 +1313,32 @@
         w.p.vy = dcos(w.p.ang) * w.p.dir * v;
         w.p.from = w.p.node;
         w.p.node = null;
-        // An ember left alone goes out, so its fuse is whole again for the next moth.
-        if (n && n.type === "fade" && !n.gone && !held(n)) n.fade = 1;
         w.p.comet = w.p.charged ? 2 : 0;
         w.p.charged = 0;
         w.p.fly = 0;
         w.p.left = false;
         beep(240 + speed() * 0.4, 0.06, "triangle", 0.06);
+      }
+
+      // A lit ember burns out: a supernova, and every moth on it is thrown off.
+      function blow(n) {
+        n.gone = true;
+        pops.push({ x: n.x, y: n.y, up: n.r + 14, text: "BURNED OUT", t: 0, col: "#ff5c8a" });
+        beep(120, 0.25, "triangle", 0.1);
+        if (!ghosting) {
+          novas.push({ x: n.x, y: n.y, r: n.r, t: 0, ph: rand(0, TAU) });
+          burst(n.x, n.y, 40, "#ffd9a8", 420);
+          burst(n.x, n.y, 24, "#b98cff", 260);
+          beep(70, 0.6, "sine", 0.1);
+          shake = Math.max(shake, 10);
+        }
+        const p = w.p;
+        for (const m of w.moths)
+          if (m.node === n) {
+            w.p = m;
+            launch();
+          }
+        w.p = p;
       }
 
       // A power-up, thrown out of a star when the moth flies through its glowing heart.
@@ -1375,6 +1394,8 @@
       function land(n, perfect, cr, dx, dy) {
         const was = w.p.pot.score;
         w.p.node = n;
+        // A moth lights an ember, and once lit it burns down whether or not a moth stays.
+        if (n.type === "fade") n.burn = true;
         w.p.landAt = w.stepN;
         w.p.ang = datan2(dy, dx);
         w.p.dir = cr >= 0 ? 1 : -1;
@@ -2617,30 +2638,6 @@
           w.p.ang += w.p.dir * Math.min(speed() / w.p.rad, 4.5) * dt;
           w.p.x = w.p.node.x + dcos(w.p.ang) * w.p.rad;
           w.p.y = w.p.node.y + dsin(w.p.ang) * w.p.rad;
-          const on = w.p.node;
-          if (on.type === "fade" && w.p.state === "play") {
-            on.fade -= dt / 0.875;
-            if (on.fade <= 0) {
-              on.gone = true;
-              pops.push({
-                x: on.x,
-                y: on.y,
-                up: on.r + 14,
-                text: "BURNED OUT",
-                t: 0,
-                col: "#ff5c8a",
-              });
-              beep(120, 0.25, "triangle", 0.1);
-              if (!ghosting) {
-                novas.push({ x: on.x, y: on.y, r: on.r, t: 0, ph: rand(0, TAU) });
-                burst(on.x, on.y, 40, "#ffd9a8", 420);
-                burst(on.x, on.y, 24, "#b98cff", 260);
-                beep(70, 0.6, "sine", 0.1);
-                shake = Math.max(shake, 10);
-              }
-              launch();
-            }
-          }
         } else {
           w.p.fly += dt;
           for (const h of w.holes) {
@@ -2843,6 +2840,7 @@
             n.r = n.base * shrink(n.d) * (1 + 0.28 * dsin(w.runT * 4 + n.ph));
             n.o = n.ot = n.r;
           }
+          if (n.type === "fade" && n.burn && !n.gone && (n.fade -= dt / 0.875) <= 0) blow(n);
         }
         if (!ghosting) {
           const damp = Math.pow(0.96, dt * 60);
