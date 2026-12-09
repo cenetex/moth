@@ -135,6 +135,8 @@
         agree: null,
         msg: "",
         names: [],
+        // The world's level: the best score a round in it has ever made.
+        lv: 0,
       };
       // Each other moth has its own colour.
       const mothCol = (i) => `hsl(${(150 + i * 137.5) % 360},90%,70%)`;
@@ -178,6 +180,8 @@
         stepN: 0,
         startStep: -1,
         freeze: 0,
+        // Revives caught this round.
+        revN: 0,
       };
       let W, H, S, OX, dpr;
       let camY,
@@ -277,7 +281,7 @@
           .catch(() => {});
       }
       function submitRun() {
-        if (!API || !daily || !w.p.score) return;
+        if (!API || !daily || !w.p.pot.score) return;
         fetch(API + "/score", {
           method: "POST",
           headers: { "content-type": "text/plain" },
@@ -311,7 +315,7 @@
         DRIFT = 0.35;
       const rand = (a, b) => a + Math.random() * (b - a);
       // How far the climb has come. Zones, speed and difficulty follow the score, so a bounce sends you back.
-      const climb = (more = 0) => (w.p.score + more) / 3;
+      const climb = (more = 0) => (w.p.pot.score + more) / 3;
       const speed = () => Math.min(110 + climb() * 3, 220);
 
       const glc = document.getElementById("gl");
@@ -371,8 +375,8 @@
         playing = false,
         musicOn = store("moth.music") !== "off";
       function music(touch) {
-        songTop = Math.min(songTop, w.p.zoneTop);
-        while (songTop < w.p.zoneTop) {
+        songTop = Math.min(songTop, w.p.pot.zoneTop);
+        while (songTop < w.p.pot.zoneTop) {
           const s = songs[songTop++];
           if (s && !queue.includes(s)) queue.push(s);
         }
@@ -818,8 +822,12 @@
           };
         out.nodes = src.nodes.map(star);
         out.sign = sign(src.sign);
+        const pots = [];
         out.moths = src.moths.map((m) => {
           const k = { ...m };
+          let j = pots.indexOf(m.pot);
+          if (j < 0) j = pots.push(m.pot, { ...m.pot }) - 2;
+          k.pot = pots[j + 1];
           k.node = star(m.node);
           k.from = star(m.from);
           k.taps = m.taps.slice();
@@ -858,6 +866,8 @@
             ot: r,
             met: 0,
             leftAt: -1,
+            // A revive: the number of the swallowed moth it brings back, plus one.
+            rev: 0,
           },
           o,
         );
@@ -1066,11 +1076,11 @@
         }
       }
       function saveOwnGhost() {
-        if (!daily || !w.p.score) return;
+        if (!daily || !w.p.pot.score) return;
         const list = ownGhosts();
-        list.push({ score: w.p.score, taps: w.p.taps.slice() });
+        list.push({ score: w.p.pot.score, taps: w.p.taps.slice() });
         // Flown just now, so there is no need to work it out again.
-        ghostCache.set(DAY + w.p.taps.join(), { ...flown, score: w.p.score });
+        ghostCache.set(DAY + w.p.taps.join(), { ...flown, score: w.p.pot.score });
         list.sort((a, b) => b.score - a.score);
         // Kept in memory too, for pages that may not store anything.
         ownMem = JSON.stringify(list.slice(0, 5));
@@ -1123,7 +1133,7 @@
             w.stepN++;
             if (w.startStep >= 0) {
               xy.push(w.p.x, w.p.y);
-              sc.push(w.p.score);
+              sc.push(w.p.pot.score);
             }
           }
           if (sc.length)
@@ -1133,7 +1143,7 @@
               col: r.me ? "#ffd23f" : GHOST_COLS[ri % GHOST_COLS.length],
               xy,
               sc,
-              score: w.p.score,
+              score: w.p.pot.score,
             });
           if (sc.length) ghostCache.set(key, ghosts[ghosts.length - 1]);
         });
@@ -1202,6 +1212,7 @@
         banner = 0;
         w.runT = 0;
         w.stepN = 0;
+        w.revN = 0;
         boardMsg = "";
         w.hz = 44;
         w.idN = 0;
@@ -1217,6 +1228,7 @@
         // Other moths start round the same star, evenly spaced.
         for (let i = 1; i < net.n; i++) {
           const m = mkMoth(s0);
+          m.pot = w.moths[0].pot;
           m.ang = HPI + (i * TAU) / net.n;
           m.x = s0.x + 46 * dcos(m.ang);
           m.y = s0.y + 46 * dsin(m.ang);
@@ -1262,18 +1274,17 @@
           charged: 0,
           state: "ready",
           deadT: 0,
-          score: 0,
-          peak: 0,
+          // The score and the hole's terms: the score, the most it held, bounces paid and banked,
+          // and the highest zone. Alone they are the moth's; in a world they are the hole's,
+          // one pot for every moth in the round.
+          pot: { score: 0, peak: 0, bounceN: 0, free: 0, zoneTop: 0 },
           combo: 0,
           maxCombo: 0,
           hops: 0,
           buf: 0,
-          free: 0,
           flyTap: -99,
           bounceAt: -99,
           sprung: true,
-          bounceN: 0,
-          zoneTop: 0,
           signMul: 1,
           signsDone: 0,
           taps: [],
@@ -1356,8 +1367,8 @@
         w.p.signsDone++;
         w.p.signMul++;
         const bonus = c.n + w.p.signsDone * 2;
-        w.p.score += bonus;
-        w.p.peak = Math.max(w.p.peak, w.p.score);
+        w.p.pot.score += bonus;
+        w.p.pot.peak = Math.max(w.p.pot.peak, w.p.pot.score);
         w.push += 90;
         pops.push({
           x: n.x,
@@ -1375,10 +1386,10 @@
       // The score, counting from what it was to what it is. Only the newest one shows.
       function popScore(was, at) {
         pops = pops.filter((q) => q.was === undefined);
-        pops.push({ was, n: w.p.bounceN, text: w.p.score, t: 0, life: 1.4, ...at });
+        pops.push({ was, n: w.p.pot.bounceN, text: w.p.pot.score, t: 0, life: 1.4, ...at });
       }
       function land(n, perfect, cr, dx, dy) {
-        const was = w.p.score;
+        const was = w.p.pot.score;
         w.p.node = n;
         w.p.ang = datan2(dy, dx);
         w.p.dir = cr >= 0 ? 1 : -1;
@@ -1427,8 +1438,8 @@
           const gap = far(n.x, n.y) - w.hz,
             mult = gap < 60 ? 3 : gap < 115 ? 2 : 1,
             gain = (1 + w.p.combo + skip * 2) * mult * w.p.signMul;
-          w.p.score += gain;
-          w.p.peak = Math.max(w.p.peak, w.p.score);
+          w.p.pot.score += gain;
+          w.p.pot.peak = Math.max(w.p.pot.peak, w.p.pot.score);
           findZone();
           w.freeze = deep ? 0.08 : perfect ? 0.04 : 0;
           if (n.gold && perfect) {
@@ -1468,10 +1479,64 @@
             beep(f, 0.28, "sine", 0.16);
             beep(f * 1.5, 0.2, "triangle", 0.04);
           } else beep(262, 0.16, "sine", 0.1);
-          if (w.p.score > best) {
+          if (w.p.pot.score > best) {
             newBest = true;
           }
         } else beep(196, 0.1, "sine", 0.07);
+        if (n.rev) revive(n);
+      }
+
+      // A swallowed moth comes back on the star where another moth caught its revive. It keeps
+      // its score and loses its combo.
+      function revive(n) {
+        const i = n.rev - 1,
+          m = w.moths[i];
+        n.rev = 0;
+        if (!m || m.state !== "dead") return;
+        w.revN++;
+        Object.assign(m, {
+          state: "play",
+          node: n,
+          from: null,
+          left: false,
+          ang: w.p.ang + Math.PI,
+          dir: w.p.dir,
+          rad: w.p.rad,
+          vx: 0,
+          vy: 0,
+          fly: 0,
+          buf: 0,
+          comet: 0,
+          charged: 0,
+          combo: 0,
+          deadT: 0,
+        });
+        m.x = n.x + dcos(m.ang) * m.rad;
+        m.y = n.y + dsin(m.ang) * m.rad;
+        const name = WORLD && m === mine() ? "" : " " + (net.names[i] || "moth " + roman(i + 1)).toUpperCase();
+        pops.push({ x: n.x, y: n.y, up: n.r + 60, text: "REVIVE" + name, t: 0, life: 1.6, col: mothCol(i) });
+        burst(m.x, m.y, 30, mothCol(i), 260);
+        beep(523, 0.2, "triangle", 0.1);
+        beep(784, 0.35, "sine", 0.08);
+      }
+      // Each swallowed moth has one revive out in the sky, ahead of the lowest moth still flying.
+      // If the hole takes it, or the moth is swallowed again, a new one comes.
+      function revives() {
+        const L = w.p;
+        w.moths.forEach((m, i) => {
+          if (m.state !== "dead" || w.nodes.some((n) => n.rev === i + 1)) return;
+          const th = datan2(L.y, L.x),
+            R = far(L.x, L.y) + 240;
+          let x = 0,
+            y = 0;
+          for (let k = 0; k < 9; k++) {
+            const a = th + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.32 + i * 0.11;
+            x = dcos(a) * R;
+            y = dsin(a) * R;
+            if (clearOf(x, y, 110)) break;
+          }
+          mkNode(x, y, 40, { rev: i + 1 });
+        });
       }
 
       // Touch a star and fly on. A sign star out of turn is left as it is.
@@ -1486,10 +1551,10 @@
       // The zone the score belongs to. Only a first arrival is announced.
       function findZone() {
         const z = zoneOf(climb());
-        if (z > w.p.zoneTop) {
+        if (z > w.p.pot.zoneTop) {
           // Each new zone is a nebula passed, and banks a free bounce.
-          if (w.p.free < 2) {
-            w.p.free = Math.min(2, w.p.free + z - w.p.zoneTop);
+          if (w.p.pot.free < 2) {
+            w.p.pot.free = Math.min(2, w.p.pot.free + z - w.p.pot.zoneTop);
             pops.push({
               on: w.p,
               up: 62,
@@ -1499,14 +1564,14 @@
               col: "#9dffe0",
             });
           }
-          w.p.zoneTop = z;
+          w.p.pot.zoneTop = z;
           banner = 2.6;
           beep(523, 0.5, "triangle", 0.08);
           beep(784, 0.6, "sine", 0.06);
         } else if (z < w.zone) beep(196, 0.6, "sine", 0.08);
         w.zone = z;
       }
-      const toll = () => 2 * w.p.bounceN + 1;
+      const toll = () => 2 * w.p.pot.bounceN + 1;
       // The colour of the moth and its score: how many bounces the score can pay for, from none
       // to as many as your best score could, and never fewer than five.
       const TIERS = ["#c8dce6", "#8cdcff", "#be82ff", "#ffc85a", "#fff082", "#ff9ce6"];
@@ -1517,22 +1582,29 @@
       }
       function tierAt(pts, n) {
         const top = Math.max(5, bouncesFor(bestEver, 0)),
-          k = bouncesFor(pts, n) + w.p.free;
+          k = bouncesFor(pts, n) + w.p.pot.free;
         return k >= top ? 5 : Math.floor((5 * k) / top);
       }
       const tierOf = (pts, n) => TIERS[tierAt(pts, n)];
+      // A world's colour, by its level on the same steps as a score. A new world is plain.
+      function worldCol(lv) {
+        if (!(lv > 0)) return "rgba(255,255,255,.5)";
+        const top = Math.max(5, bouncesFor(bestEver, 0)),
+          k = bouncesFor(lv, 0);
+        return TIERS[k >= top ? 5 : Math.floor((5 * k) / top)];
+      }
       // A black hole throws the moth back, along (ux, uy) from its centre.
       // Each bounce costs more than the last: 1, 3, 5, 7 and so on.
       function bounceOff(ux, uy, v) {
-        const was = w.p.score,
-          paid = !w.p.free;
+        const was = w.p.pot.score,
+          paid = !w.p.pot.free;
         // A banked bounce is spent first: it costs nothing, and the multiplier stays.
         if (paid) {
-          w.p.score -= toll();
-          w.p.bounceN++;
+          w.p.pot.score -= toll();
+          w.p.pot.bounceN++;
           findZone();
         } else {
-          w.p.free--;
+          w.p.pot.free--;
           freeT = 1;
         }
         const k = w.p.vx * ux + w.p.vy * uy;
@@ -1584,16 +1656,16 @@
           shake = 14;
           why = reason;
         }
-        // A run is worth the most it ever held.
-        w.p.score = w.p.peak;
+        // A run is worth the most it ever held, once every moth on it is gone.
+        if (w.moths.every((m) => m.pot !== w.p.pot || m.state === "dead")) w.p.pot.score = w.p.pot.peak;
         w.freeze = 0.1;
         danger = 0;
         burst(w.p.x, w.p.y, 40, "#ff3ca0", 320);
         beep(110, 0.5, "sawtooth", 0.12);
         if (ghosting || WORLD) return;
-        if (w.p.score > bestEver) store("moth.bestEver", (bestEver = w.p.score));
-        if (w.p.score > best) {
-          best = w.p.score;
+        if (w.p.pot.score > bestEver) store("moth.bestEver", (bestEver = w.p.pot.score));
+        if (w.p.pot.score > best) {
+          best = w.p.pot.score;
           bestHops = w.p.hops;
           const k = keys();
           store(k[0], best);
@@ -1759,7 +1831,7 @@
           const t = String(v);
           for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619);
         };
-        for (const m of w.moths) add([m.x, m.y, m.score, m.hops, m.state, m.taps.join(".")].join());
+        for (const m of w.moths) add([m.x, m.y, m.pot.score, m.hops, m.state, m.taps.join(".")].join());
         add([w.ra, w.hz, w.nodes.length].join());
         return (h >>> 0).toString(16);
       }
@@ -1787,6 +1859,7 @@
             net.off = o.s + rtt / 2 - now;
           }
         } else if (o.t === "here") net.here = o.n;
+        else if (o.t === "lv" && Number.isInteger(o.n)) net.lv = o.n;
         else if (o.t === "round") {
           // A round is about to start, or is under way and you watch it.
           net.r = o.r;
@@ -1858,7 +1931,11 @@
         const rows = (pick.rows || [])
           .filter((x) => x.name !== WORLD)
           .slice(0, 6)
-          .map((x) => [x.name.toUpperCase() + "   " + roman(x.here) + (x.run ? " ·" : ""), x.name, "#fff"]);
+          .map((x) => [
+            x.name.toUpperCase() + (x.level > 0 ? "   " + roman(x.level) : "") + "   ·  " + roman(x.here) + (x.run ? " ·" : ""),
+            x.name,
+            x.level > 0 ? worldCol(x.level) : "#fff",
+          ]);
         if (!pick.rows) rows.push(["…", null, "rgba(255,255,255,.5)"]);
         rows.push(["NEW WORLD", newWorldName, "#ffd23f"]);
         if (WORLD) rows.push(["ALONE", "", "rgba(255,255,255,.7)"]);
@@ -1886,7 +1963,7 @@
         }
         WORLD = name;
         daily = !WORLD;
-        Object.assign(net, { n: 1, me: 0, r: 0, phase: WORLD ? "open" : "", t0: 0, here: 0, deadAt: -1, sent: false, agree: null, msg: "", names: [] });
+        Object.assign(net, { n: 1, me: 0, r: 0, phase: WORLD ? "open" : "", t0: 0, here: 0, deadAt: -1, sent: false, agree: null, msg: "", names: [], lv: 0 });
         net.pend.clear();
         net.ins.clear();
         net.snaps.clear();
@@ -1974,10 +2051,10 @@
         if (w.moths.length < 2) return;
         w.moths
           .map((m, i) => [m, i])
-          .sort((a, b) => b[0].score - a[0].score || a[1] - b[1])
+          .sort((a, b) => b[0].hops - a[0].hops || a[1] - b[1])
           .forEach(([m, i], k) =>
             text(
-              roman(k + 1) + "   " + who(m, i) + "   " + roman(m.score),
+              roman(k + 1) + "   " + who(m, i) + "   " + roman(m.hops) + " ✦",
               cx,
               y + k * 22 * u,
               15 * u,
@@ -1991,7 +2068,7 @@
       // The world's name, who is here, the countdown, and every moth's score.
       function drawWorld(u) {
         const left = 16 * u;
-        text(WORLD.toUpperCase(), left, H - 18 * u, 11 * u, "rgba(255,255,255,.5)", 700, "left");
+        text(WORLD.toUpperCase(), left, H - 18 * u, 11 * u, worldCol(net.lv), 700, "left");
         const status =
           net.msg ||
           (net.phase === "open"
@@ -2009,7 +2086,7 @@
         if (net.r && w.moths.length > 1)
           w.moths.forEach((m, i) =>
             text(
-              (m === mine() ? "▸ " : who(m, i) + "  ") + roman(m.score),
+              (m === mine() ? "▸ " : who(m, i) + "  ") + roman(m.hops) + " ✦",
               left,
               70 * u + i * 18 * u,
               14 * u,
@@ -2070,7 +2147,7 @@
               hy = h.y - w.p.y,
               d2 = hx * hx + hy * hy;
             if (d2 < h.r * h.r) {
-              if (!w.p.free && w.p.score < toll()) return die("Fell past the horizon");
+              if (!w.p.pot.free && w.p.pot.score < toll()) return die("Fell past the horizon");
               const d = Math.sqrt(d2) || 1;
               bounceOff(-hx / d, -hy / d, Math.sqrt(w.p.vx * w.p.vx + w.p.vy * w.p.vy));
               w.p.x = h.x - (hx / d) * (h.r + 2);
@@ -2151,7 +2228,7 @@
         if (w.p.state === "play") {
           const hd = far(w.p.x, w.p.y);
           if (hd < w.hz + 6) {
-            if (!w.p.free && w.p.score < toll()) return die("The black hole took you");
+            if (!w.p.pot.free && w.p.pot.score < toll()) return die("The black hole took you");
             const ux = w.p.x / hd,
               uy = w.p.y / hd;
             if (w.p.node) {
@@ -2343,6 +2420,7 @@
             w.signAt = w.p.hops + 4;
           }
         } else if (w.p.hops >= w.signAt && w.p.node) addSign();
+        if (w.moths.length > 1) revives();
       }
 
       // Scores are shown in Roman numerals. Nothing is N, for nulla.
@@ -2629,7 +2707,7 @@ void main(){
       function rings() {
         const out = new Float32Array(6);
         if (w.p.state !== "play") return out;
-        w.high = RM ? w.p.score : w.high + (w.p.score - w.high) * 0.03;
+        w.high = RM ? w.p.pot.score : w.high + (w.p.pot.score - w.high) * 0.03;
         const z = Math.floor((w.high - 3) / 30);
         for (let i = 0; i < 2; i++) {
           const q = z + i,
@@ -2651,11 +2729,11 @@ void main(){
         0.7 + 1.1 * (((i * 31) % 17) / 17),
       ]);
       function drawBest() {
-        const top = Math.max(best, w.p.peak);
+        const top = Math.max(best, w.p.pot.peak);
         if (w.p.state !== "play" || !top) return;
         const R = heightOf(top),
           fade = clamp01((R - w.hz - 30) / 80);
-        g.fillStyle = w.p.peak > best ? "#9dffd6" : "#dfe8ff";
+        g.fillStyle = w.p.pot.peak > best ? "#9dffd6" : "#dfe8ff";
         // Only the dots in view.
         const edge = Math.hypot(W, H) / S / 2 + 20;
         if (!fade || Math.abs(Math.hypot(camX, camY) - R) > edge) return;
@@ -2788,7 +2866,7 @@ void main(){
         gl.uniform3fv(u.uH, Hh);
         {
           // The moth's glow is its tier colour, brighter at each tier.
-          const t = tierAt(w.p.score, w.p.bounceN),
+          const t = tierAt(w.p.pot.score, w.p.pot.bounceN),
             c = TIERS[t],
             k = (0.7 + 0.45 * t) / 255;
           gl.uniform3f(
@@ -2900,8 +2978,8 @@ void main(){
           // Banked free bounces light the rings, inner first. One spent flashes out.
           g.globalCompositeOperation = "lighter";
           [60, 115].forEach((r, i) => {
-            const on = i < w.p.free,
-              out = i === w.p.free && freeT > 0;
+            const on = i < w.p.pot.free,
+              out = i === w.p.pot.free && freeT > 0;
             if (!on && !out) return;
             const a = on ? 0.55 + (RM ? 0 : 0.2 * Math.sin(time * 3 + i)) : freeT;
             g.lineWidth = 3;
@@ -3016,7 +3094,9 @@ void main(){
           // Amber is yours, cyan is there to catch.
           const tube = lit
             ? "#ffa31a"
-            : n.power
+            : n.rev
+              ? mothCol(n.rev - 1)
+              : n.power
               ? POWER[n.power][1]
               : n.gold
                 ? "#ffe14a"
@@ -3051,6 +3131,26 @@ void main(){
             g.stroke();
           }
           if (n.power && !lit) icon(n.power, n.x, n.y, 0, (n.r * 0.45) / 13);
+          if (n.rev) {
+            // A revive: a cross in the swallowed moth's colour, and a ring that turns.
+            const k = n.r * 0.32,
+              sp = RM ? 0 : time * 1.2;
+            g.globalAlpha = 0.95;
+            g.lineWidth = 4;
+            g.beginPath();
+            g.moveTo(n.x - k, n.y);
+            g.lineTo(n.x + k, n.y);
+            g.moveTo(n.x, n.y - k);
+            g.lineTo(n.x, n.y + k);
+            g.stroke();
+            g.lineWidth = 1.5;
+            for (let q = 0; q < 6; q++) {
+              g.beginPath();
+              g.arc(n.x, n.y, n.r + 8, (q * TAU) / 6 + sp, (q * TAU) / 6 + sp + 0.5);
+              g.stroke();
+            }
+            g.globalAlpha = reach;
+          }
           if (n === nextN && w.p.state === "play") {
             const br = n.r + 10 + (RM ? 0 : Math.sin(time * 5) * 2),
               sp = RM ? 0 : time * 0.8;
@@ -3128,7 +3228,7 @@ void main(){
                 ? 0.35 + 0.65 * Math.abs(Math.sin(time * 9))
                 : 0.45 + 0.4 * Math.abs(Math.sin(time * 22));
           // A neon moth: the higher its tier, the brighter it burns. The shader adds its wide glow.
-          const tier = tierAt(w.p.score, w.p.bounceN),
+          const tier = tierAt(w.p.pot.score, w.p.pot.bounceN),
             col = w.p === mine() ? TIERS[tier] : mothCol(w.moths.indexOf(w.p));
           drawMoth(
             w.p.x,
@@ -3145,7 +3245,7 @@ void main(){
         // The other moths in the sky.
         for (const m of w.moths) {
           if (m === w.p || m.state === "dead") continue;
-          const col = m === mine() ? TIERS[tierAt(m.score, m.bounceN)] : mothCol(w.moths.indexOf(m));
+          const col = m === mine() ? TIERS[tierAt(m.pot.score, m.pot.bounceN)] : mothCol(w.moths.indexOf(m));
           drawMoth(
             m.x,
             m.y,
@@ -3400,7 +3500,7 @@ void main(){
         const topRival = ghosts.reduce((m, gh) => Math.max(m, gh.score), 0),
           goal = Math.max(best, topRival);
         if (!goal) return;
-        const sc = w.p.state === "play" ? w.p.score : 0;
+        const sc = w.p.state === "play" ? w.p.pot.score : 0;
         trackS = RM ? sc : trackS + (sc - trackS) * 0.15;
         const top = Math.max(goal, trackS),
           x = W - 18 * u,
@@ -3419,7 +3519,7 @@ void main(){
           "rgba(255,255,255,.16)",
         );
         if (y1 - fy > 1) {
-          panel(x - 1.5 * u, fy, 3 * u, y1 - fy, 1.5 * u, tierOf(sc, w.p.bounceN));
+          panel(x - 1.5 * u, fy, 3 * u, y1 - fy, 1.5 * u, tierOf(sc, w.p.pot.bounceN));
         }
         const gi = ghostAt();
         for (const gh of ghosts) {
@@ -3658,7 +3758,7 @@ void main(){
         g.fillStyle = `rgba(5,2,12,${0.72 * (RM ? 1 : clamp01(t / 0.3))})`;
         g.fillRect(0, 0, W, H);
         const done = t > 0.95,
-          shown = Math.round(w.p.score * eOut(seg(t, 0.15, 0.8))),
+          shown = Math.round(w.p.pot.score * eOut(seg(t, 0.15, 0.8))),
           pop = done ? 1 + 0.12 * (1 - seg(t, 0.95, 0.25)) : 1;
         const rs = roman(shown);
         g.font = `800 ${84 * u}px ${FONT}`;
@@ -3674,7 +3774,7 @@ void main(){
         g.globalAlpha = seg(t, 1, 0.2);
         if (!newBest && !WORLD) {
           const bw = 180 * u,
-            k = clamp01(w.p.score / Math.max(1, best)) * eOut(seg(t, 0.2, 0.8));
+            k = clamp01(w.p.pot.score / Math.max(1, best)) * eOut(seg(t, 0.2, 0.8));
           panel(
             cx - bw / 2,
             y - 10 * u,
@@ -3711,7 +3811,7 @@ void main(){
         w.stepN++;
         if (on && w.startStep >= 0) {
           flown.xy.push(w.p.x, w.p.y);
-          flown.sc.push(w.p.score);
+          flown.sc.push(w.p.pot.score);
         }
       }
       // On a slow phone the sky is drawn with fewer pixels. If that does not help, it goes back.

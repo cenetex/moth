@@ -7,11 +7,13 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 const crypto = require("crypto");
+const { Worker } = require("worker_threads");
 
 const PORT = +process.env.PORT || 8080;
 const DATA = process.env.MOTH_DATA || path.join(__dirname, "data");
 const HTML = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
-const GAME = new vm.Script(HTML.match(/<script>([\s\S]*?)<\/script>/)[1], {
+const GAME_CODE = HTML.match(/<script>([\s\S]*?)<\/script>/)[1];
+const GAME = new vm.Script(GAME_CODE, {
   filename: "moth.js",
 });
 const MAX_STEPS = 60 * 60 * 20,
@@ -26,10 +28,31 @@ const REPLAY = new vm.Script(`(function (day, list) {
     while (i < list.length && list[i] === s) { tap(); i++; }
     step();
   }
-  return { dead: w.p.state === 'dead', score: w.p.score, lights: w.p.hops, used: i, sim: SIM };
+  return { dead: w.p.state === 'dead', score: w.p.pot.score, lights: w.p.hops, used: i, sim: SIM };
 })`);
 
-function replay(day, taps) {
+// A world round played again from its taps, the way every screen played it. Its score is the
+// pot: the score all the moths of the round shared.
+const WORLD_RUN = `(function (name, n, taps, max) {
+  WORLD = name; daily = false; ghosting = true;
+  net.n = n; net.r = 1; net.me = 0;
+  reset();
+  taps = taps.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let i = 0;
+  const gone = () => w.moths.every((m) => m.state === 'dead');
+  while (w.stepN < max && !gone()) {
+    while (i < taps.length && taps[i][0] < w.stepN) i++;
+    while (i < taps.length && taps[i][0] === w.stepN) {
+      const m = w.moths[taps[i][1]];
+      if (m && m.state !== 'dead') { w.p = m; act(); w.p = lead(); }
+      i++;
+    }
+    update(STEP);
+    w.stepN++;
+  }
+  return { done: gone(), pot: Math.max(...w.moths.map((m) => m.pot.peak)), hash: worldHash(), steps: w.stepN, sim: SIM };
+})`;
+function gameBox() {
   const noop = () => {};
   const canvas = {
     getContext: () => ({}),
@@ -47,9 +70,61 @@ function replay(day, taps) {
     devicePixelRatio: 1,
   };
   box.window = box;
-  const ctx = vm.createContext(box);
+  return box;
+}
+function replay(day, taps) {
+  const ctx = vm.createContext(gameBox());
   GAME.runInContext(ctx, { timeout: 1000 });
   return REPLAY.runInContext(ctx, { timeout: 3000 })(day, taps);
+}
+const WORLD_SCRIPT = new vm.Script(WORLD_RUN);
+function worldReplay(name, n, taps, max) {
+  const ctx = vm.createContext(gameBox());
+  GAME.runInContext(ctx, { timeout: 1000 });
+  return WORLD_SCRIPT.runInContext(ctx, { timeout: 60000 })(name, n, taps, max);
+}
+// A long round takes seconds to play again, so it is played off the main thread, one at a time.
+let worker = null;
+const asks = new Map();
+let askN = 0;
+function worldReplayLater(name, n, taps, max) {
+  if (!worker) {
+    worker = new Worker(
+      `const { parentPort, workerData } = require("worker_threads");
+      const vm = require("vm");
+      const GAME = new vm.Script(workerData.code, { filename: "moth.js" });
+      const RUN = new vm.Script(workerData.run);
+      const box = eval("(" + workerData.box + ")");
+      parentPort.on("message", (m) => {
+        let out;
+        try {
+          const ctx = vm.createContext(box());
+          GAME.runInContext(ctx, { timeout: 1000 });
+          out = RUN.runInContext(ctx, { timeout: 60000 })(m.name, m.n, m.taps, m.max);
+        } catch (e) {
+          out = { error: String(e && e.message) };
+        }
+        parentPort.postMessage({ id: m.id, out });
+      });`,
+      { eval: true, workerData: { code: GAME_CODE, run: WORLD_RUN, box: gameBox.toString() } },
+    );
+    worker.unref();
+    worker.on("message", ({ id, out }) => {
+      const a = asks.get(id);
+      asks.delete(id);
+      if (a) a(out);
+    });
+    worker.on("error", () => {
+      worker = null;
+      for (const a of asks.values()) a({ error: "worker" });
+      asks.clear();
+    });
+  }
+  return new Promise((ok) => {
+    const id = ++askN;
+    asks.set(id, ok);
+    worker.postMessage({ id, name, n, taps, max });
+  });
 }
 
 const ADJ = [
@@ -143,6 +218,37 @@ function view(day, id) {
       .slice(0, 3)
       .map((r) => ({ name: nameOf(r.k), score: r.score, taps: r.taps })),
   };
+}
+
+// Each world's level: the best pot a round in it has ever made. Kept across versions, since it
+// only ever goes up and is only a number.
+const LEVELS = path.join(DATA, "worlds.json");
+let levels = {};
+try {
+  levels = JSON.parse(fs.readFileSync(LEVELS, "utf8")) || {};
+} catch (e) {}
+const levelOf = (name) => (levels[name] && levels[name].level) || 0;
+function saveLevels() {
+  const names = Object.keys(levels);
+  if (names.length > 5000)
+    for (const k of names.sort((a, b) => levels[a].level - levels[b].level).slice(0, names.length - 5000)) delete levels[k];
+  fs.mkdirSync(DATA, { recursive: true });
+  fs.writeFileSync(LEVELS + ".tmp", JSON.stringify(levels));
+  fs.renameSync(LEVELS + ".tmp", LEVELS);
+}
+// A round over: the server plays it again from its own taps, never a number a screen sends.
+function scoreRound(name, n, taps, steps) {
+  if (!n) return Promise.resolve(null);
+  return worldReplayLater(name, n, taps, steps).then((run) => {
+    if (!run || run.error || run.sim !== SIMV) return null;
+    if (run.pot > levelOf(name)) {
+      levels[name] = { level: run.pot, t: Date.now() };
+      saveLevels();
+    }
+    const room = rooms.get(name);
+    if (room) cast(room, { t: "lv", n: levelOf(name) });
+    return run;
+  });
 }
 
 const hits = new Map();
@@ -292,7 +398,7 @@ const server = http.createServer((req, res) => {
   if (req.method === "GET" && url.pathname === "/api/worlds")
     return send(res, 200, {
       worlds: [...rooms.values()]
-        .map((r) => ({ name: r.name, here: r.peers.size, run: r.state !== "open" }))
+        .map((r) => ({ name: r.name, here: r.peers.size, run: r.state !== "open", level: levelOf(r.name) }))
         .sort((a, b) => b.here - a.here || (a.name < b.name ? -1 : 1))
         .slice(0, 8),
     });
@@ -424,6 +530,7 @@ function endRound(room) {
   room.late = 0;
   const hashes = [...room.done.values()];
   room.state = "open";
+  room.scored = scoreRound(room.name, room.seats.length, room.taps.slice(), Math.min(MAX_STEPS * 2, stepNow(room) + 600));
   cast(room, {
     t: "end",
     r: room.r,
@@ -530,10 +637,11 @@ function joinWorld(req, sock, head) {
     sendRound(room);
   } else if (room.state !== "open") peer.send(roundMsg(room, peer));
   cast(room, { t: "here", n: room.peers.size });
+  peer.send({ t: "lv", n: levelOf(name) });
   if (head && head.length) peer.data(head);
 }
 server.on("upgrade", joinWorld);
 
 if (require.main === module)
   server.listen(PORT, () => console.log("moth on :" + PORT));
-module.exports = { server, replay, nameOf, rooms };
+module.exports = { server, replay, nameOf, rooms, worldReplay, levelOf };
