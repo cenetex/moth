@@ -282,33 +282,42 @@
         } catch (e) {}
       }
 
-      // No music until zone 2. Each new zone queues its song, and the queue plays round and round,
-      // run after run. File names never change, as browsers keep them.
+      // No music until zone 2. The first time a run reaches a zone, its song joins the queue, unless it
+      // is already there. The queue plays on through later runs, then falls silent.
+      // File names never change, as browsers keep them.
       const songs = [5, 1, 2, 3, 4];
       let el,
         vol,
-        songAt = 0,
-        queued = 0,
+        loaded = 0,
+        queue = [],
+        songTop = 0,
         playing = false,
         musicOn = store("moth.music") !== "off";
-      const songSrc = () => "songs/" + songs[songAt] + ".m4a";
       function music(touch) {
-        queued = Math.max(queued, Math.min(songs.length, zoneTop));
-        const on = !!(ac && queued && musicOn && !document.hidden);
+        songTop = Math.min(songTop, zoneTop);
+        while (songTop < zoneTop) {
+          const s = songs[songTop++];
+          if (s && !queue.includes(s)) queue.push(s);
+        }
+        const on = !!(ac && queue.length && musicOn && !document.hidden);
         // A browser may refuse a song until the next touch.
         if (on === playing && !(touch && on && el && el.paused)) return;
         playing = on;
         try {
           if (!on) return el && el.pause();
           if (!el) {
-            el = new Audio(songSrc());
+            el = new Audio();
             el.onended = () => {
-              songAt = (songAt + 1) % queued;
-              el.src = songSrc();
-              if (playing) el.play().catch(() => {});
+              queue.shift();
+              playing = false;
+              music();
             };
             vol = ac.createGain();
             ac.createMediaElementSource(el).connect(vol).connect(ac.destination);
+          }
+          if (loaded !== queue[0]) {
+            loaded = queue[0];
+            el.src = "songs/" + loaded + ".m4a";
           }
           vol.gain.cancelScheduledValues(ac.currentTime);
           vol.gain.setValueAtTime(0, ac.currentTime);
