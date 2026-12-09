@@ -1306,12 +1306,18 @@
         zone = z;
       }
       const toll = () => 2 * bounceN + 1;
-      // The score's colour: how many bounces it can pay for, none to five or more.
+      // The colour of the moth and its score: how many bounces the score can pay for, from none
+      // to as many as your best score could, and never fewer than five.
       const TIERS = ["#c8dce6", "#8cdcff", "#be82ff", "#ffc85a", "#fff082", "#ff9ce6"];
-      function tierOf(pts, n) {
+      function bouncesFor(pts, n) {
         let k = 0;
-        while (k < 5 && (pts -= 2 * n++ + 1) >= 0) k++;
-        return TIERS[k];
+        while ((pts -= 2 * n++ + 1) >= 0) k++;
+        return k;
+      }
+      function tierOf(pts, n) {
+        const top = Math.max(5, bouncesFor(best, 0)),
+          k = bouncesFor(pts, n);
+        return TIERS[k >= top ? 5 : Math.floor((5 * k) / top)];
       }
       // A black hole throws the moth back, along (ux, uy) from its centre.
       // Each bounce costs more than the last: 1, 3, 5, 7 and so on.
@@ -2378,7 +2384,7 @@ void main(){
             p.y,
             head,
             flap,
-            "#fff3cf",
+            tierOf(score, bounceN),
             1.25 * (p.node ? 1 + Math.min(1, p.node.pulse) * 0.2 : 1),
             hot,
           );
