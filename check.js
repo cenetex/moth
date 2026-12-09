@@ -33,14 +33,14 @@ function play(aim, roll = 0) {
   return vm.runInContext(
     `(function (day, aim, roll) {
     DAY = day; daily = true; reset();
-    for (let s = 0; s < 60 * 600 && w.state !== 'dead'; s++) {
+    for (let s = 0; s < 60 * 600 && w.p.state !== 'dead'; s++) {
       // Go ahead with other taps, then back: the run must not notice.
       if (roll && s % roll === 0) {
         const keep = copyWorld(w);
-        for (let j = 0; j < 90 && w.state !== 'dead'; j++) { if (j % 13 === 5) tap(); step(); }
+        for (let j = 0; j < 90 && w.p.state !== 'dead'; j++) { if (j % 13 === 5) tap(); step(); }
         w = keep;
       }
-      if (w.p.node && w.hops < 40) {
+      if (w.p.node && w.p.hops < 40) {
         const tx = -dsin(w.p.ang) * w.p.dir, ty = dcos(w.p.ang) * w.p.dir, home = far(w.p.x, w.p.y);
         if (w.nodes.some(n => {
           const dx = n.x - w.p.x, dy = n.y - w.p.y, d = far(dx, dy);
@@ -49,7 +49,7 @@ function play(aim, roll = 0) {
       }
       step();
     }
-    const run = { taps: w.taps.slice(), score: w.score, lights: w.hops, dead: w.state === 'dead' };
+    const run = { taps: w.p.taps.slice(), score: w.p.score, lights: w.p.hops, dead: w.p.state === 'dead' };
     run.ghost = JSON.stringify([flown.xy.slice(0, 600), flown.xy.length]);
     ghostCache.clear();
     reset();
