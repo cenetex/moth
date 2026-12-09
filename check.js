@@ -6,6 +6,7 @@ const os = require("os");
 const path = require("path");
 const vm = require("vm");
 process.env.MOTH_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "moth-"));
+process.env.MOTH_COUNT_MS = "300";
 const { server, replay } = require("./server.js");
 const SIMV = replay(new Date().toISOString().slice(0, 10), [0]).sim;
 
@@ -13,20 +14,33 @@ const day = new Date().toISOString().slice(0, 10);
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 
 // The real game code in a box. search is the page address after "?".
-function game(search = "") {
+function game(search = "", api = "") {
   const noop = () => {};
   const canvas = {
     getContext: () => ({}),
     addEventListener: noop,
     focus: noop,
   };
+  const store = new Map(),
+    storage = { getItem: (k) => store.get(k) || null, setItem: (k, v) => store.set(k, v) };
   const box = {
-    document: { getElementById: () => canvas, querySelector: () => null },
+    document: {
+      getElementById: () => canvas,
+      querySelector: (q) => (api && /moth:api/.test(q) ? { content: api } : null),
+    },
     addEventListener: noop,
     requestAnimationFrame: noop,
     innerWidth: 400,
     innerHeight: 640,
-    location: { search },
+    location: { search, href: "http://127.0.0.1/" + search },
+    performance,
+    WebSocket,
+    sessionStorage: storage,
+    localStorage: storage,
+    setTimeout,
+    clearTimeout,
+    console: { log: noop },
+    URL,
   };
   box.window = box;
   const ctx = vm.createContext(box);
@@ -39,8 +53,8 @@ function game(search = "") {
 function share(gap) {
   return vm.runInContext(
     `(function (day, gap) {
-    DAY = day; daily = true; reset();
-    if (w.moths.length !== 2) throw new Error("?two must give two moths");
+    DAY = day; net.n = 2; net.r = 1; reset();
+    if (w.moths.length !== 2) throw new Error("a world round of two must give two moths");
     step(); step();
     const keep = copyWorld(w);
     const fly = () => {
@@ -59,8 +73,44 @@ function share(gap) {
     w = keep;
     return [a, fly()];
   })`,
-    game("?two"),
+    game("?world=test"),
   )(day, gap);
+}
+
+// Three moths in a world. Moth 0 plays a simple bot; the others tap now and then.
+// Returns the taps it made and how the round ended.
+const WORLD_BOT = `
+  const bot = (m, aim) => {
+    if (!m.node || m.state === "dead") return false;
+    const tx = -dsin(m.ang) * m.dir, ty = dcos(m.ang) * m.dir, home = far(m.x, m.y);
+    return w.nodes.some(n => {
+      const dx = n.x - m.x, dy = n.y - m.y, d = far(dx, dy);
+      return !n.seen && !n.gone && n !== m.node && d < 300 && far(n.x, n.y) > home && (tx * dx + ty * dy) / d > aim;
+    });
+  };`;
+function worldRound(late, taps) {
+  return vm.runInContext(
+    `(function (late, taps) {
+    ${WORLD_BOT}
+    net.n = 3; net.r = 1; net.me = 0; net.ins.clear(); net.snaps.clear(); reset();
+    const made = [], lows = [];
+    // Late taps arrive this many steps after their step, then the sky goes back for them.
+    const due = [];
+    for (let s = 0; s < 60 * 120 && !w.moths.every(m => m.state === "dead"); s++) {
+      if (taps) {
+        for (const [ts, i] of taps) if (ts === s) { if (late && i) due.push([ts, i, s + late]); else addIn(ts, i); }
+        for (let k = due.length - 1; k >= 0; k--) if (due[k][2] === s) { addIn(due[k][0], due[k][1]); rewind(due[k][0]); due.splice(k, 1); }
+      } else {
+        if (bot(w.moths[0], 0.99)) { addIn(s, 0); made.push([s, 0]); }
+        for (const i of [1, 2]) if (s % (61 + 29 * i) === 7 * i && w.moths[i].state !== "dead") { addIn(s, i); made.push([s, i]); }
+      }
+      netStep();
+      if (s === 300) lows.push(w.moths.indexOf(lead()), w.moths.map(m => m.state === "play" ? far(m.x, m.y) : 1e9).join(), w.front, Math.max(...w.moths.filter(m => m.state === "play").map(m => far(m.x, m.y))));
+    }
+    return { made, lows, hash: worldHash(), scores: w.moths.map(m => m.score), steps: w.stepN };
+  })`,
+    game("?world=check"),
+  )(late, taps);
 }
 
 // Play one daily run with a simple aiming bot inside the real game code. It stops at 40 lights so the run ends.
@@ -128,8 +178,51 @@ const post = (port, body) =>
   assert(soon[0][0] === 1.3 && soon[0][1] > 1 && soon[0][1] < 1.3, "a late moth gets less: " + soon[0]);
   assert.strictEqual(JSON.stringify(late[0]), "[1.3,1]", "a very late moth gets nothing");
 
+  // In a world the sky follows the lowest moth still playing, and new stars come out ahead of the highest.
+  const ontime = worldRound(0, null);
+  assert(ontime.made.filter((t) => t[1] === 0).length > 5, "the world bot must play");
+  const [low, dists, front, top] = ontime.lows;
+  const d = dists.split(",").map(Number);
+  assert.strictEqual(low, d.indexOf(Math.min(...d)), "the sky follows the lowest moth");
+  assert(front > top + 700, "stars come out ahead of the highest moth");
+  // Taps from other moths that arrive late, within the copies kept or long after, end the same way.
+  for (const late of [7, 400]) {
+    const r = worldRound(late, ontime.made);
+    assert.strictEqual(
+      JSON.stringify([r.hash, r.scores]),
+      JSON.stringify([ontime.hash, ontime.scores]),
+      "late taps " + late + " steps late must end the same",
+    );
+  }
+
   await new Promise((r) => server.listen(0, r));
   const port = server.address().port;
+
+  // Two screens in one world over the server: a round starts, both see the same taps, both end the same.
+  {
+    const api = `http://127.0.0.1:${port}/api`;
+    const a = game("?world=pair", api),
+      b = game("?world=pair", api);
+    const run = (c, src) => vm.runInContext(src, c);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const until = async (f, ms, what) => {
+      for (const t0 = Date.now(); !f(); await wait(5))
+        if (Date.now() - t0 > ms) throw new Error("timed out: " + what);
+    };
+    await until(() => run(a, "net.here") === 2 && run(b, "net.here") === 2, 3000, "both here");
+    run(a, "netPress()");
+    await until(() => run(a, "net.phase") === "run" && run(b, "net.phase") === "run", 3000, "round");
+    assert.strictEqual(run(a, "net.n + ',' + net.me") + run(b, "',' + net.n + ',' + net.me"), "2,0,2,1");
+    // Each screen plays its own moth with the bot, frame by frame, until the round ends.
+    const tick = (c) =>
+      run(c, `(function(){ ${WORLD_BOT} if (net.phase === "run" && mine() && mine().hops < 8 && bot(mine(), 0.99)) netPress(); netFrame(0); return net.phase; })()`);
+    await until(() => [tick(a), tick(b)].join() === "open,open", 60000, "round end " + run(a, "JSON.stringify([w.stepN, w.moths.map(m => [m.state, m.hops, m.score])])"));
+    const ends = [a, b].map((c) => run(c, "JSON.stringify([net.agree, net.hash, w.moths.map(m => m.score)])"));
+    assert.strictEqual(ends[0], ends[1], "both screens end the same");
+    assert.strictEqual(JSON.parse(ends[0])[0], true, "the server sees the screens agree");
+    console.log("world pair", ends[0], "late test", ontime.scores, ontime.steps);
+    for (const c of [a, b]) run(c, "net.ws.onclose = null; net.ws.close()");
+  }
   const idA = "A".repeat(24),
     idB = "B".repeat(24);
 
@@ -207,6 +300,8 @@ const post = (port, body) =>
     poor: poor.score,
     taps: good.taps.length,
   });
+  // The world screens keep a clock running: stop here.
+  process.exit(0);
 })().catch((e) => {
   console.error(e);
   process.exit(1);

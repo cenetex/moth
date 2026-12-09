@@ -15,8 +15,8 @@ const [, head, js, tail] = page.match(/^([\s\S]*?)<script>([\s\S]*?)<\/script>([
 let s = js;
 s = swap(s, "OX = (W - 400 * S) / 2;", "OX = (W - 400 * S) / 2;\n        if (window.fitPhaser) fitPhaser();");
 s = swap(s, 'cv.addEventListener("pointerdown", (e) => {', "const onPoint = (e) => {");
-s = swap(s, ' : 0);\n      });\n      addEventListener("keydown", (e) => {\n        if (e.repeat)', ' : 0);\n      };\n      const onKey = (e) => {\n        if (e.repeat)');
-s = swap(s, 'tap(1);\n      });\n', 'tap(1);\n      };\n');
+s = swap(s, '        press();\n      });\n      addEventListener("keydown", (e) => {\n        if (e.repeat)', '        press();\n      };\n      const onKey = (e) => {\n        if (e.repeat)');
+s = swap(s, '          press();\n        }\n      });\n', '          press();\n        }\n      };\n');
 s = swap(s, "        draw();\n        requestAnimationFrame(frame);\n", "");
 s = swap(s, "      requestAnimationFrame(frame);\n", "");
 fs.writeFileSync(path.join(out, "moth.js"), s);
