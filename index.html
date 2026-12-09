@@ -105,7 +105,7 @@
       const NOTES = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
       // ?world=name: a shared sky. Every moth in that world at the same time flies in it.
       // World runs are not scored on the board.
-      const WORLD = (() => {
+      let WORLD = (() => {
         const m = typeof location !== "undefined" && /[?&]world=([^&#]*)/.exec(location.search);
         if (!m) return "";
         let n = m[1];
@@ -134,6 +134,7 @@
         hash: "",
         agree: null,
         msg: "",
+        names: [],
       };
       // Each other moth has its own colour.
       const mothCol = (i) => `hsl(${(150 + i * 137.5) % 360},90%,70%)`;
@@ -1672,11 +1673,17 @@
         try {
           cv.focus({ preventScroll: true });
         } catch (x) {}
+        if (pick) return pickAt(e.clientY);
+        if (inPickCorner(e)) return openPick();
         if (inCorner(e)) return toggleMusic();
         press();
       });
       addEventListener("keydown", (e) => {
         if (e.repeat) return;
+        if (pick) {
+          if (e.code === "Escape") pick = null;
+          return;
+        }
         if (e.code === "Space" || e.code === "Enter") {
           e.preventDefault();
           press();
@@ -1785,6 +1792,7 @@
           net.r = o.r;
           net.n = o.n;
           net.me = o.seat;
+          net.names = Array.isArray(o.names) ? o.names.map((x) => String(x).slice(0, 32)) : [];
           net.t0 = o.t0;
           net.phase = o.seat >= 0 ? "run" : "watch";
           net.ins.clear();
@@ -1814,6 +1822,80 @@
           console.log("moth world", WORLD, "round", o.r, "hash", net.hash, o.agree ? "all agree" : "differ", o.hashes);
         }
       }
+      // A player with no address bar (Blazium) picks a world here: the live ones, a new one, or alone.
+      const PICK = typeof window !== "undefined" && !!(window.Blazium || (typeof location !== "undefined" && /[?&]worlds\b/.test(location.search)));
+      let pick = null;
+      const inPickCorner = (e) => PICK && w.p.state !== "play" && e.clientX > W - 96 && e.clientY < 56;
+      function openPick() {
+        pick = { rows: null, hits: [] };
+        const p = pick;
+        if (!API) return (p.rows = []);
+        fetch(API + "/worlds")
+          .then((r) => r.json())
+          .then((b) => (p.rows = Array.isArray(b.worlds) ? b.worlds.filter((x) => x && typeof x.name === "string") : []))
+          .catch(() => (p.rows = []));
+      }
+      function newWorldName() {
+        const r = new Uint8Array(2);
+        try {
+          crypto.getRandomValues(r);
+        } catch (e) {
+          r[0] = Math.random() * 256;
+          r[1] = Math.random() * 256;
+        }
+        return ZODIAC[r[0] % ZODIAC.length].name.toLowerCase() + "-" + (10 + (r[1] % 90));
+      }
+      function drawPick(u) {
+        g.fillStyle = "rgba(5,2,12,.95)";
+        g.fillRect(0, 0, W, H);
+        const cx = W / 2,
+          row = 38 * u;
+        let y = H * 0.22;
+        spaced("0.14em");
+        text("WORLDS", cx, y, 22 * u, "#ffe680", 800);
+        spaced("0px");
+        y += 22 * u;
+        const rows = (pick.rows || [])
+          .filter((x) => x.name !== WORLD)
+          .slice(0, 6)
+          .map((x) => [x.name.toUpperCase() + "   " + roman(x.here) + (x.run ? " ·" : ""), x.name, "#fff"]);
+        if (!pick.rows) rows.push(["…", null, "rgba(255,255,255,.5)"]);
+        rows.push(["NEW WORLD", newWorldName, "#ffd23f"]);
+        if (WORLD) rows.push(["ALONE", "", "rgba(255,255,255,.7)"]);
+        pick.hits = [];
+        for (const [label, go, col] of rows) {
+          y += row;
+          text(label, cx, y, 16 * u, col, 700);
+          if (go !== null) pick.hits.push([y - row / 2 - 6 * u, y + row / 2 - 6 * u, go]);
+        }
+      }
+      function pickAt(y) {
+        const hit = pick.hits.find((h) => y >= h[0] && y < h[1]);
+        if (!hit) return (pick = null);
+        enterWorld(typeof hit[2] === "function" ? hit[2]() : hit[2]);
+      }
+      // Moves this page into another world, or back to the daily sky, without a reload.
+      function enterWorld(name) {
+        pick = null;
+        name = String(name).toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 24);
+        if (net.ws) {
+          const ws = net.ws;
+          net.ws = null;
+          ws.onclose = null;
+          ws.close();
+        }
+        WORLD = name;
+        daily = !WORLD;
+        Object.assign(net, { n: 1, me: 0, r: 0, phase: WORLD ? "open" : "", t0: 0, here: 0, deadAt: -1, sent: false, agree: null, msg: "", names: [] });
+        net.pend.clear();
+        net.ins.clear();
+        net.snaps.clear();
+        reset();
+        if (WORLD) {
+          window.mothNet = net;
+          netConnect();
+        } else loadBoard();
+      }
       function netConnect() {
         if (!WORLD || !API || typeof WebSocket === "undefined") {
           net.msg = WORLD ? "no server" : "";
@@ -1831,13 +1913,14 @@
         }
         const u = new URL(API + "/world", location.href);
         u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
-        u.search = "name=" + encodeURIComponent(WORLD) + "&tab=" + encodeURIComponent(tab);
+        u.search = "name=" + encodeURIComponent(WORLD) + "&tab=" + encodeURIComponent(tab) + "&id=" + encodeURIComponent(pid);
         const ws = (net.ws = new WebSocket(u));
         let pings = 0,
           timer = 0;
         ws.onopen = () => {
           net.msg = "";
           const ping = () => {
+            if (net.ws !== ws) return;
             netSend({ t: "ping", c: performance.now() });
             timer = setTimeout(ping, ++pings < 6 ? 150 : 2000);
           };
@@ -1886,6 +1969,7 @@
         } else net.deadAt = -1;
       }
       // How the moths of a round placed.
+      const who = (m, i) => (m === mine() ? "you" : net.names[i] || "moth " + roman(i + 1));
       function drawPlaces(cx, y, u) {
         if (w.moths.length < 2) return;
         w.moths
@@ -1893,7 +1977,7 @@
           .sort((a, b) => b[0].score - a[0].score || a[1] - b[1])
           .forEach(([m, i], k) =>
             text(
-              roman(k + 1) + "   " + (m === mine() ? "you" : "moth " + roman(i + 1)) + "   " + roman(m.score),
+              roman(k + 1) + "   " + who(m, i) + "   " + roman(m.score),
               cx,
               y + k * 22 * u,
               15 * u,
@@ -1925,7 +2009,7 @@
         if (net.r && w.moths.length > 1)
           w.moths.forEach((m, i) =>
             text(
-              (m === mine() ? "▸ " : "") + roman(m.score),
+              (m === mine() ? "▸ " : who(m, i) + "  ") + roman(m.score),
               left,
               70 * u + i * 18 * u,
               14 * u,
@@ -3244,6 +3328,8 @@ void main(){
         if (w.p.state === "dead") drawResults(cx, u);
         if (w.p.state !== "play") drawNote();
         if (WORLD) drawWorld(u);
+        if (PICK && w.p.state !== "play" && !pick) text("WORLDS", W - 16, 38, 12, "rgba(255,255,255,.6)", 700, "right");
+        if (pick) drawPick(u);
       }
 
       // ---- screens: small helpers, then the HUD, title and results ----

@@ -288,6 +288,14 @@ const server = http.createServer((req, res) => {
   }
   if (req.method === "POST" && url.pathname === "/api/score")
     return submit(req, res);
+  // The worlds with moths in them now, busiest first, for a player with no address bar.
+  if (req.method === "GET" && url.pathname === "/api/worlds")
+    return send(res, 200, {
+      worlds: [...rooms.values()]
+        .map((r) => ({ name: r.name, here: r.peers.size, run: r.state !== "open" }))
+        .sort((a, b) => b.here - a.here || (a.name < b.name ? -1 : 1))
+        .slice(0, 8),
+    });
   if (req.method === "GET" && url.pathname === "/healthz")
     return send(res, 200, "ok", "text/plain");
   send(res, 404, { error: "not found" });
@@ -398,6 +406,7 @@ function roundMsg(room, peer) {
     t0: room.t0,
     n: room.seats.length,
     seat: room.seats.indexOf(peer.tab),
+    names: room.seats.map((t) => room.names.get(t) || ""),
     taps: room.taps,
   };
 }
@@ -469,6 +478,7 @@ function joinWorld(req, sock, head) {
   const url = new URL(req.url, "http://x"),
     name = url.searchParams.get("name") || "",
     tab = url.searchParams.get("tab") || "",
+    id = url.searchParams.get("id") || "",
     key = req.headers["sec-websocket-key"],
     ip = req.headers["fly-client-ip"] || req.socket.remoteAddress || "";
   if (
@@ -493,12 +503,14 @@ function joinWorld(req, sock, head) {
   );
   let room = rooms.get(name);
   if (!room) {
-    room = { name, peers: new Set(), state: "open", r: 0, t0: 0, seats: [], taps: [], done: new Map() };
+    room = { name, peers: new Set(), state: "open", r: 0, t0: 0, seats: [], taps: [], done: new Map(), names: new Map() };
     rooms.set(name, room);
   }
   perIp.set(ip, (perIp.get(ip) || 0) + 1);
   const peer = new Peer(sock);
   peer.tab = tab;
+  // A moth's name comes from its player id, the same name the board shows, so no one picks another's.
+  if (/^[A-Za-z0-9_-]{16,64}$/.test(id) && room.names.size < 64) room.names.set(tab, nameOf(id));
   room.peers.add(peer);
   peer.onMsg = (m) => onWorldMsg(room, peer, m);
   peer.onEnd = () => {
