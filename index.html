@@ -918,7 +918,7 @@
         acc = 0;
 
       // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
-      const SIM = 110;
+      const SIM = 111;
       const GHOST_COLS = ["#8fb8ff", "#a99bff", "#9aa6d8", "#c3a8e0"];
       let ghosting = false,
         ghosts = [],
@@ -1610,6 +1610,24 @@
               bounceOff(-hx / d, -hy / d, Math.sqrt(p.vx * p.vx + p.vy * p.vy));
               p.x = h.x - (hx / d) * (h.r + 2);
               p.y = h.y - (hy / d) * (h.r + 2);
+              // A small hole never throws the moth down into the big one: the
+              // inward part is dropped, and the moth swings round at the same speed.
+              const pd = far(p.x, p.y) || 1,
+                sp = Math.sqrt(p.vx * p.vx + p.vy * p.vy),
+                out = (p.vx * p.x + p.vy * p.y) / pd;
+              if (out < 0) {
+                p.vx -= (out * p.x) / pd;
+                p.vy -= (out * p.y) / pd;
+                let t = Math.sqrt(p.vx * p.vx + p.vy * p.vy);
+                if (t < sp * 0.05) {
+                  const sd = hx * p.y - hy * p.x < 0 ? -1 : 1;
+                  p.vx = (-p.y / pd) * sd;
+                  p.vy = (p.x / pd) * sd;
+                  t = 1;
+                }
+                p.vx *= sp / t;
+                p.vy *= sp / t;
+              }
               continue;
             }
             if (d2 < 78400) {

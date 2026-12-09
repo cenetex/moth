@@ -15,6 +15,7 @@ Tap, click or press space to leap from star to star.
 - Fall in and you bounce out, but each bounce costs more points than the last.
 - Each new zone banks a free bounce, up to two. They light the rings round the hole.
 - Tap just before or after a bounce for a boost.
+- A small black hole always throws you away from the big one.
 - Reach zone 2 to start the music. Each deeper zone adds a song. Press M to turn the music off.
 - Light the twelve signs of the zodiac, star by star.
 - Each sign you finish makes every star worth more, until you bounce.
