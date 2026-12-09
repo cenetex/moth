@@ -2423,23 +2423,22 @@ void main(){
           g.globalAlpha = num ? Math.min(1, (1 - q.t) * 2) : 1 - q.t;
           g.save();
           if (num) {
-            // The score counts in the black hole, kept on screen if the hole sinks below it.
+            // The score counts in the middle of the black hole, upright and glowing into it,
+            // sized to fit. Too far from the hole, it is out of sight.
             const m = g.getTransform(),
               d = Math.hypot(m.a, m.b),
               size =
-                Math.max(26, Math.min(70, hz * 0.9)) *
+                Math.min(hz * 0.85, (hz * 2.1) / String(shown).length) *
                 grow *
-                (1 + 0.3 * Math.sin(Math.PI * k));
-            const w = size * d * 1.2;
-            g.setTransform(
-              d,
-              0,
-              0,
-              d,
-              Math.max(w, Math.min(cv.width - w, m.e)),
-              Math.min(m.f, cv.height - size * d * 0.75),
-            );
-            text(shown, 0, size * 0.36, size, tierOf(shown, q.n), 800);
+                (1 + 0.15 * Math.sin(Math.PI * k)),
+              col = tierOf(shown, q.n);
+            g.setTransform(d, 0, 0, d, m.e, m.f);
+            g.globalCompositeOperation = "lighter";
+            g.globalAlpha *= 0.8;
+            g.shadowColor = col;
+            g.shadowBlur = 18 * d;
+            text(shown, 0, size * 0.36, size, col, 800);
+            g.globalCompositeOperation = "source-over";
           } else {
             // Text is lifted above its star on screen, whichever way the sky is turned.
             const at = q.on || q;
