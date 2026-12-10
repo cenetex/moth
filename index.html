@@ -1007,6 +1007,14 @@
           h.x -= (h.x / d) * q;
           h.y -= (h.y / d) * q;
         }
+        // The gas of burned-out stars falls with the sky. Looks only.
+        if (!ghosting)
+          for (const v of novas)
+            for (const p of v.gas) {
+              const d = Math.hypot(p.x, p.y) || 1;
+              p.x -= (p.x / d) * q;
+              p.y -= (p.y / d) * q;
+            }
         // In flight a moth is carried too, so a leap stays a straight line across the sky.
         for (const m of w.moths)
           if (!m.node) {
@@ -1326,7 +1334,7 @@
         pops.push({ x: n.x, y: n.y, up: n.r + 14, text: "BURNED OUT", t: 0, col: "#ff5c8a" });
         beep(120, 0.25, "triangle", 0.1);
         if (!ghosting) {
-          novas.push({ x: n.x, y: n.y, r: n.r, t: 0, ph: rand(0, TAU) });
+          novas.push({ x: n.x, y: n.y, r: n.r, t: 0, ph: rand(0, TAU), gas: novaGas(n) });
           burst(n.x, n.y, 40, "#ffd9a8", 420);
           burst(n.x, n.y, 24, "#b98cff", 260);
           beep(70, 0.6, "sine", 0.1);
@@ -2854,6 +2862,7 @@
           pops = pops.filter((q) => (q.t += dt / (q.life || 1)) < 1);
           picks = picks.filter((k) => (k.t += dt) < 0.9);
           novas = novas.filter((v) => (v.t += dt) < NOVA_LIFE);
+          for (const v of novas) v.gas = v.gas.filter((q) => moveGas(q, dt));
         }
         // The view follows your moth.
         const first = WORLD ? viewMoth() : w.p;
@@ -4091,7 +4100,74 @@ void main(){
         g.stroke();
         g.restore();
       }
-      const NOVA_LIFE = 10;
+      const NOVA_LIFE = 12;
+      // The gas of a burned-out star: puffs thrown out, then pulled into the nearest hole.
+      function novaGas(n) {
+        const gas = [];
+        for (let i = 0; i < 8; i++) {
+          const a = rand(0, TAU),
+            v = rand(25, 70);
+          gas.push({
+            x: n.x + Math.cos(a) * n.r * 0.5,
+            y: n.y + Math.sin(a) * n.r * 0.5,
+            vx: Math.cos(a) * v,
+            vy: Math.sin(a) * v,
+            r: n.r * rand(0.8, 1.5),
+            c: i % 2,
+            eat: 0,
+          });
+        }
+        return gas;
+      }
+      // A puff orbits a hole a little slower than an orbit, so it spirals in the way the
+      // hole's disc turns, faster as it nears, and stretches out along its path. Gas that
+      // crosses the edge is swallowed. Returns false once the puff is gone.
+      function moveGas(p, dt) {
+        if (p.eat) return (p.eat += dt) < 0.5;
+        let hx = 0,
+          hy = 0,
+          hr = w.hz,
+          best = 78400;
+        for (const h of w.holes) {
+          const d2 = (h.x - p.x) * (h.x - p.x) + (h.y - p.y) * (h.y - p.y);
+          if (d2 < best) {
+            best = d2;
+            hx = h.x;
+            hy = h.y;
+            hr = h.r;
+          }
+        }
+        const small = hr !== w.hz,
+          dx = hx - p.x,
+          dy = hy - p.y,
+          d = Math.hypot(dx, dy) || 1,
+          ux = dx / d,
+          uy = dy / d;
+        if (d < hr + 3) {
+          p.eat = dt;
+          p.ex = hx;
+          p.ey = hy;
+          return true;
+        }
+        const reach = small ? 280 : hr + 280;
+        if (d > reach) {
+          const k = Math.pow(0.5, dt);
+          p.vx *= k;
+          p.vy *= k;
+        } else {
+          // Closer in, the pull wins over the drift.
+          const near = 1 - (d - hr) / (reach - hr),
+            vc = small ? Math.sqrt(GM / Math.max(d, 24)) : 230 * Math.sqrt(hr / d),
+            tx = uy * vc * 0.95 + ux * vc * 0.2,
+            ty = -ux * vc * 0.95 + uy * vc * 0.2,
+            k = Math.min(1, dt * (0.4 + 3 * near * near));
+          p.vx += (tx - p.vx) * k;
+          p.vy += (ty - p.vy) * k;
+        }
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        return true;
+      }
       function drawNovas() {
         for (const v of novas) {
           const k = v.t / NOVA_LIFE;
@@ -4118,22 +4194,27 @@ void main(){
             g.stroke();
             g.globalAlpha = 1;
           }
-          // The cloud: a few soft lobes that spread slowly, then thin out.
-          const a = Math.min(1, v.t / 0.4) * Math.min(1, (1 - k) * 2) * 0.5,
-            R = v.r * (1.4 + 3.2 * Math.sqrt(k));
-          for (let i = 0; i < 4; i++) {
-            const an = v.ph + i * 1.7 + v.t * 0.12,
-              d = R * 0.35 * Math.sqrt(k + 0.1),
-              cx = v.x + Math.cos(an) * d,
-              cy = v.y + Math.sin(an) * d,
-              rr = R * (0.7 + 0.15 * i);
-            const gr = g.createRadialGradient(cx, cy, 0, cx, cy, rr);
-            gr.addColorStop(0, i % 2 ? `rgba(185,140,255,${a})` : `rgba(255,150,170,${a * 0.8})`);
+          // The cloud: soft puffs, each stretched along the way it is moving.
+          const a = Math.min(1, v.t / 0.4) * Math.min(1, (1 - k) * 2.5) * 0.5;
+          for (const p of v.gas) {
+            const e = p.eat ? 1 - p.eat / 0.5 : 1,
+              sp = Math.hypot(p.vx, p.vy),
+              x = p.eat ? p.ex + (p.x - p.ex) * e : p.x,
+              y = p.eat ? p.ey + (p.y - p.ey) * e : p.y,
+              rr = p.r * (1 + 1.6 * Math.sqrt(Math.min(1, v.t / 3))) * (0.3 + 0.7 * e),
+              al = a * e * 0.4;
+            g.save();
+            g.translate(x, y);
+            g.rotate(Math.atan2(p.vy, p.vx));
+            g.scale(1 + Math.min(2.2, sp / 110), 1 / (1 + Math.min(0.5, sp / 400)));
+            const gr = g.createRadialGradient(0, 0, 0, 0, 0, rr);
+            gr.addColorStop(0, p.c ? `rgba(185,140,255,${al})` : `rgba(255,150,170,${al * 0.8})`);
             gr.addColorStop(1, "rgba(60,30,120,0)");
             g.fillStyle = gr;
             g.beginPath();
-            g.arc(cx, cy, rr, 0, TAU);
+            g.arc(0, 0, rr, 0, TAU);
             g.fill();
+            g.restore();
           }
         }
       }
