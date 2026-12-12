@@ -241,24 +241,84 @@ function statsOf(name) {
   return Object.fromEntries(KINDS.map((k) => [k, s[k] || 0]));
 }
 function saveLevels() {
-  const names = Object.keys(levels);
+  const names = Object.keys(levels).filter((name) => !ranked(name));
   if (names.length > 5000)
     for (const k of names.sort((a, b) => levels[a].level - levels[b].level).slice(0, names.length - 5000)) delete levels[k];
   fs.mkdirSync(DATA, { recursive: true });
   fs.writeFileSync(LEVELS + ".tmp", JSON.stringify(levels));
   fs.renameSync(LEVELS + ".tmp", LEVELS);
 }
+// Ranked skies share the levels file with custom rooms, but keep their own fixed seats.
+// Store only a hash of the private browser ID. Expired slots become available even
+// while their old owner is away. An active reservation never moves or gets extended.
+const LEASE_MS = 24 * 60 * 60 * 1000;
+const ranked = (name) => Array.isArray(levels[name]?.seats);
+const seatKey = (id) => crypto.createHash("sha256").update("moth-seat:" + id).digest("hex");
+function rankings() {
+  return Object.keys(levels).filter(ranked)
+    .map((name) => ({ name, level: levelOf(name) }))
+    .sort((a, b) => b.level - a.level || a.name.localeCompare(b.name));
+}
+function findSeat(id, assign) {
+  const key = seatKey(id), now = Date.now(), rows = rankings();
+  let candidate = null, fewest = Infinity;
+  for (const { name } of rows) {
+    const seats = levels[name].seats;
+    let free = 0, slot = 0;
+    for (let i = 0; i < SEATS; i++) {
+      const held = seats[i];
+      if (!held || held.until <= now) {
+        if (!free++) slot = i + 1;
+      } else if (held.key === key) return { name, slot: i + 1, until: held.until };
+    }
+    // Fill the busiest sky first, preferring the higher rank in a tie.
+    if (free && free < fewest) {
+      candidate = { name, slot };
+      fewest = free;
+    }
+  }
+  if (!assign) return null;
+  if (!candidate) {
+    if (rows.length >= MAX_ROOMS) return null;
+    let i = rows.length + 1, name;
+    do name = "sky-" + String(i++).padStart(3, "0");
+    while (levels[name] || rooms.has(name));
+    levels[name] = { level: 0, seats: [] };
+    candidate = { name, slot: 1 };
+  }
+  const until = now + LEASE_MS;
+  levels[candidate.name].seats[candidate.slot - 1] = { key, until };
+  saveLevels();
+  return { ...candidate, until };
+}
+function standings(seat, id, day) {
+  const rows = rankings(), solo = view(day, id);
+  return {
+    ...seat, rank: rows.findIndex((r) => r.name === seat.name) + 1,
+    level: levelOf(seat.name), top: rows.slice(0, 4), total: rows.length,
+    mothRank: solo.rank, mothBest: load(day)[id]?.score || 0, high: solo.top[0]?.score || 0,
+  };
+}
+function sendStandings(peer) {
+  if (peer.seat && peer.seat.until > Date.now())
+    peer.send({ t: "standings", ...standings(peer.seat, peer.id, new Date().toISOString().slice(0, 10)) });
+}
+
 // A round over: the server plays it again from its own taps, never a number a screen sends.
-function scoreRound(name, n, taps, steps) {
+function scoreRound(name, n, taps, steps, seat) {
   if (!n) return Promise.resolve(null);
   return worldReplayLater(name, n, taps, steps).then((run) => {
     if (!run || run.error || run.sim !== SIMV) return null;
+    if (seat && (!run.done || seat.until <= Date.now() || taps.at(-1)?.[0] >= run.steps)) return null;
     const stats = statsOf(name);
     for (const k of KINDS) stats[k] += run.stats[k] || 0;
-    levels[name] = { level: Math.max(run.pot, levelOf(name)), t: Date.now(), stats };
+    levels[name] = { ...levels[name], level: Math.max(run.pot, levelOf(name)), t: Date.now(), stats };
     saveLevels();
     const room = rooms.get(name);
-    if (room) cast(room, { t: "lv", n: levelOf(name) });
+    if (room) {
+      cast(room, { t: "lv", n: levelOf(name) });
+      for (const peer of room.peers) sendStandings(peer);
+    }
     return run;
   });
 }
@@ -316,9 +376,9 @@ function sendSong(req, res, n) {
   s.pipe(res);
 }
 
-function submit(req, res) {
+function submit(req, res, forSeat = false) {
   const ip = req.headers["fly-client-ip"] || req.socket.remoteAddress || "";
-  if (limited(ip)) return send(res, 429, { error: "slow down" });
+  if (limited(forSeat ? "seat:" + ip : ip)) return send(res, 429, { error: "slow down" });
   let raw = "",
     over = false;
   req.on("data", (c) => {
@@ -328,7 +388,7 @@ function submit(req, res) {
       req.destroy();
     }
   });
-  req.on("end", () => {
+  req.on("end", async () => {
     if (over) return;
     let m;
     try {
@@ -340,7 +400,13 @@ function submit(req, res) {
     if (!dayOk(day)) return send(res, 400, { error: "bad day" });
     if (typeof id !== "string" || !/^[A-Za-z0-9_-]{16,64}$/.test(id))
       return send(res, 400, { error: "bad id" });
-    if (!Array.isArray(taps) || !taps.length || taps.length > MAX_TAPS)
+    if (m.v !== SIMV) return send(res, 409, { error: "version", sim: SIMV });
+    if (forSeat && taps === undefined && m.name === undefined) {
+      const seat = findSeat(id, true);
+      if (!seat) return send(res, 503, { error: "worlds full" });
+      return send(res, 200, standings(seat, id, day));
+    }
+    if (!Array.isArray(taps) || (!forSeat && !taps.length) || taps.length > MAX_TAPS)
       return send(res, 400, { error: "bad taps" });
     for (let i = 0; i < taps.length; i++) {
       if (
@@ -351,7 +417,16 @@ function submit(req, res) {
       )
         return send(res, 400, { error: "bad taps" });
     }
-    if (m.v !== SIMV) return send(res, 409, { error: "version", sim: SIMV });
+    // Blazium browser packs can play a one-moth round without a live socket.
+    // Only score a completed replay in a seat the player already holds.
+    if (forSeat) {
+      const seat = findSeat(id, false);
+      if (!seat || seat.name !== m.name) return send(res, 403, { error: "seat expired" });
+      if (asks.size >= 8) return send(res, 503, { error: "busy" });
+      const result = await scoreRound(seat.name, 1, taps.map((s) => [s, 0]), MAX_STEPS, seat);
+      if (!result) return send(res, 400, { error: "invalid round" });
+      return send(res, 200, standings(seat, id, day));
+    }
     let run;
     try {
       run = replay(day, taps);
@@ -471,6 +546,7 @@ const server = http.createServer((req, res) => {
       });
     return send(res, 200, view(day));
   }
+  if (req.method === "POST" && url.pathname === "/api/seat") return submit(req, res, true);
   if (req.method === "POST" && url.pathname === "/api/score")
     return submit(req, res);
   // The worlds with moths in them now, busiest first, then the rest by level, for a player with
@@ -479,6 +555,7 @@ const server = http.createServer((req, res) => {
     const names = [...new Set([...rooms.keys(), ...Object.keys(levels)])];
     return send(res, 200, {
       worlds: names
+        .filter((name) => !ranked(name))
         .map((name) => {
           const r = rooms.get(name);
           return { name, here: r ? r.peers.size : 0, run: !!r && r.state !== "open", level: levelOf(name), locked: !!(r && r.pin), stats: statsOf(name) };
@@ -654,6 +731,10 @@ function startRound(room) {
   }, COUNT_MS);
 }
 function onWorldMsg(room, peer, m) {
+  if (peer.seat) {
+    if (peer.seat.until <= Date.now()) return peer.kill();
+    if (m.t === "lock" || m.t === "unlock" || m.t === "name") return;
+  }
   if (m.t === "ping" && typeof m.c === "number") return peer.send({ t: "pong", c: m.c, s: Date.now() });
   if (m.t === "go" && room.state === "open") return startRound(room);
   if (m.t === "tap" && room.state !== "open" && m.r === room.r && Number.isInteger(m.s)) {
@@ -693,10 +774,10 @@ function onWorldMsg(room, peer, m) {
 function joinWorld(req, sock, head) {
   const url = new URL(req.url, "http://x"),
     name = url.searchParams.get("name") || "",
-    tab = url.searchParams.get("tab") || "",
     id = url.searchParams.get("id") || "",
     key = req.headers["sec-websocket-key"],
     ip = req.headers["fly-client-ip"] || req.socket.remoteAddress || "";
+  let tab = url.searchParams.get("tab") || "";
   if (url.pathname !== "/api/world" || typeof key !== "string" || !/websocket/i.test(req.headers.upgrade || "")) {
     sock.end("HTTP/1.1 400 Bad Request\r\n\r\n");
     return;
@@ -720,6 +801,15 @@ function joinWorld(req, sock, head) {
   if ((perIp.get(ip) || 0) >= MAX_PER_IP) return refuse(4029, "slow down");
   if (!rooms.has(name) && rooms.size >= MAX_ROOMS) return refuse(4013, "too many worlds");
   let room = rooms.get(name);
+  let seat = null;
+  if (ranked(name)) {
+    if (!/^[A-Za-z0-9_-]{16,64}$/.test(id)) return refuse(4000, "seat expired");
+    seat = findSeat(id, false);
+    if (!seat || seat.name !== name) return refuse(4000, "seat expired");
+    // Use the reservation, not a browser-selected tab, as the round identity.
+    tab = seatKey(id);
+    if (room && [...room.peers].some((p) => p.tab === tab)) return refuse(4000, "seat in use");
+  } else if (name.startsWith("sky-") && !levels[name]) return refuse(4000, "reserved world");
   // A locked world lets in only those with its PIN.
   if (room && room.pin) {
     const pin = url.searchParams.get("pin") || "",
@@ -733,11 +823,17 @@ function joinWorld(req, sock, head) {
   perIp.set(ip, (perIp.get(ip) || 0) + 1);
   const peer = new Peer(sock);
   peer.tab = tab;
+  if (seat) {
+    peer.id = id;
+    peer.seat = seat;
+    peer.expiry = setTimeout(() => peer.kill(), Math.max(0, seat.until - Date.now()));
+  }
   // A moth's name comes from its player id, the same name the board shows, so no one picks another's.
   if (/^[A-Za-z0-9_-]{16,64}$/.test(id) && room.names.size < 64) room.names.set(tab, nameOf(id));
   room.peers.add(peer);
   peer.onMsg = (m) => onWorldMsg(room, peer, m);
   peer.onEnd = () => {
+    clearTimeout(peer.expiry);
     perIp.set(ip, perIp.get(ip) - 1);
     if (!perIp.get(ip)) perIp.delete(ip);
     room.peers.delete(peer);
@@ -763,6 +859,7 @@ function joinWorld(req, sock, head) {
   else peer.send({ t: "open", r: room.r });
   cast(room, { t: "here", n: room.peers.size });
   peer.send({ t: "lv", n: levelOf(name) });
+  sendStandings(peer);
   peer.send(room.pin && room.locker === tab ? { t: "pin", pin: room.pin } : { t: "lock", on: !!room.pin });
   if (head && head.length) peer.data(head);
 }
