@@ -8,6 +8,7 @@ const { once } = require("node:events");
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moth-seats-"));
 process.env.MOTH_DATA = dir;
+process.env.MOTH_COUNT_MS = "30";
 const levels = path.join(dir, "worlds.json");
 const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
 const player = (i) => "moth-seat-player-" + i;
@@ -65,10 +66,7 @@ function message(ws, type) {
 async function main() {
   // Legacy rooms keep their names, even one inside the new namespace.
   fs.writeFileSync(levels, JSON.stringify({ "sky-001": { level: 999 }, private: { level: 101 } }));
-  await boot();
-  fs.writeFileSync(path.join(dir, dayOf(now) + ".v" + version + ".json"), JSON.stringify({
-    [first]: { score: 20, t: 1 }, [other]: { score: 33, t: 2 },
-  }));
+  const gameCode = await boot();
   await post("short", {}, 400);
   await post(first, { v: version + 1 }, 409);
   await post(first, { name: "sky-002", taps: [0] }, 403);
@@ -77,7 +75,8 @@ async function main() {
   assert.deepEqual(a, again);
   assert.deepEqual(a, {
     name: "sky-002", slot: 1, until: now + dayMs, rank: 1, level: 0,
-    top: [{ name: "sky-002", level: 0 }], total: 1, mothRank: 2, mothBest: 20, high: 33,
+    top: [{ name: "sky-002", level: 0 }], total: 1,
+    moths: { top: [], total: 0, rank: 0, best: 0 },
   });
   now += 5 * 60e3;
   for (let i = 1; i <= 32; i++) {
@@ -89,9 +88,38 @@ async function main() {
   const fifth = await post(player(32));
   assert.deepEqual([fifth.rank, fifth.total, fifth.top.length], [5, 5, 4]);
   assert(!fs.readFileSync(levels, "utf8").includes(first));
+  // A player holds one global rank, even when they play two skies. Ghosts remain daily.
+  const submit = async (id, day, tap = 0) => {
+    const r = await fetch(api + "/score", { method: "POST",
+      body: JSON.stringify({ id, day, v: version, taps: [tap], score: 99999 }) });
+    assert.equal(r.status, 200);
+    return r.json();
+  };
+  const yesterday = dayOf(now - dayMs);
+  const early = await submit(first, yesterday);
+  const current = await submit(first, dayOf(now));
+  assert.equal(current.moths.best, Math.max(early.score, current.score));
+  assert.equal(current.moths.total, current.moths.best ? 1 : 0);
+  assert.equal(current.total, current.score ? 1 : 0);
+  let t = 0;
+  while (!gameCode.replay(dayOf(now), [t]).score && t < 128) t++;
+  for (let i = 0; i < 6; i++) {
+    const b = await submit(player(i), dayOf(now), t);
+    assert(b.score > 0 && b.score < 99999);
+  }
+  const global = (await post(first)).moths;
+  assert.equal(global.top.length, 4);
+  assert.equal(global.total, 6);
+  assert(global.top.every((entry, i, all) => !i || entry.score <= all[i - 1].score));
+  assert(!JSON.stringify(global).includes(first));
   server.close();
   const game = await boot();
   const restored = await post(first);
+  assert.deepEqual(restored.moths, global);
+  const lookup = await fetch(api + "/board", {
+    method: "POST", body: JSON.stringify({ id: first, day: dayOf(now), v: version }),
+  });
+  assert.deepEqual((await lookup.json()).moths, global, "reload shows rank before another score");
   assert.equal(restored.until, a.until, "restart and refresh preserve expiry");
   assert.equal(restored.slot, 1);
   assert.equal(restored.name, a.name);
@@ -119,9 +147,10 @@ async function main() {
   const actual = game.worldReplay(name, 1, [[0, 0]], 72000);
   assert(actual.done && actual.pot > 0);
   const broadcast = message(ws, "standings");
+  const before = (await post(other)).moths;
   const scored = await post(other, { name, taps: [0], score: 99999 });
   assert.equal(scored.level, actual.pot);
-  assert.equal(scored.mothBest, 33, "world scores never change the solo board");
+  assert.deepEqual(scored.moths, before, "world scores never change the solo board");
   assert.deepEqual(await broadcast, {
     ...joined, level: actual.pot, top: scored.top,
   });
@@ -129,6 +158,23 @@ async function main() {
   assert(promoted.level > 0 && promoted.rank <= 2);
   assert.equal(promoted.top[promoted.rank - 1].name, fifth.name);
   assert.equal((await post(first)).until, a.until);
+
+  // Leaving after the final flight but before the acknowledgement still scores.
+  const last = dial(player(32), fifth.name);
+  await message(last, "standings");
+  const room = game.rooms.get(fifth.name);
+  last.send(JSON.stringify({ t: "go" }));
+  await message(last, "round");
+  const flight = game.worldReplay(fifth.name, 1, [], 72000);
+  assert(flight.done);
+  now = room.t0 + Math.ceil(flight.steps * 1000 / 60);
+  await new Promise(resolve => setTimeout(resolve, 60));
+  assert.equal(room.state, "run");
+  last.close();
+  await event(last, "close");
+  for (let i = 0; i < 100 && !room.scored; i++)
+    await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal((await room.scored)?.pot, flight.pot);
 
   now = a.until - 1;
   assert.equal((await post(first)).until, a.until);

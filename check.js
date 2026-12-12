@@ -359,13 +359,14 @@ const post = (port, body) =>
     const calls = [], host = "https://sapi.blazium.online/v1/test";
     const fetch = async (url, opts) => {
       calls.push([url, opts]);
-      return { json: async () => opts ? { error: "limit" } : { day, top: [], total: 0, ghosts: [] } };
+      return { json: async () => url.endsWith("/score") ? { error: "limit" } : { day, top: [], total: 0, ghosts: [] } };
     };
     const c = game("?world=ignored", "", { fetch, Blazium: {} }, host);
     const run = (src) => vm.runInContext(src, c);
     await new Promise(setImmediate);
     assert.strictEqual(run("daily && !WORLD && !menuOn() && !board.local"), true);
-    assert.strictEqual(calls[0][0], host + "/board?day=" + day + "&v=" + SIMV);
+    assert.strictEqual(calls[0][0], host + "/board");
+    assert.deepStrictEqual(JSON.parse(calls[0][1].body), { day, v: SIMV, id: run("pid") });
     run('w.p.taps = [0]; w.p.pot.score = w.p.pot.peak = 12; die("test")');
     await new Promise(setImmediate);
     assert.strictEqual(calls[1][0], host + "/score");
@@ -375,6 +376,68 @@ const post = (port, body) =>
     run('reset(); w.p.pot.score = w.p.pot.peak = 4; die("test")');
     assert.strictEqual(calls.length, 2);
     assert.strictEqual(run("board.top.length"), 2);
+  }
+
+  // Tap the post-flight tabs in a short embed. The hosted version plays for the
+  // assigned World without opening a socket, and can leave even if the lease expires.
+  {
+    const calls = [], ink = [];
+    const pen = new Proxy(function () {}, {
+      get: (_, key) => {
+        if (key === "measureText") return (s) => ({ width: String(s).length * 7 });
+        if (key === "fillText") return (s) => ink.push(String(s));
+        return pen;
+      },
+      apply: () => pen, set: () => true,
+    });
+    const canvas = { getContext: (k) => (/webgl/.test(k) ? null : pen), addEventListener() {}, focus() {} };
+    const host = "https://sapi.blazium.online/v1/test";
+    const moths = { rank: 8, total: 9, best: 24, top: Array.from({ length: 5 }, (_, i) => ({ name: "Pilot " + i, score: 50 - i })) };
+    const seat = { name: "sky-006", rank: 6, level: 12, slot: 4, until: Date.now() + 86400000,
+      top: Array.from({ length: 5 }, (_, i) => ({ name: "sky-00" + (i + 1), level: 60 - i })), moths };
+    const c = game("", "", {
+      document: { getElementById: () => canvas, querySelector: (q) => /moth:board/.test(q) ? { content: host } : null },
+      innerWidth: 536, innerHeight: 301,
+      fetch: async (url, options) => {
+        if (url === host + "/board") return { json: async () => ({ day, top: [], moths }) };
+        assert.strictEqual(url, host + "/seat");
+        const body = JSON.parse(options.body);
+        calls.push(body);
+        if (body.taps) return { ok: false, status: 403, json: async () => ({ error: "seat expired" }) };
+        return { ok: true, status: 200, json: async () => seat };
+      },
+    });
+    const run = (src) => vm.runInContext(src, c);
+    const render = () => {
+      ink.length = 0;
+      run("scrT = 2; menu.hits = []; drawRankings(W / 2)");
+    };
+    const choose = (name) => run('(([x,y,r,b]) => menuAt((x+r)/2,(y+b)/2))(menu.hits.find(h => h[5] === "' + name + '"))');
+    await new Promise(setImmediate);
+    run('die("test"); w.p.deadT = 1');
+    render();
+    assert.deepStrictEqual(ink.filter((s) => s.startsWith("Pilot")), ["Pilot 0", "Pilot 1", "Pilot 2", "Pilot 3"]);
+    assert(ink.includes("GLOBAL HIGH  L") && ink.some((s) => s.includes("#8") && s.includes("XXIV")));
+    choose("Worlds");
+    await new Promise(setImmediate);
+    render();
+    assert.deepStrictEqual(ink.filter((s) => s.startsWith("SKY-")), ["SKY-001", "SKY-002", "SKY-003", "SKY-004"]);
+    assert(ink.some((s) => s.includes("#6") && s.includes("SKY-006")));
+    choose("Moth");
+    choose("Worlds");
+    assert.strictEqual(calls.length, 1, "one seat request across tab changes");
+    run("press()");
+    assert(run('WORLD === "sky-006" && w.p.state === "play" && ranked()'));
+    run('press(); step(); die("test"); w.p.deadT = 1');
+    await new Promise(setImmediate);
+    assert.deepStrictEqual(calls[1].taps, [0]);
+    assert.strictEqual(calls[1].name, seat.name);
+    assert(run("!ownsSeat() && ranked()"), "expiry keeps results usable");
+    render();
+    assert(ink.includes("Seat expired · Tap Worlds"));
+    choose("Moth");
+    run("press()");
+    assert(run('daily && !WORLD && w.p.state === "ready"'));
   }
 
   // Pages with a server offer a picker. Enter and leave a world in place.

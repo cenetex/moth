@@ -208,6 +208,29 @@ function save(day) {
 // recorded under one set of rules do not re-play under another.
 const SIMV = replay(new Date().toISOString().slice(0, 10), [0]).sim;
 
+// Keep one verified personal record per player across daily skies under the same rules.
+// Daily taps stay separate so ghosts always fly on the sky that produced them.
+const recordsFile = path.join(DATA, "moths.v" + SIMV + ".json");
+const records = fs.existsSync(recordsFile) ? JSON.parse(fs.readFileSync(recordsFile, "utf8")) : {};
+const recordKey = (id) => crypto.createHash("sha256").update("moth-record:" + id).digest("hex");
+let leaders;
+function recordFlight(id, score) {
+  const key = recordKey(id);
+  if (score <= (records[key]?.score || 0)) return;
+  records[key] = { name: nameOf(id), score, t: Date.now() };
+  leaders = null;
+  fs.writeFileSync(recordsFile + ".tmp", JSON.stringify(records));
+  fs.renameSync(recordsFile + ".tmp", recordsFile);
+}
+function globalMoths(id) {
+  if (!leaders) {
+    const keys = Object.keys(records).sort((a, b) => records[b].score - records[a].score || records[a].t - records[b].t);
+    const top = keys.slice(0, 4).map((k) => ({ name: records[k].name, score: records[k].score }));
+    leaders = { top, ranks: new Map(keys.map((k, i) => [k, i + 1])) };
+  }
+  const key = id && recordKey(id);
+  return { top: leaders.top, total: leaders.ranks.size, rank: leaders.ranks.get(key) || 0, best: records[key]?.score || 0 };
+}
 function view(day, id) {
   const rows = Object.entries(load(day))
     .map(([k, v]) => ({ k, ...v }))
@@ -216,6 +239,7 @@ function view(day, id) {
   return {
     day,
     total: rows.length,
+    moths: globalMoths(id),
     rank,
     top: rows
       .slice(0, TOP)
@@ -292,17 +316,17 @@ function findSeat(id, assign) {
   saveLevels();
   return { ...candidate, until };
 }
-function standings(seat, id, day) {
-  const rows = rankings(), solo = view(day, id);
+function standings(seat, id) {
+  const rows = rankings();
   return {
     ...seat, rank: rows.findIndex((r) => r.name === seat.name) + 1,
     level: levelOf(seat.name), top: rows.slice(0, 4), total: rows.length,
-    mothRank: solo.rank, mothBest: load(day)[id]?.score || 0, high: solo.top[0]?.score || 0,
+    moths: globalMoths(id),
   };
 }
 function sendStandings(peer) {
   if (peer.seat && peer.seat.until > Date.now())
-    peer.send({ t: "standings", ...standings(peer.seat, peer.id, new Date(Date.now()).toISOString().slice(0, 10)) });
+    peer.send({ t: "standings", ...standings(peer.seat, peer.id) });
 }
 
 // A round over: the server plays it again from its own taps, never a number a screen sends.
@@ -378,9 +402,10 @@ function sendSong(req, res, n) {
   s.pipe(res);
 }
 
-function submit(req, res, forSeat = false) {
+function submit(req, res, route) {
+  const forSeat = route === "/api/seat";
   const ip = req.headers["fly-client-ip"] || req.socket.remoteAddress || "";
-  if (limited(forSeat ? "seat:" + ip : ip)) return send(res, 429, { error: "slow down" });
+  if (limited(route + ":" + ip)) return send(res, 429, { error: "slow down" });
   let raw = "",
     over = false;
   req.on("data", (c) => {
@@ -403,10 +428,11 @@ function submit(req, res, forSeat = false) {
     if (typeof id !== "string" || !/^[A-Za-z0-9_-]{16,64}$/.test(id))
       return send(res, 400, { error: "bad id" });
     if (m.v !== SIMV) return send(res, 409, { error: "version", sim: SIMV });
+    if (route === "/api/board") return send(res, 200, view(day, id));
     if (forSeat && taps === undefined && m.name === undefined) {
       const seat = findSeat(id, true);
       if (!seat) return send(res, 503, { error: "worlds full" });
-      return send(res, 200, standings(seat, id, day));
+      return send(res, 200, standings(seat, id));
     }
     if (!Array.isArray(taps) || (!forSeat && !taps.length) || taps.length > MAX_TAPS)
       return send(res, 400, { error: "bad taps" });
@@ -429,7 +455,7 @@ function submit(req, res, forSeat = false) {
       if (asks.size >= 8) return send(res, 503, { error: "busy" });
       const result = await scoreRound(seat.name, 1, taps.map((s) => [s, 0]), MAX_STEPS, seat);
       if (!result) return send(res, 400, { error: "invalid round" });
-      return send(res, 200, standings(seat, id, day));
+      return send(res, 200, standings(seat, id));
     }
     let run;
     try {
@@ -444,6 +470,7 @@ function submit(req, res, forSeat = false) {
       b[id] = { score: run.score, lights: run.lights, t: Date.now(), taps };
       save(day);
     }
+    recordFlight(id, run.score);
     send(res, 200, {
       score: run.score,
       lights: run.lights,
@@ -550,9 +577,8 @@ const server = http.createServer((req, res) => {
       });
     return send(res, 200, view(day));
   }
-  if (req.method === "POST" && url.pathname === "/api/seat") return submit(req, res, true);
-  if (req.method === "POST" && url.pathname === "/api/score")
-    return submit(req, res);
+  if (req.method === "POST" && ["/api/board", "/api/seat", "/api/score"].includes(url.pathname))
+    return submit(req, res, url.pathname);
   // The worlds with moths in them now, busiest first, then the rest by level, for a player with
   // no address bar. A lock shows; its PIN never does.
   if (req.method === "GET" && url.pathname === "/api/worlds") {
@@ -851,6 +877,10 @@ function joinWorld(req, sock, head) {
     room.peers.delete(peer);
     cast(room, { t: "here", n: room.peers.size });
     if (!room.peers.size) {
+      // A player can switch to Moth before the final acknowledgement arrives.
+      // Score only if a replay reaches the end by the time the last player left.
+      if (peer.seat && room.state === "run" && peer.seat.until > Date.now() && asks.size < 8)
+        room.scored = scoreRound(name, room.seats.length, room.taps.slice(), Math.min(MAX_STEPS * 2, stepNow(room) + 1));
       clearTimeout(room.timer);
       clearTimeout(room.late);
       rooms.delete(name);

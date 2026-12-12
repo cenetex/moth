@@ -260,14 +260,16 @@
         boardMsg = "",
         myName = store("moth.name") || "";
       // The server holds the slot across games and reloads. A tab switch never releases it.
-      const results = { worlds: false, seat: null, pending: false, error: "", start: false };
-      const ranked = () => !!WORLD && WORLD === results.seat?.name;
+      const results = { worlds: false, seat: null, pending: false, error: "", notice: "", start: false, managed: false, refreshed: 0 };
+      const ranked = () => results.managed;
       const ownsSeat = () => results.seat && results.seat.until > Date.now();
       function standings(b) {
         if (!/^sky-[a-z0-9-]+$/.test(b?.name) || !Array.isArray(b.top) || !Number.isFinite(b.until))
           throw new Error("Invalid standings");
         results.seat = b;
+        results.refreshed = Date.now();
         results.error = "";
+        if (WORLD === b.name) results.managed = true;
       }
       async function seatRequest(round) {
         if (results.pending || !BOARD) return;
@@ -277,12 +279,16 @@
           const r = await fetch(BOARD + "/seat", {
             method: "POST",
             headers: { "content-type": API ? "text/plain" : "application/json" },
-            body: JSON.stringify({ id: pid, day: DAY, v: SIM, ...round }),
+            body: JSON.stringify({ id: pid, day: new Date().toISOString().slice(0, 10), v: SIM, ...round }),
             signal: AbortSignal.timeout(12000),
           });
           const b = await r.json();
           if (b.error === "version") return void (results.error = "New version · reload");
-          if (r.status === 403) results.seat = null;
+          if (r.status === 403) {
+            results.seat = null;
+            results.error = "Seat expired · Tap Worlds";
+            return;
+          }
           if (!r.ok) throw new Error("Worlds unavailable");
           standings(b);
         } catch {
@@ -293,7 +299,9 @@
       }
       function selectBoard(worlds) {
         results.worlds = worlds;
-        if (worlds && BOARD && (!ownsSeat() || !ranked() || results.error)) seatRequest();
+        // Switching tabs should not burn a hosted request on every tap.
+        if (worlds && BOARD && (!ownsSeat() || Date.now() - results.refreshed > 30000 || results.error))
+          seatRequest();
       }
       function playResults() {
         if (w.p.deadT <= 0.45) return;
@@ -306,11 +314,12 @@
         sound();
         if (!API) {
           // The hosted game plays this world's seed from step zero. The server replays the taps.
+          results.managed = true;
           WORLD = results.seat.name;
           daily = false;
           Object.assign(net, { me: 0, n: 1, r: 1, phase: "run", lv: results.seat.level });
           reset();
-        } else if (ranked() && net.ws?.readyState === 1) netPress();
+        } else if (WORLD === results.seat.name && net.ws?.readyState === 1) netPress();
         else enterWorld(results.seat.name, "", true);
       }
       function gotBoard(b) {
@@ -322,7 +331,7 @@
           store("moth.name", myName);
         }
         setRivals();
-        if (w.p.state === "ready") reset();
+        if (daily && w.p.state === "ready") reset();
       }
       function localBoard() {
         const top = ownGhosts().map((run, i) => ({ name: i ? "Run " + (i + 1) : "Your best", score: run.score }));
@@ -333,7 +342,12 @@
         boardMsg = "";
         if (!daily) return;
         if (!BOARD) return localBoard();
-        fetch(BOARD + "/board?day=" + DAY + "&v=" + SIM)
+        // Include the player in the body so a returning moth sees its rank even after a zero.
+        fetch(BOARD + "/board", {
+          method: "POST",
+          headers: { "content-type": API ? "text/plain" : "application/json" },
+          body: JSON.stringify({ day: DAY, id: pid, v: SIM }),
+        })
           .then((r) => r.json())
           .then((b) => { if (daily && !board) gotBoard(b); })
           .catch(() => { if (daily && !board) localBoard(); });
@@ -1791,6 +1805,7 @@
       }
       // A tap from the player: alone it acts at once; in a world it goes to everyone.
       function press() {
+        results.notice = "";
         if (w.p.state === "dead" && (!WORLD || ranked())) return playResults();
         if (!WORLD || !API) return tap();
         sound();
@@ -2020,6 +2035,7 @@
         else if (o.t === "round") {
           // A round is about to start, or is under way and you watch it.
           results.start = false;
+          results.worlds = ranked();
           net.r = o.r;
           net.n = o.n;
           net.me = o.seat;
@@ -2371,6 +2387,8 @@
       // Moves this page into another world, or back to the daily sky, without a reload.
       function enterWorld(name, pin = "", start = false) {
         results.start = start;
+        results.managed = start;
+        results.worlds = start;
         pad = null;
         menu.big = false;
         menu.scroll = 0;
@@ -2381,7 +2399,7 @@
         netWait = 2000;
         WORLD = name;
         daily = !WORLD;
-        loadBest();
+        if (daily) loadBest();
         Object.assign(net, { n: 1, me: 0, r: 0, phase: WORLD ? "open" : "", t0: 0, here: 0, deadAt: -1, sent: false, agree: null, msg: "", names: [], lv: 0, pin, locked: false, lockMine: false });
         net.pend.clear();
         net.ins.clear();
@@ -2623,7 +2641,7 @@
           if (code === 4000 && ranked()) {
             if (why === "seat expired") results.seat = null;
             enterWorld("");
-            boardMsg = why || "Seat unavailable";
+            results.notice = why || "Seat unavailable";
             return;
           }
           if (code === 4000) return (net.msg = why || "refused");
@@ -2714,7 +2732,7 @@
                 : "");
         if (status) text(status, W - left, H - 18 * u, 11 * u, "rgba(255,255,255,.5)", 600, "right");
         if (net.phase !== "open" && serverNow() < net.t0)
-          text(roman(Math.ceil((net.t0 - serverNow()) / 1000)), W / 2, H * 0.4, 72 * u, "#ffe680", 800);
+          text(roman(Math.min(3, Math.ceil((net.t0 - serverNow()) / 1000))), W / 2, H * 0.4, 72 * u, "#ffe680", 800);
         if (net.r && w.moths.length > 1)
           w.moths.forEach((m, i) =>
             text(
@@ -4067,7 +4085,10 @@ void main(){
           g.globalAlpha = 1;
         }
         menu.hits = [];
-        if (w.p.state === "ready") drawTitle(cx, u);
+        if (w.p.state === "ready") {
+          drawTitle(cx, u);
+          if (results.notice) text(results.notice, cx, H * 0.3, 14 * u, "#ffe680", 700);
+        }
         if (w.p.state === "dead") drawResults(cx, u);
         if (w.p.state !== "play") drawNote();
         if (WORLD && (!ranked() || w.p.state !== "dead")) drawWorld(u);
@@ -4396,7 +4417,8 @@ void main(){
       }
       // Results keep the four leaders in view. Your rank has a separate line, even outside the top four.
       function drawRankings(cx) {
-        const world = results.worlds, seat = results.seat, local = !!board?.local;
+        const world = results.worlds, seat = results.seat, solo = (ranked() && seat?.moths) || board?.moths || board,
+          local = !!solo?.local;
         const compact = H < 400, u = Math.min(W / 362, Math.max(0.87, Math.min(H / 490, 1.5))),
           width = Math.min(W - 24, 332 * u), left = cx - width / 2, right = cx + width / 2,
           row = Math.min(37 * u, H * 0.073), tabs = Math.min(46 * u, H * 0.109),
@@ -4415,8 +4437,8 @@ void main(){
         g.shadowBlur = 16 * u;
         fit(points, cx, top * 0.59, Math.min(70, top * 0.58 / u), width * 0.9, newBest ? "#64ffc3" : ink, "center", 800);
         g.shadowBlur = 0;
-        const high = Math.max(seat?.high || 0, local ? 0 : board?.top[0]?.score || 0);
-        const global = high ? "GLOBAL HIGH  " + roman(high) : local ? "ON THIS DEVICE" : "DAILY SKY";
+        const high = Math.max(seat?.moths?.top[0]?.score || 0, local ? 0 : solo?.top[0]?.score || 0);
+        const global = local && !high ? "ON THIS DEVICE" : "GLOBAL HIGH  " + (high ? roman(high) : "—");
         fit(global, cx, top * 0.83, compact ? 11 : 12, width - edge, gold);
         g.globalAlpha = seg(t, 0.18, 0.25);
         panel(left, top, width, height, 16 * u, "rgba(13,9,33,.94)", "rgba(195,171,255,.28)");
@@ -4430,12 +4452,12 @@ void main(){
           text(i ? "WORLDS" : "MOTH", x + width / 4, top + tabs / 2 + 5 * u, 14 * u,
             active ? accent : BOARD ? muted : "#706b85", 800);
           spaced("0px");
-          if (BOARD) menu.hits.push([x, top, x + width / 2, top + tabs, () => selectBoard(!!i), i ? "Worlds" : "Moth"]);
+          if (BOARD && t >= 0.18) menu.hits.push([x, top, x + width / 2, top + tabs, () => selectBoard(!!i), i ? "Worlds" : "Moth"]);
         }
-        const rows = (world ? seat : board)?.top || [];
+        const rows = (world ? seat : solo)?.top || [];
         for (let i = 0; i < 4; i++) {
           const r = rows[i], y = top + tabs + row * i, mid = y + row / 2,
-            mine = r && (world ? r.name === seat.name : local ? i === 0 : r.name === myName);
+            mine = r && (world ? r.name === seat.name : local ? i === 0 : solo.rank === i + 1);
           g.globalAlpha = seg(t, 0.2 + i * 0.045, 0.22);
           if (mine) panel(left + 6 * u, y + 1, width - 12 * u, row - 2, 7 * u, "rgba(66,244,190,.10)");
           const color = mine ? "#68ffd0" : ink;
@@ -4449,16 +4471,16 @@ void main(){
         g.globalAlpha = seg(t, 0.3, 0.2);
         g.fillStyle = "rgba(197,180,255,.2)";
         g.fillRect(left + edge, bottom - foot, width - edge * 2, 1);
-        const rank = board?.rank || seat?.mothRank || (myName ? board?.top.findIndex((r) => r.name === myName) + 1 : 0);
+        const rank = solo?.rank || seat?.moths?.rank;
         let primary, secondary;
         if (world) {
           const remaining = seat ? Math.max(0, Math.ceil((seat.until - Date.now()) / 60000)) : 0;
-          primary = seat ? "#" + seat.rank + "   " + seat.name.toUpperCase() + "   ·   " + roman(seat.level) : "Finding your World";
+          primary = seat ? "#" + seat.rank + "   " + seat.name.toUpperCase() + "   ·   " + roman(seat.level) : results.error ? "Worlds unavailable" : "Finding your World";
           secondary = results.pending ? (seat ? "Checking standings…" : "Reserving a seat for 24 hours…") :
             results.error || (remaining ? "Seat " + seat.slot + "   ·   " + Math.floor(remaining / 60) + "h " + remaining % 60 + "m left" : "Seat expired · Tap Worlds");
         } else {
-          primary = local ? "Your best   " + roman(best) : (rank ? "You   #" + rank : "You") + "    ·    Best   " + roman(best);
-          secondary = boardMsg || (local ? "Local flights" : board ? "Today   ·   " + board.total + (board.total === 1 ? " moth" : " moths") : "Loading…");
+          primary = local ? "Your best   " + roman(best) : (rank ? "You   #" + rank : "You") + "    ·    Best   " + roman(Math.max(solo?.best || 0, seat?.moths?.best || 0, best));
+          secondary = boardMsg || (local ? "Local flights" : solo ? "Global   ·   " + solo.total + (solo.total === 1 ? " moth" : " moths") : "Loading…");
         }
         fit(primary, cx, bottom - foot * 0.57, 15, width - edge * 2, accent);
         fit(secondary, cx, bottom - foot * 0.18, 12, width - edge * 2, muted, "center", 600);

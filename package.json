@@ -5,7 +5,7 @@
   "type": "commonjs",
   "scripts": {
     "start": "node server.js",
-    "check": "node check.js",
+    "check": "node check.js && node check-seats.js",
     "blazium": "node blazium/build.js"
   }
 }

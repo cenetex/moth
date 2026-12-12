@@ -10,6 +10,8 @@ reply = {ok=true, status=200, body='{"top":[],"ghosts":[]}'}
 assert(board.handler({query={day="2026-12-12", v="115"}}).body == reply.body)
 assert(sent.url == "https://moth-lanterns.fly.dev/api/board?day=2026-12-12&v=115")
 local run = {body={day="2026-12-12", v=114, id="abcdefghijklmnopqrstuvwx", taps={0}}, raw="test body"}
+assert(board.handler(run).body == reply.body)
+assert(sent.url == "https://moth-lanterns.fly.dev/api/board" and sent.method == "POST" and sent.body == run.raw)
 reply = {ok=false, status=409, body='{"error":"version"}'}
 assert(score.handler(run).status == 409 and sent.body == run.raw)
 assert(sent.url == "https://moth-lanterns.fly.dev/api/score" and sent.method == "POST")
