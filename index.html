@@ -4344,23 +4344,24 @@ void main(){
         return pose;
       }
 
+      // A more saturated halo keeps the light colourful around a white core.
+      const HALOS = ["#83d8ff", "#1dbfff", "#9a43ff", "#ff911a", "#ffdf22", "#ff46bf"];
       function drawPlayer(m, gather = 0) {
         const head = m.node ? m.ang + m.dir * HPI : Math.atan2(m.vy, m.vx),
           tier = tierAt(m.pot.score, m.pot.bounceN),
-          col = m === mine() ? TIERS[tier] : mothCol(w.moths.indexOf(m));
-        drawMoth(m.x, m.y, head, mothPose(m, gather), col, 1.25, col, (m === w.p ? 4 + 2 * tier : 8) * S);
+          local = m === mine(),
+          col = local ? TIERS[tier] : mothCol(w.moths.indexOf(m)),
+          glow = local ? HALOS[tier] : col;
+        drawMoth(m.x, m.y, head, mothPose(m, gather), col, 1.25, glow, (m === w.p ? 7 + 1.5 * tier : 8) * S);
       }
 
-      function drawMoth(x, y, rot, pose, col, sc, glow, blur = 16) {
+      function drawMoth(x, y, rot, pose, col, sc, glow, blur = 6 * sc) {
         g.save();
         g.translate(x, y);
         g.rotate(rot);
         g.scale(sc, sc);
         const { fore, hind, sweep, length, bank } = pose;
         g.fillStyle = col;
-        g.strokeStyle = "rgba(28,8,48,.7)";
-        g.lineWidth = 1;
-        g.lineJoin = "round";
         g.beginPath();
         for (const side of [-1, 1]) {
           const f = side * fore * (1 - side * bank),
@@ -4373,18 +4374,26 @@ void main(){
           g.bezierCurveTo(-4, h * 6, -10 * length, h * 10, -11 * length, h * 5);
           g.bezierCurveTo(-11 * length, h * 2, -5, h, 0, 0);
         }
-        g.stroke();
         if (glow) {
+          // Light spreads from the thorax to the tips as the wings unfold.
+          const light = g.createRadialGradient(1, 0, 0, 1, 0, 10 + 5 * fore);
+          light.addColorStop(0, "#fff");
+          light.addColorStop(0.55, col);
+          light.addColorStop(1, glow);
+          g.fillStyle = light;
           g.shadowColor = glow;
-          g.shadowBlur = blur;
+          g.shadowBlur = blur * dpr * (0.75 + 0.25 * fore);
         }
         g.fill();
-        g.shadowBlur = 0;
+        g.fillStyle = glow ? "#fff" : col;
+        if (glow) g.shadowBlur = 3 * sc * dpr;
         g.beginPath();
         g.ellipse(-length, 0, 6 * length, 1.8, 0, 0, TAU);
-        g.stroke();
         g.fill();
+        g.shadowBlur = 0;
         g.strokeStyle = col;
+        g.lineWidth = 0.9;
+        g.lineCap = "round";
         g.beginPath();
         const feeler = 5 - 2 * sweep;
         g.moveTo(4 * length, 0);
