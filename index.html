@@ -208,7 +208,7 @@
       };
       // A new simulation gets a fresh daily best as well as fresh ghosts.
       // Bump SIM whenever the rules change. Old taps no longer fit.
-      const SIM = 115;
+      const SIM = 116;
       const keys = () =>
         daily
           ? ["moth.open.daily." + DAY + ".v" + SIM, "moth.open.dailyHops." + DAY + ".v" + SIM]
@@ -968,7 +968,7 @@
                 ? kinds[z - 1]
                 : kinds[Math.min(3, Math.floor((roll / 0.6) * 4))];
           if ((z === 5 && roll < 0.2) || (z > 5 && roll > 0.93)) {
-            w.holes.push({ x, y, r: 15 });
+            w.holes.push({ x, y, r: 15, free: true });
             continue;
           }
           if (type === "twin") {
@@ -1394,21 +1394,32 @@
         beep(240 + speed() * 0.4, 0.06, "triangle", 0.06);
       }
 
-      // A lit ember burns out: a supernova, and every moth on it is thrown off.
+      // An ember's shock lights nearby embers on a short fuse. Never lengthen a lit fuse.
+      const NOVA_REACH = 160;
       function blow(n) {
+        if (n.gone) return;
         n.gone = true;
-        pops.push({ x: n.x, y: n.y, up: n.r + 14, text: "BURNED OUT", t: 0, col: "#ff5c8a" });
-        beep(120, 0.25, "triangle", 0.1);
+        for (const k of w.nodes) {
+          if (k.type !== "fade" || k.gone || !within(k.x - n.x, k.y - n.y, NOVA_REACH)) continue;
+          k.burn = true;
+          k.fade = Math.min(k.fade, 0.3);
+        }
         if (!ghosting) {
+          // One deep note per wave. Keep big impacts for a moth thrown off its star.
+          const riding = held(n);
+          if (riding) {
+            pops.push({ x: n.x, y: n.y, up: n.r + 14, text: "BURNED OUT", t: 0, col: "#ff5c8a" });
+            beep(120, 0.25, "triangle", 0.1);
+            shake = Math.max(shake, 10);
+          }
+          if (!novas.length || novas[novas.length - 1].t > 0.12) beep(70, 0.6, "sine", 0.1);
           novas.push({ x: n.x, y: n.y, r: n.r, t: 0, ph: rand(0, TAU), gas: novaGas(n) });
-          burst(n.x, n.y, 40, "#ffd9a8", 420);
-          burst(n.x, n.y, 24, "#b98cff", 260);
-          beep(70, 0.6, "sine", 0.1);
-          shake = Math.max(shake, 10);
+          burst(n.x, n.y, riding ? 40 : 12, "#ffd9a8", 420);
+          burst(n.x, n.y, riding ? 24 : 8, "#b98cff", 260);
         }
         const p = w.p;
         for (const m of w.moths)
-          if (m.node === n) {
+          if (m.node === n && m.state === "play") {
             w.p = m;
             launch();
           }
@@ -1678,11 +1689,12 @@
       }
       // A black hole throws the moth back, along (ux, uy) from its centre.
       // Each bounce costs more than the last: 1, 3, 5, 7 and so on.
-      function bounceOff(ux, uy, v) {
+      function bounceOff(ux, uy, v, hole) {
         const was = w.p.pot.score,
-          paid = !w.p.pot.free;
-        // A banked bounce is spent first: it costs nothing, and the multiplier stays.
-        if (paid) {
+          paid = !hole?.free && !w.p.pot.free;
+        // A small hole's first bounce belongs to the whole sky. Spend it before the bank.
+        if (hole?.free) hole.free = false;
+        else if (paid) {
           w.p.pot.score -= toll();
           w.p.pot.bounceN++;
           findZone();
@@ -2750,11 +2762,14 @@
               hy = h.y - w.p.y,
               d2 = hx * hx + hy * hy;
             if (d2 < h.r * h.r) {
-              if (!w.p.pot.free && w.p.pot.score < toll()) return die("Fell past the horizon");
-              const d = Math.sqrt(d2) || 1;
-              bounceOff(-hx / d, -hy / d, Math.sqrt(w.p.vx * w.p.vx + w.p.vy * w.p.vy));
-              w.p.x = h.x - (hx / d) * (h.r + 2);
-              w.p.y = h.y - (hy / d) * (h.r + 2);
+              if (!h.free && !w.p.pot.free && w.p.pot.score < toll()) return die("Fell past the horizon");
+              // A dead-centre hit still needs an outward normal to clear the rim.
+              const d = Math.sqrt(d2) || far(h.x, h.y) || 1,
+                ux = (d2 ? -hx : h.x) / d,
+                uy = (d2 ? -hy : h.y) / d;
+              bounceOff(ux, uy, far(w.p.vx, w.p.vy), h);
+              w.p.x = h.x + ux * (h.r + 2);
+              w.p.y = h.y + uy * (h.r + 2);
               // A small hole never throws the moth down into the big one: the
               // inward part is dropped, and the moth swings round at the same speed.
               const pd = far(w.p.x, w.p.y) || 1,
@@ -2927,6 +2942,7 @@
           fall(q);
           while (w.front < highest() + 800) addShell();
         }
+        let spent;
         for (const n of w.nodes) {
           n.d = far(n.x, n.y);
           if (!(n.type === "pulsar" && !n.seen)) n.r = n.base * shrink(n.d);
@@ -2945,8 +2961,10 @@
             n.r = n.base * shrink(n.d) * (1 + 0.28 * dsin(w.runT * 4 + n.ph));
             n.o = n.ot = n.r;
           }
-          if (n.type === "fade" && n.burn && !n.gone && (n.fade -= dt / 0.875) <= 0) blow(n);
+          if (n.type === "fade" && n.burn && !n.gone && (n.fade -= dt / 0.875) <= 0) (spent ??= []).push(n);
         }
+        // Tick every fuse before lighting the next wave, regardless of star order.
+        if (spent) for (const n of spent) blow(n);
         if (!ghosting) {
           const damp = Math.pow(0.96, dt * 60);
           parts = parts.filter((q) => (q.t += dt) < q.life);
@@ -2983,8 +3001,10 @@
         // The hole eats what reaches it. Each star adds the same small area, so it grows very slowly.
         w.eatT -= dt;
         w.nodes = w.nodes.filter((n) => {
-          if (held(n) || !within(n.x, n.y, w.hz + n.r * 0.2 + 1e-6)) return true;
+          if (!within(n.x, n.y, w.hz + n.r * 0.2 + 1e-6)) return true;
           if (far(n.x, n.y) > w.hz + n.r * 0.2) return true;
+          if (n.type === "fade") blow(n);
+          else if (held(n)) return true;
           w.hz = Math.sqrt(w.hz * w.hz + EAT);
           burst(n.x, n.y, 6, n.seen ? "#ff9d1f" : "#2fe6ff", 110);
           if (w.eatT <= 0) {
@@ -3570,6 +3590,24 @@ void main(){
             }
         }
         drawBest();
+        // A mint ring marks each unspent bounce, even without WebGL.
+        for (const h of w.holes) {
+          if (!glOn) {
+            g.fillStyle = "#04010a";
+            g.strokeStyle = "#ff84d0";
+            g.lineWidth = 2;
+            g.beginPath();
+            g.arc(h.x, h.y, h.r, 0, TAU);
+            g.fill();
+            g.stroke();
+          }
+          if (!h.free) continue;
+          g.strokeStyle = "#9dffe0";
+          g.lineWidth = 2;
+          g.beginPath();
+          g.arc(h.x, h.y, h.r + 4, 0, TAU);
+          g.stroke();
+        }
         // Skim bands.
         if (w.p.state === "play") {
           g.lineWidth = 1;
@@ -3758,7 +3796,13 @@ void main(){
             }
           }
           if (false) text("your best", n.x, n.y - n.r - 18, 12, "#3dffa8", 600);
-          if (n.type === "fade" && !lit) g.setLineDash([7, 6]);
+          if (n.type === "fade" && !lit) {
+            if (n.burn) {
+              g.strokeStyle = "#ff9d52";
+              g.lineWidth = 3;
+              g.globalAlpha = 1;
+            } else g.setLineDash([7, 6]);
+          }
           g.beginPath();
           g.arc(
             n.x,
@@ -4292,7 +4336,7 @@ void main(){
             g.strokeStyle = "#ffe2b8";
             g.lineWidth = 1 + 3 * (1 - f);
             g.beginPath();
-            g.arc(v.x, v.y, v.r + 160 * Math.sqrt(f), 0, TAU);
+            g.arc(v.x, v.y, v.r + NOVA_REACH * Math.sqrt(f), 0, TAU);
             g.stroke();
             g.globalAlpha = 1;
           }
