@@ -18,6 +18,7 @@ Tap, click or press space to leap from star to star.
 - Each small black hole has one free bounce, shared by all moths. Its mint ring goes out when used. Later hits use banked bounces or points. You can boost on any hit.
 - An ember explodes when its fuse runs out or the big hole swallows it. The blast tosses off riders and lights nearby embers, which can set off a chain reaction.
 - Reach zone 2 to start the music. Each deeper zone adds a song. Press M to turn the music off.
+- Falling stars nudge each other apart. Watch for clear space around constellation lines and pairs of stars that orbit together.
 - Light the twelve signs of the zodiac, star by star.
 - Each sign you finish makes every star worth more, until you pay for a bounce.
 

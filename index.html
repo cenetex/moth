@@ -208,7 +208,7 @@
       };
       // A new simulation gets a fresh daily best as well as fresh ghosts.
       // Bump SIM whenever the rules change. Old taps no longer fit.
-      const SIM = 116;
+      const SIM = 117;
       const keys = () =>
         daily
           ? ["moth.open.daily." + DAY + ".v" + SIM, "moth.open.dailyHops." + DAY + ".v" + SIM]
@@ -823,7 +823,7 @@
         if (d2 > r2 * (1 + 1e-9)) return false;
         return Math.sqrt(d2) < r;
       };
-      // A star the moth is flying toward should not be pruned mid-flight.
+      // Favour targets the moth is already flying toward when two stars meet.
       const inFlight = (n) =>
         w.moths.some(
           (m) =>
@@ -832,9 +832,8 @@
             within(n.x - m.x, n.y - m.y, 300) &&
             m.vx * (n.x - m.x) + m.vy * (n.y - m.y) > 0,
         );
-      // A star some moth is circling, or has just left.
+      // A star some moth is circling.
       const held = (n) => w.moths.some((m) => m.node === n);
-      const leaving = (n) => w.moths.some((m) => m.from === n);
       // The moth the sky follows: the lowest still playing, nearest the hole, or else the first.
       const lead = () => {
         let b = null,
@@ -936,6 +935,7 @@
             // Every star has every field, so the engine sees one shape.
             ph: 0,
             tw: 0,
+            pair: -1,
             amp: 0,
             sp: 0,
             gone: false,
@@ -986,8 +986,9 @@
             continue;
           }
           if (type === "twin") {
-            mkNode(x, y, r * 0.8, { type, ph, tw: 48 });
-            mkNode(x, y, r * 0.8, { type, ph: ph + Math.PI, tw: 48 });
+            const pair = w.idN;
+            mkNode(x, y, r * 0.8, { type, ph, tw: 48, pair });
+            mkNode(x, y, r * 0.8, { type, ph: ph + Math.PI, tw: 48, pair });
           } else if (type === "drift")
             mkNode(x, y, r, {
               type,
@@ -1030,13 +1031,6 @@
             cx + q[0] * ct - q[1] * st,
             cy + q[0] * st + q[1] * ct,
           ]);
-        w.nodes = w.nodes.filter(
-          (m) =>
-            held(m) ||
-            m.seen ||
-            inFlight(m) ||
-            !pts.some((q) => far(m.bx - q[0], m.by - q[1]) < 125),
-        );
         w.sign = {
           z,
           cx,
@@ -1051,6 +1045,8 @@
         };
         const rad = Math.max(16, 19 - climb() * 0.05);
         w.sign.pts = pts.map((q, k) => mkNode(q[0], q[1], rad, { con: w.sign, k }));
+        // Make room while the new figure is still ahead of the camera.
+        jostle(40, 7);
       }
       
       // Move every star toward the hole by the same small step. A sign moves as one.
@@ -1104,6 +1100,100 @@
             m.x -= (m.x / d) * q;
             m.y -= (m.y / d) * q;
           }
+      }
+      // Move the anchor too, so the next drift or orbit step keeps the nudge.
+      function shiftStar(n, x, y) {
+        n.x += x;
+        n.y += y;
+        n.bx += x;
+        n.by += y;
+      }
+      function nudge(body, x, y) {
+        shiftStar(body.star, x, y);
+        if (body.mate) shiftStar(body.mate, x, y);
+        body.x += x;
+        body.y += y;
+      }
+      // Support lines around the live stars enclose all their connecting lines too.
+      // A star squeezed inside slides out through the nearest side, even on a closed sign.
+      const signDirections = Array.from({ length: 12 }, (_, i) => [dcos(i * TAU / 12), dsin(i * TAU / 12)]);
+      function signBounds(c) {
+        return signDirections.map(([x, y]) => {
+          let edge = -Infinity;
+          for (const p of c.pts)
+            if (!p.eaten) edge = Math.max(edge, p.x * x + p.y * y + p.r);
+          return edge;
+        });
+      }
+      function clearSign(a, bounds, limit) {
+        let nearest = Infinity, side;
+        for (let k = 0; k < bounds.length; k++) {
+          const [x, y] = signDirections[k];
+          const depth = bounds[k] + a.r + 32 - (a.x * x + a.y * y);
+          if (depth <= 0) return;
+          if (depth < nearest) {
+            nearest = depth;
+            side = signDirections[k];
+          }
+        }
+        const move = Math.min(nearest, limit);
+        nudge(a, side[0] * move, side[1] * move);
+      }
+      function starPriority(a) {
+        if (held(a.star) || (a.mate && held(a.mate))) return 2;
+        return inFlight(a.star) || (a.mate && inFlight(a.mate)) ? 1 : 0;
+      }
+      function separate(a, b, limit) {
+        const dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy;
+        const gap = a.r + b.r + 20;
+        if (d2 >= gap * gap) return false;
+        const d = Math.sqrt(d2), move = Math.min(limit, (gap - d) * 0.8);
+        // Exact overlap has no normal. Use spawn order to break the tie.
+        const x = d ? dx * move / d : move, y = d ? dy * move / d : 0;
+        const diff = starPriority(a) - starPriority(b);
+        const share = diff === 0 ? 0.5 : diff > 0 ? 0.2 : 0.8;
+        nudge(a, x * share, y * share);
+        nudge(b, -x * (1 - share), -y * (1 - share));
+        return gap - d > 7;
+      }
+      // Keep stars in catch order. Only compare neighbours. Even two full twin
+      // orbits and the gap fit in one cell, so the adjacent cells cover every contact.
+      function separateNeighbours(limit, bounds) {
+        const nodes = w.nodes, cells = new Map(), stride = 65536;
+        let crowded = false;
+        for (let i = 0; i < nodes.length; i++) {
+          const star = nodes[i];
+          if (star.gone || star.con || within(star.x, star.y, w.hz + star.r * 0.2)) continue;
+          // Twins spawn side by side. Keep the whole orbit clear until one is eaten.
+          const mate = star.pair >= 0 && nodes[i + 1]?.pair === star.pair ? nodes[i + 1] : null;
+          if (mate) {
+            i++;
+            if (within(mate.x, mate.y, w.hz + mate.r * 0.2)) continue;
+          }
+          const a = {
+            star, mate,
+            x: mate ? star.bx : star.x,
+            y: mate ? star.by : star.y,
+            r: mate ? star.tw + Math.max(star.r, mate.r) : star.r,
+          };
+          if (bounds) clearSign(a, bounds, limit * 1.5);
+          const cell = Math.floor(a.x / 200) + Math.floor(a.y / 200) * stride;
+          for (let row = cell - stride; row <= cell + stride; row += stride)
+            for (let k = row - 1; k <= row + 1; k++)
+              for (let b = cells.get(k); b; b = b.next)
+                if (separate(a, b, limit)) crowded = true;
+          a.next = cells.get(cell);
+          cells.set(cell, a);
+        }
+        return crowded;
+      }
+      function jostle(limit, settle = 0) {
+        const bounds = w.sign && signBounds(w.sign);
+        // A new sign can appear around several stars. Give those time to slide out.
+        for (let i = 0; i < settle; i++) separateNeighbours(limit, bounds);
+        // In a tight group the last push can close an earlier gap.
+        for (let i = 0; i < 3; i++)
+          if (!separateNeighbours(limit, bounds)) break;
       }
       // Where a leap made now would go, bent by any black hole nearby.
       function aimPath() {
@@ -2981,6 +3071,7 @@
           }
           if (n.type === "fade" && n.burn && !n.gone && (n.fade -= dt / 0.875) <= 0) (spent ??= []).push(n);
         }
+        if (w.p.state === "play") jostle(7 * dt / STEP);
         // Tick every fuse before lighting the next wave, regardless of star order.
         if (spent) for (const n of spent) blow(n);
         if (!ghosting) {
@@ -3049,16 +3140,6 @@
           }
           return false;
         });
-        // Loose stars that drift onto a sign are swept aside.
-        if (w.sign)
-          w.nodes = w.nodes.filter(
-            (n) =>
-              n.con ||
-              held(n) ||
-              leaving(n) ||
-              inFlight(n) ||
-              !w.sign.pts.some((m) => within(m.x - n.bx, m.y - n.by, 88)),
-          );
         w.holes = w.holes.filter((h) => far(h.x, h.y) > w.hz);
         if (w.sign) {
           if (!w.nodes.some((n) => n.con === w.sign)) {
