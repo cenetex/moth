@@ -1,4 +1,4 @@
-// Makes the Blazium build of Moth: the live page as it is, with the score server filled in.
+// Blazium custom web packs cannot contact Fly. Leave the score server empty for solo play.
 const fs = require("fs"),
   path = require("path");
 const root = path.join(__dirname, ".."),
@@ -8,6 +8,6 @@ fs.mkdirSync(out, { recursive: true });
 const page = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const meta = 'name="moth:api" content=""';
 if (page.split(meta).length !== 2) throw new Error("expected once: " + meta);
-fs.writeFileSync(path.join(out, "index.html"), page.replace(meta, 'name="moth:api" content="https://moth-lanterns.fly.dev/api"'));
+fs.writeFileSync(path.join(out, "index.html"), page);
 fs.copyFileSync(path.join(__dirname, "addfiles.yml"), path.join(out, "addfiles.yml"));
 fs.cpSync(path.join(root, "songs"), path.join(out, "songs"), { recursive: true });

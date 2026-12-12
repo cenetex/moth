@@ -103,9 +103,14 @@
         return y < 0 ? -r : r;
       }
       const NOTES = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+      // Daily board. Off unless the page names a score server in its moth:api meta tag.
+      const API = (
+        (document.querySelector('meta[name="moth:api"]') || {}).content || ""
+      ).replace(/\/$/, "");
       // ?world=name: a shared sky. Every moth in that world at the same time flies in it.
       // World runs are not scored on the board.
       let WORLD = (() => {
+        if (!API) return "";
         const m = typeof location !== "undefined" && /[?&]world=([^&#]*)/.exec(location.search);
         if (!m) return "";
         let n = m[1];
@@ -234,10 +239,6 @@
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
       }
       let CATCH = 20;
-      // Daily board. Off unless the page names a score server in its moth:api meta tag.
-      const API = (
-        (document.querySelector('meta[name="moth:api"]') || {}).content || ""
-      ).replace(/\/$/, "");
       let pid = store("moth.pid");
       if (!pid) {
         const A =
@@ -267,7 +268,12 @@
       function loadBoard() {
         board = null;
         boardMsg = "";
-        if (!API || !daily) return;
+        if (!daily) return;
+        if (!API) {
+          const top = ownGhosts().map((run, i) => ({ name: i ? "Run " + (i + 1) : "Your best", score: run.score }));
+          board = { top, total: top.length, rank: 0 };
+          return;
+        }
         fetch(API + "/board?day=" + DAY + "&v=" + SIM)
           .then((r) => r.json())
           .then(gotBoard)
@@ -1689,7 +1695,8 @@
           store(k[1], w.p.hops);
         }
         saveOwnGhost();
-        submitRun();
+        if (API) submitRun();
+        else loadBoard();
       }
 
       function sound() {
@@ -1966,7 +1973,7 @@
           net.agree = o.agree;
         }
       }
-      const PICK = typeof window !== "undefined";
+      const PICK = !!API && typeof window !== "undefined";
       function newWorldName() {
         const r = new Uint8Array(2);
         try {
@@ -4250,7 +4257,7 @@ void main(){
       }
       // The daily board as a panel. Returns the y of its bottom edge.
       function drawBoardPanel(cx, top, u, rows, t) {
-        if (!API || !daily || !board || !board.top.length) return top;
+        if (!daily || !board || !board.top.length) return top;
         const list = board.top.slice(0, rows),
           pinned = board.rank > list.length,
           w = Math.min(W * 0.86, 300 * u),
@@ -4269,7 +4276,7 @@ void main(){
           "rgba(255,210,63,.25)",
         );
         spaced("0.12em");
-        text("TODAY", x + 16 * u, top + 23 * u, 11 * u, "#ffd23f", 700, "left");
+        text(API ? "TODAY" : "YOUR TOP 5 TODAY", x + 16 * u, top + 23 * u, 11 * u, "#ffd23f", 700, "left");
         spaced("0px");
         text(
           board.total + (board.total === 1 ? " flight" : " flights"),
@@ -4320,7 +4327,7 @@ void main(){
             i + 1,
             r.name,
             r.score,
-            r.name === myName,
+            API ? r.name === myName : i === 0,
             medal[i] || "rgba(255,255,255,.55)",
           ),
         );

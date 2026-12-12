@@ -49,6 +49,11 @@ function game(search = "", api = "", extra = {}) {
   return ctx;
 }
 
+// A configured page with no real connections, for world simulation and menu checks.
+function worldGame(search = "", extra = {}) {
+  return game(search, "/api", { fetch: () => new Promise(() => {}), WebSocket: undefined, ...extra });
+}
+
 // Moth 0 sits on a star; moth 1 catches the same star, which knocks moth 0 off. Moth 0 then
 // taps after wait steps. Returns whether it was knocked off, how much faster the tap made it,
 // and the same again from a copied world.
@@ -100,7 +105,7 @@ function bump(wait) {
     w = keep;
     return [r, go()];
   })`,
-    game("?world=test"),
+    worldGame("?world=test"),
   )(day, wait);
 }
 
@@ -136,7 +141,7 @@ function sharedPot() {
     out.copy = k.moths[0].pot === k.moths[1].pot && k.moths[0].pot !== p;
     return JSON.stringify(out);
   })()`,
-    game("?world=pot"),
+    worldGame("?world=pot"),
   );
 }
 
@@ -175,7 +180,7 @@ function worldRound(late, taps) {
     for (const [ts, i] of due) { addIn(ts, i); rewind(ts); }
     return { made, lows, hash: worldHash(), scores: w.moths.map(m => m.pot.score), steps: w.stepN, revN: w.revN };
   })`,
-    game("?world=check"),
+    worldGame("?world=check"),
   )(late, taps);
 }
 
@@ -276,17 +281,27 @@ const post = (port, body) =>
     );
   }
 
-  // Every page offers a picker; a world is entered and left in place.
+  // A browser pack without a server plays the daily sky and ranks its own ghosts.
   {
-    assert.strictEqual(vm.runInContext("PICK", game()), true, "the web page offers worlds");
-    const c = game("", "", { Blazium: { godotCall() {} } });
+    const c = game("?world=ignored", "", { Blazium: {}, fetch: () => assert.fail("solo fetch") });
+    const run = (src) => vm.runInContext(src, c);
+    assert.strictEqual(run('daily && !WORLD && !menuOn()'), true);
+    run('w.p.pot.score = w.p.pot.peak = 12; die("test"); reset(); w.p.pot.score = w.p.pot.peak = 5; die("test")');
+    assert.strictEqual(run('board.top.map(r => r.score).join()'), "12,5");
+    assert.strictEqual(run('rivals.length'), 2);
+  }
+
+  // Pages with a server offer a picker. Enter and leave a world in place.
+  {
+    assert.strictEqual(vm.runInContext("PICK", worldGame()), true, "the web page offers worlds");
+    const c = worldGame("", { Blazium: { godotCall() {} } });
     const run = (src) => vm.runInContext(src, c);
     assert.strictEqual(run("PICK"), true, "a Blazium page offers worlds");
     assert.match(run("newWorldName()"), /^[a-z]+-[1-9][0-9]$/);
     run('enterWorld("Lan Terns!")');
     assert.strictEqual(run("WORLD + ',' + daily + ',' + net.phase"), "lanterns,false,open");
     const sky = "JSON.stringify([w.ra, w.nodes.map((n) => [n.x, n.y, n.r])])";
-    assert.strictEqual(run(sky), vm.runInContext(sky, game("?world=lanterns")), "entering a world gives the same sky as opening it");
+    assert.strictEqual(run(sky), vm.runInContext(sky, worldGame("?world=lanterns")), "entering a world gives the same sky as opening it");
     run('enterWorld("")');
     assert.strictEqual(run("WORLD + ',' + daily + ',' + net.phase"), ",true,");
   }
@@ -299,7 +314,7 @@ const post = (port, body) =>
       set: () => true,
     });
     const canvas = { getContext: (k) => (/webgl/.test(k) ? null : pen), addEventListener() {}, focus() {} };
-    const c = game("", "", { document: { getElementById: () => canvas, querySelector: () => null } });
+    const c = worldGame("", { document: { getElementById: () => canvas, querySelector: () => ({ content: "/api" }) } });
     const run = (src) => vm.runInContext(src, c);
     const rows = () => run('menu.rows = [{ name: "aa", here: 1, level: 3 }, { name: "bb", here: 0, level: 0, locked: true }]; menu.at = performance.now() + 1e9');
     rows();
