@@ -502,6 +502,28 @@ const post = (port, body) =>
     assert.strictEqual(run("board.top.length"), 2);
   }
 
+  // A busy score worker should not lose a personal best or submit a later run.
+  {
+    const bodies = [];
+    const fetch = async (url, opts) => {
+      if (url.endsWith("/score")) {
+        bodies.push(opts.body);
+        if (bodies.length === 1) return { status: 503, json: async () => ({ error: "busy" }) };
+      }
+      return { status: 200, json: async () => ({ day, top: [], ghosts: [], total: bodies.length }) };
+    };
+    const ctx = game("", "", { fetch, setTimeout: (done) => setImmediate(done) }, "https://example.test");
+    await new Promise(setImmediate);
+    await vm.runInContext(`
+      w.p.taps = [10, 20]; w.p.pot.score = 8;
+      const pending = submitRun(); reset(); w.p.taps = [30]; pending;
+    `, ctx);
+    assert.strictEqual(bodies.length, 2);
+    assert.strictEqual(bodies[1], bodies[0]);
+    assert.deepStrictEqual(JSON.parse(bodies[1]).taps, [10, 20]);
+    assert.strictEqual(vm.runInContext("board.total", ctx), 2);
+  }
+
   // Tap the post-flight tabs in a short embed. The hosted version plays for the
   // assigned World without opening a socket, and can leave even if the lease expires.
   {

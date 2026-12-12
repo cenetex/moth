@@ -356,29 +356,35 @@
           .then((b) => { if (daily && !board) gotBoard(b); })
           .catch(() => { if (daily && !board) localBoard(); });
       }
-      function submitRun() {
+      async function submitRun() {
         if (!BOARD || !daily || !w.p.pot.score) return;
-        fetch(BOARD + "/score", {
+        // A full replay queue can return 503. Retry once with the original flight
+        // even if the player has already started another run.
+        const request = {
           method: "POST",
           headers: { "content-type": API ? "text/plain" : "application/json" },
           body: JSON.stringify({ day: DAY, id: pid, taps: w.p.taps, v: SIM }),
-        })
-          .then((r) => r.json())
-          .then((b) => {
-            if (!daily) return;
-            if (b.error === "version") {
-              boardMsg = "New version out: reload to post scores";
-              return;
-            }
-            if (b.error) throw 0;
-            gotBoard(b);
-            boardMsg = "";
-          })
-          .catch(() => {
-            if (!daily) return;
-            localBoard();
-            boardMsg = "Board not reachable";
-          });
+        };
+        try {
+          let response = await fetch(BOARD + "/score", request);
+          if (response.status === 503) {
+            await new Promise((done) => setTimeout(done, 1500));
+            response = await fetch(BOARD + "/score", request);
+          }
+          const b = await response.json();
+          if (!daily) return;
+          if (b.error === "version") {
+            boardMsg = "New version out: reload to post scores";
+            return;
+          }
+          if (b.error) throw new Error(b.error);
+          gotBoard(b);
+          boardMsg = "";
+        } catch {
+          if (!daily) return;
+          localBoard();
+          boardMsg = "Board not reachable";
+        }
       }
       const rr = (a, b) => a + rnd() * (b - a);
       const RM = !!(
