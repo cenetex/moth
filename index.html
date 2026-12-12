@@ -1350,13 +1350,17 @@
           k.fade = Math.min(k.fade, 0.3);
         }
         if (!ghosting) {
-          if (held(n)) pops.push({ x: n.x, y: n.y, up: n.r + 14, text: "BURNED OUT", t: 0, col: "#ff5c8a" });
-          beep(120, 0.25, "triangle", 0.1);
+          // One deep note per wave. Keep big impacts for a moth thrown off its star.
+          const riding = held(n);
+          if (riding) {
+            pops.push({ x: n.x, y: n.y, up: n.r + 14, text: "BURNED OUT", t: 0, col: "#ff5c8a" });
+            beep(120, 0.25, "triangle", 0.1);
+            shake = Math.max(shake, 10);
+          }
+          if (!novas.length || novas[novas.length - 1].t > 0.12) beep(70, 0.6, "sine", 0.1);
           novas.push({ x: n.x, y: n.y, r: n.r, t: 0, ph: rand(0, TAU), gas: novaGas(n) });
-          burst(n.x, n.y, 40, "#ffd9a8", 420);
-          burst(n.x, n.y, 24, "#b98cff", 260);
-          beep(70, 0.6, "sine", 0.1);
-          shake = Math.max(shake, 10);
+          burst(n.x, n.y, riding ? 40 : 12, "#ffd9a8", 420);
+          burst(n.x, n.y, riding ? 24 : 8, "#b98cff", 260);
         }
         const p = w.p;
         for (const m of w.moths)
@@ -3709,7 +3713,13 @@ void main(){
             }
           }
           if (false) text("your best", n.x, n.y - n.r - 18, 12, "#3dffa8", 600);
-          if (n.type === "fade" && !lit) g.setLineDash([7, 6]);
+          if (n.type === "fade" && !lit) {
+            if (n.burn) {
+              g.strokeStyle = "#ff9d52";
+              g.lineWidth = 3;
+              g.globalAlpha = 1;
+            } else g.setLineDash([7, 6]);
+          }
           g.beginPath();
           g.arc(
             n.x,
