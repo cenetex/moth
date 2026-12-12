@@ -206,9 +206,12 @@
         } catch (e) {}
         return null;
       };
+      // A new simulation gets a fresh daily best as well as fresh ghosts.
+      // Bump SIM whenever the rules change. Old taps no longer fit.
+      const SIM = 116;
       const keys = () =>
         daily
-          ? ["moth.open.daily." + DAY, "moth.open.dailyHops." + DAY]
+          ? ["moth.open.daily." + DAY + ".v" + SIM, "moth.open.dailyHops." + DAY + ".v" + SIM]
           : ["moth.best", "moth.bestHops"];
       function loadBest() {
         const k = keys();
@@ -256,6 +259,69 @@
       let board = null,
         boardMsg = "",
         myName = store("moth.name") || "";
+      // The server holds the slot across games and reloads. A tab switch never releases it.
+      const results = { worlds: false, seat: null, pending: false, error: "", notice: "", start: false, managed: false, refreshed: 0 };
+      const ranked = () => results.managed;
+      const ownsSeat = () => results.seat && results.seat.until > Date.now();
+      function standings(b) {
+        if (!/^sky-[a-z0-9-]+$/.test(b?.name) || !Array.isArray(b.top) || !Number.isFinite(b.until))
+          throw new Error("Invalid standings");
+        results.seat = b;
+        results.refreshed = Date.now();
+        results.error = "";
+        if (WORLD === b.name) results.managed = true;
+      }
+      async function seatRequest(round) {
+        if (results.pending || !BOARD) return;
+        results.pending = true;
+        results.error = "";
+        try {
+          const r = await fetch(BOARD + "/seat", {
+            method: "POST",
+            headers: { "content-type": API ? "text/plain" : "application/json" },
+            body: JSON.stringify({ id: pid, day: new Date().toISOString().slice(0, 10), v: SIM, ...round }),
+            signal: AbortSignal.timeout(12000),
+          });
+          const b = await r.json();
+          if (b.error === "version") return void (results.error = "New version · reload");
+          if (r.status === 403) {
+            results.seat = null;
+            results.error = "Seat expired · Tap Worlds";
+            return;
+          }
+          if (!r.ok) throw new Error("Worlds unavailable");
+          standings(b);
+        } catch {
+          results.error = round ? "Flight not verified" : "Tap Worlds to retry";
+        } finally {
+          results.pending = false;
+        }
+      }
+      function selectBoard(worlds) {
+        results.worlds = worlds;
+        // Switching tabs should not burn a hosted request on every tap.
+        if (worlds && BOARD && (!ownsSeat() || Date.now() - results.refreshed > 30000 || results.error))
+          seatRequest();
+      }
+      function playResults() {
+        if (w.p.deadT <= 0.45) return;
+        if (!results.worlds) {
+          if (WORLD) return enterWorld("");
+          return tap();
+        }
+        if (results.pending || (ranked() && net.phase !== "open")) return;
+        if (!ownsSeat()) return seatRequest();
+        sound();
+        if (!API) {
+          // The hosted game plays this world's seed from step zero. The server replays the taps.
+          results.managed = true;
+          WORLD = results.seat.name;
+          daily = false;
+          Object.assign(net, { me: 0, n: 1, r: 1, phase: "run", lv: results.seat.level });
+          reset();
+        } else if (WORLD === results.seat.name && net.ws?.readyState === 1) netPress();
+        else enterWorld(results.seat.name, "", true);
+      }
       function gotBoard(b) {
         if (!b || !Array.isArray(b.top) || b.day !== DAY) throw new Error("Invalid board");
         board = b;
@@ -265,7 +331,7 @@
           store("moth.name", myName);
         }
         setRivals();
-        if (w.p.state === "ready") reset();
+        if (daily && w.p.state === "ready") reset();
       }
       function localBoard() {
         const top = ownGhosts().map((run, i) => ({ name: i ? "Run " + (i + 1) : "Your best", score: run.score }));
@@ -276,7 +342,12 @@
         boardMsg = "";
         if (!daily) return;
         if (!BOARD) return localBoard();
-        fetch(BOARD + "/board?day=" + DAY + "&v=" + SIM)
+        // Include the player in the body so a returning moth sees its rank even after a zero.
+        fetch(BOARD + "/board", {
+          method: "POST",
+          headers: { "content-type": API ? "text/plain" : "application/json" },
+          body: JSON.stringify({ day: DAY, id: pid, v: SIM }),
+        })
           .then((r) => r.json())
           .then((b) => { if (daily && !board) gotBoard(b); })
           .catch(() => { if (daily && !board) localBoard(); });
@@ -911,7 +982,7 @@
                 ? kinds[z - 1]
                 : kinds[Math.min(3, Math.floor((roll / 0.6) * 4))];
           if ((z === 5 && roll < 0.2) || (z > 5 && roll > 0.93)) {
-            w.holes.push({ x, y, r: 15 });
+            w.holes.push({ x, y, r: 15, free: true });
             continue;
           }
           if (type === "twin") {
@@ -1069,8 +1140,6 @@
         hueCur = 232,
         acc = 0;
 
-      // Bump SIM whenever a change alters how a run plays out: old taps no longer fit.
-      const SIM = 115;
       const GHOST_COLS = ["#8fb8ff", "#a99bff", "#9aa6d8", "#c3a8e0"];
       let ghosting = false,
         ghosts = [],
@@ -1339,21 +1408,32 @@
         beep(240 + speed() * 0.4, 0.06, "triangle", 0.06);
       }
 
-      // A lit ember burns out: a supernova, and every moth on it is thrown off.
+      // An ember's shock lights nearby embers on a short fuse. Never lengthen a lit fuse.
+      const NOVA_REACH = 160;
       function blow(n) {
+        if (n.gone) return;
         n.gone = true;
-        pops.push({ x: n.x, y: n.y, up: n.r + 14, text: "BURNED OUT", t: 0, col: "#ff5c8a" });
-        beep(120, 0.25, "triangle", 0.1);
+        for (const k of w.nodes) {
+          if (k.type !== "fade" || k.gone || !within(k.x - n.x, k.y - n.y, NOVA_REACH)) continue;
+          k.burn = true;
+          k.fade = Math.min(k.fade, 0.3);
+        }
         if (!ghosting) {
+          // One deep note per wave. Keep big impacts for a moth thrown off its star.
+          const riding = held(n);
+          if (riding) {
+            pops.push({ x: n.x, y: n.y, up: n.r + 14, text: "BURNED OUT", t: 0, col: "#ff5c8a" });
+            beep(120, 0.25, "triangle", 0.1);
+            shake = Math.max(shake, 10);
+          }
+          if (!novas.length || novas[novas.length - 1].t > 0.12) beep(70, 0.6, "sine", 0.1);
           novas.push({ x: n.x, y: n.y, r: n.r, t: 0, ph: rand(0, TAU), gas: novaGas(n) });
-          burst(n.x, n.y, 40, "#ffd9a8", 420);
-          burst(n.x, n.y, 24, "#b98cff", 260);
-          beep(70, 0.6, "sine", 0.1);
-          shake = Math.max(shake, 10);
+          burst(n.x, n.y, riding ? 40 : 12, "#ffd9a8", 420);
+          burst(n.x, n.y, riding ? 24 : 8, "#b98cff", 260);
         }
         const p = w.p;
         for (const m of w.moths)
-          if (m.node === n) {
+          if (m.node === n && m.state === "play") {
             w.p = m;
             launch();
           }
@@ -1623,11 +1703,12 @@
       }
       // A black hole throws the moth back, along (ux, uy) from its centre.
       // Each bounce costs more than the last: 1, 3, 5, 7 and so on.
-      function bounceOff(ux, uy, v) {
+      function bounceOff(ux, uy, v, hole) {
         const was = w.p.pot.score,
-          paid = !w.p.pot.free;
-        // A banked bounce is spent first: it costs nothing, and the multiplier stays.
-        if (paid) {
+          paid = !hole?.free && !w.p.pot.free;
+        // A small hole's first bounce belongs to the whole sky. Spend it before the bank.
+        if (hole?.free) hole.free = false;
+        else if (paid) {
           w.p.pot.score -= toll();
           w.p.pot.bounceN++;
           findZone();
@@ -1690,7 +1771,15 @@
         danger = 0;
         burst(w.p.x, w.p.y, 40, "#ff3ca0", 320);
         beep(110, 0.5, "sawtooth", 0.12);
-        if (ghosting || WORLD) return;
+        if (ghosting) return;
+        results.worlds = ranked();
+        if (WORLD) {
+          if (!API && ranked()) {
+            net.phase = "open";
+            seatRequest({ name: WORLD, taps: w.p.taps });
+          }
+          return;
+        }
         if (w.p.pot.score > bestEver) store("moth.bestEver", (bestEver = w.p.pot.score));
         const improved = w.p.pot.score > best;
         if (improved) {
@@ -1716,7 +1805,9 @@
       }
       // A tap from the player: alone it acts at once; in a world it goes to everyone.
       function press() {
-        if (!WORLD) return tap();
+        results.notice = "";
+        if (w.p.state === "dead" && (!WORLD || ranked())) return playResults();
+        if (!WORLD || !API) return tap();
         sound();
         netPress();
       }
@@ -1824,6 +1915,11 @@
           else if (e.key === "Escape") padKey("x");
           return;
         }
+        if (w.p.state === "dead" && (!WORLD || ranked()) && BOARD && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
+          e.preventDefault();
+          return selectBoard(e.code === "ArrowRight");
+        }
+        if (e.code === "Escape" && WORLD) return enterWorld("");
         if (e.code === "Space" || e.code === "Enter") {
           e.preventDefault();
           press();
@@ -1928,7 +2024,8 @@
             net.rtt = rtt;
             net.off = o.s + rtt / 2 - now;
           }
-        } else if (o.t === "here") net.here = o.n;
+        } else if (o.t === "standings" && o.name === WORLD) standings(o);
+        else if (o.t === "here") net.here = o.n;
         else if (o.t === "lv" && Number.isInteger(o.n)) net.lv = o.n;
         else if (o.t === "pin" && /^\d{4}$/.test(o.pin)) Object.assign(net, { pin: o.pin, locked: true, lockMine: true });
         else if (o.t === "lock") {
@@ -1937,6 +2034,8 @@
         }
         else if (o.t === "round") {
           // A round is about to start, or is under way and you watch it.
+          results.start = false;
+          results.worlds = ranked();
           net.r = o.r;
           net.n = o.n;
           net.me = o.seat;
@@ -1954,6 +2053,10 @@
           w.p = viewMoth();
         } else if (o.t === "open") {
           // No round is running. One that ran while you were away is gone.
+          if (results.start) {
+            results.start = false;
+            netSend({ t: "go" });
+          }
           if (net.phase === "open") return;
           Object.assign(net, { n: 1, me: 0, r: o.r, phase: "open", t0: 0, deadAt: -1, sent: false, agree: null, names: [] });
           net.ins.clear();
@@ -1991,7 +2094,7 @@
         }
         return ZODIAC[r[0] % ZODIAC.length].name.toLowerCase() + "-" + (10 + (r[1] % 90));
       }
-      // Off the sky, the worlds are listed under the title. A tap picks a world and shows what its
+      // The title menu is for unranked rooms with friends. A tap picks a world and shows what its
       // hole has eaten; a second tap flies in it. A world you are in can be locked; the server gives
       // you a PIN to share.
       const menu = { rows: null, at: -1e9, hits: [], sel: undefined, big: false, scroll: 0, max: 0, view: null, drag: null };
@@ -2007,7 +2110,7 @@
       ];
       // In a round the list shows only while you watch or your moth is down, so you can leave.
       const menuOn = () => {
-        if (!PICK || pad) return false;
+        if (!PICK || pad || ranked()) return false;
         if (WORLD && net.phase !== "open") return (!mine() || mine().state === "dead") && (w.p.state !== "dead" || w.p.deadT > 0.45);
         return w.p.state === "ready" || (WORLD && w.p.state === "dead" && w.p.deadT > 0.45);
       };
@@ -2101,7 +2204,7 @@
         menu.view = menu.big ? [x0, top + head, x1, top + head + win] : null;
         panel(x0, top, mw, h, 12 * u, "rgba(12,8,24,.92)", "rgba(255,255,255,.08)");
         spaced("0.18em");
-        text("WORLDS", x0 + pd, top + 17 * u, 10 * u, "#ffe680", 800, "left");
+        text("FRIENDS", x0 + pd, top + 17 * u, 10 * u, "#ffe680", 800, "left");
         spaced("0px");
         const live = all.filter((x) => x.name !== WORLD && x.here > 0).length + (here && here.here > 0 ? 1 : 0);
         text(menu.rows ? (menu.big ? "LESS ˄" : live ? live + " live" : "") : "…", x1 - pd, top + 17 * u, 10 * u, menu.big ? "rgba(255,255,255,.7)" : "rgba(255,255,255,.45)", menu.big ? 700 : 600, "right");
@@ -2217,7 +2320,7 @@
           spaced("0px");
           menu.hits.push([bx, by, bx + bw, by + bh, go]);
         };
-        button(x0 + pd, "NEW WORLD", "#ffd23f", () => enterWorld(newWorldName()));
+        button(x0 + pd, "NEW ROOM", "#ffd23f", () => enterWorld(newWorldName()));
         menu.hits.push([x0, top, x1, top + h, null]);
       }
       // A tap on the list: true if the list took it.
@@ -2282,7 +2385,10 @@
         if (hit) padKey(hit[4]);
       }
       // Moves this page into another world, or back to the daily sky, without a reload.
-      function enterWorld(name, pin = "") {
+      function enterWorld(name, pin = "", start = false) {
+        results.start = start;
+        results.managed = start;
+        results.worlds = start;
         pad = null;
         menu.big = false;
         menu.scroll = 0;
@@ -2293,6 +2399,7 @@
         netWait = 2000;
         WORLD = name;
         daily = !WORLD;
+        if (daily) loadBest();
         Object.assign(net, { n: 1, me: 0, r: 0, phase: WORLD ? "open" : "", t0: 0, here: 0, deadAt: -1, sent: false, agree: null, msg: "", names: [], lv: 0, pin, locked: false, lockMine: false });
         net.pend.clear();
         net.ins.clear();
@@ -2531,6 +2638,12 @@
           if (code === 4003) return openPad(WORLD, (net.msg = why || "locked"));
           // An old page, or a name the server will never take: trying again cannot help.
           if (code === 4009) return (net.msg = "NEW VERSION · RELOAD");
+          if (code === 4000 && ranked()) {
+            if (why === "seat expired") results.seat = null;
+            enterWorld("");
+            results.notice = why || "Seat unavailable";
+            return;
+          }
           if (code === 4000) return (net.msg = why || "refused");
           net.msg = why || "reconnecting";
           netRetry = setTimeout(netConnect, netWait);
@@ -2619,7 +2732,7 @@
                 : "");
         if (status) text(status, W - left, H - 18 * u, 11 * u, "rgba(255,255,255,.5)", 600, "right");
         if (net.phase !== "open" && serverNow() < net.t0)
-          text(roman(Math.ceil((net.t0 - serverNow()) / 1000)), W / 2, H * 0.4, 72 * u, "#ffe680", 800);
+          text(roman(Math.min(3, Math.ceil((net.t0 - serverNow()) / 1000))), W / 2, H * 0.4, 72 * u, "#ffe680", 800);
         if (net.r && w.moths.length > 1)
           w.moths.forEach((m, i) =>
             text(
@@ -2667,11 +2780,14 @@
               hy = h.y - w.p.y,
               d2 = hx * hx + hy * hy;
             if (d2 < h.r * h.r) {
-              if (!w.p.pot.free && w.p.pot.score < toll()) return die("Fell past the horizon");
-              const d = Math.sqrt(d2) || 1;
-              bounceOff(-hx / d, -hy / d, Math.sqrt(w.p.vx * w.p.vx + w.p.vy * w.p.vy));
-              w.p.x = h.x - (hx / d) * (h.r + 2);
-              w.p.y = h.y - (hy / d) * (h.r + 2);
+              if (!h.free && !w.p.pot.free && w.p.pot.score < toll()) return die("Fell past the horizon");
+              // A dead-centre hit still needs an outward normal to clear the rim.
+              const d = Math.sqrt(d2) || far(h.x, h.y) || 1,
+                ux = (d2 ? -hx : h.x) / d,
+                uy = (d2 ? -hy : h.y) / d;
+              bounceOff(ux, uy, far(w.p.vx, w.p.vy), h);
+              w.p.x = h.x + ux * (h.r + 2);
+              w.p.y = h.y + uy * (h.r + 2);
               // A small hole never throws the moth down into the big one: the
               // inward part is dropped, and the moth swings round at the same speed.
               const pd = far(w.p.x, w.p.y) || 1,
@@ -2844,6 +2960,7 @@
           fall(q);
           while (w.front < highest() + 800) addShell();
         }
+        let spent;
         for (const n of w.nodes) {
           n.d = far(n.x, n.y);
           if (!(n.type === "pulsar" && !n.seen)) n.r = n.base * shrink(n.d);
@@ -2862,8 +2979,10 @@
             n.r = n.base * shrink(n.d) * (1 + 0.28 * dsin(w.runT * 4 + n.ph));
             n.o = n.ot = n.r;
           }
-          if (n.type === "fade" && n.burn && !n.gone && (n.fade -= dt / 0.875) <= 0) blow(n);
+          if (n.type === "fade" && n.burn && !n.gone && (n.fade -= dt / 0.875) <= 0) (spent ??= []).push(n);
         }
+        // Tick every fuse before lighting the next wave, regardless of star order.
+        if (spent) for (const n of spent) blow(n);
         if (!ghosting) {
           const damp = Math.pow(0.96, dt * 60);
           parts = parts.filter((q) => (q.t += dt) < q.life);
@@ -2900,8 +3019,10 @@
         // The hole eats what reaches it. Each star adds the same small area, so it grows very slowly.
         w.eatT -= dt;
         w.nodes = w.nodes.filter((n) => {
-          if (held(n) || !within(n.x, n.y, w.hz + n.r * 0.2 + 1e-6)) return true;
+          if (!within(n.x, n.y, w.hz + n.r * 0.2 + 1e-6)) return true;
           if (far(n.x, n.y) > w.hz + n.r * 0.2) return true;
+          if (n.type === "fade") blow(n);
+          else if (held(n)) return true;
           w.hz = Math.sqrt(w.hz * w.hz + EAT);
           burst(n.x, n.y, 6, n.seen ? "#ff9d1f" : "#2fe6ff", 110);
           if (w.eatT <= 0) {
@@ -3487,6 +3608,24 @@ void main(){
             }
         }
         drawBest();
+        // A mint ring marks each unspent bounce, even without WebGL.
+        for (const h of w.holes) {
+          if (!glOn) {
+            g.fillStyle = "#04010a";
+            g.strokeStyle = "#ff84d0";
+            g.lineWidth = 2;
+            g.beginPath();
+            g.arc(h.x, h.y, h.r, 0, TAU);
+            g.fill();
+            g.stroke();
+          }
+          if (!h.free) continue;
+          g.strokeStyle = "#9dffe0";
+          g.lineWidth = 2;
+          g.beginPath();
+          g.arc(h.x, h.y, h.r + 4, 0, TAU);
+          g.stroke();
+        }
         // Skim bands.
         if (w.p.state === "play") {
           g.lineWidth = 1;
@@ -3675,7 +3814,13 @@ void main(){
             }
           }
           if (false) text("your best", n.x, n.y - n.r - 18, 12, "#3dffa8", 600);
-          if (n.type === "fade" && !lit) g.setLineDash([7, 6]);
+          if (n.type === "fade" && !lit) {
+            if (n.burn) {
+              g.strokeStyle = "#ff9d52";
+              g.lineWidth = 3;
+              g.globalAlpha = 1;
+            } else g.setLineDash([7, 6]);
+          }
           g.beginPath();
           g.arc(
             n.x,
@@ -3939,11 +4084,19 @@ void main(){
           g.stroke();
           g.globalAlpha = 1;
         }
-        if (w.p.state === "ready") drawTitle(cx, u);
+        menu.hits = [];
+        if (w.p.state === "ready") {
+          drawTitle(cx, u);
+          if (results.notice) text(results.notice, cx, H * 0.3, 14 * u, "#ffe680", 700);
+        }
         if (w.p.state === "dead") drawResults(cx, u);
         if (w.p.state !== "play") drawNote();
-        if (WORLD) drawWorld(u);
-        menu.hits = [];
+        if (WORLD && (!ranked() || w.p.state !== "dead")) drawWorld(u);
+        if (ranked() && (net.phase === "watch" || w.p.state === "ready" || (mine()?.state === "dead" && w.p.state === "play"))) {
+          panel(cx - 55 * u, 12 * u, 110 * u, 32 * u, 12 * u, "#130e26", "#8cdcff");
+          text("Leave World", cx, 32 * u, 12 * u, "#8cdcff", 700);
+          menu.hits.push([cx - 55 * u, 10 * u, cx + 55 * u, 46 * u, () => enterWorld("")]);
+        }
         if (menuOn()) drawMenu(u);
         if (pad) drawPad(u);
       }
@@ -4204,7 +4357,7 @@ void main(){
             g.strokeStyle = "#ffe2b8";
             g.lineWidth = 1 + 3 * (1 - f);
             g.beginPath();
-            g.arc(v.x, v.y, v.r + 160 * Math.sqrt(f), 0, TAU);
+            g.arc(v.x, v.y, v.r + NOVA_REACH * Math.sqrt(f), 0, TAU);
             g.stroke();
             g.globalAlpha = 1;
           }
@@ -4262,88 +4415,86 @@ void main(){
           ),
         );
       }
-      // The daily board as a panel. Returns the y of its bottom edge.
-      function drawBoardPanel(cx, top, u, rows, t) {
-        if (!daily || !board || !board.top.length) return top;
-        const list = board.top.slice(0, rows),
-          pinned = board.rank > list.length,
-          w = Math.min(W * 0.86, 300 * u),
-          rh = 26 * u,
-          h = 36 * u + (list.length + (pinned ? 2 : 0)) * rh + 8 * u,
-          x = cx - w / 2,
-          medal = ["#ffd23f", "#e8ecff", "#ffb02e"];
-        g.globalAlpha = eOut(seg(t, 0, 0.3));
-        panel(
-          x,
-          top,
-          w,
-          h,
-          14 * u,
-          "rgba(10,5,24,.62)",
-          "rgba(255,210,63,.25)",
-        );
-        spaced("0.12em");
-        text(board.local ? "YOUR TOP 5 TODAY" : "TODAY", x + 16 * u, top + 23 * u, 11 * u, "#ffd23f", 700, "left");
-        spaced("0px");
-        text(
-          board.total + (board.total === 1 ? " flight" : " flights"),
-          x + w - 16 * u,
-          top + 23 * u,
-          11 * u,
-          "rgba(255,255,255,.55)",
-          500,
-          "right",
-        );
-        const row = (i, rank, name, sc, me, col) => {
-          const k = eOut(seg(t, 0.1 + i * 0.07, 0.3)),
-            y = top + 36 * u + i * rh + rh * 0.68,
-            dx = (1 - k) * 12 * u;
-          g.globalAlpha = k;
-          if (me)
-            panel(
-              x + 6 * u,
-              y - rh * 0.68 + 2,
-              w - 12 * u,
-              rh - 4,
-              8 * u,
-              "rgba(255,210,63,.16)",
-            );
-          text(rank, x + 18 * u + dx, y, 15 * u, col, 800, "left");
-          text(
-            name,
-            x + 50 * u + dx,
-            y,
-            15 * u,
-            me ? "#fff" : "rgba(255,255,255,.82)",
-            me ? 800 : 600,
-            "left",
-          );
-          text(
-            sc === "" ? "" : roman(sc),
-            x + w - 16 * u + dx,
-            y,
-            15 * u,
-            me ? "#ffd23f" : "#fff",
-            me ? 800 : 600,
-            "right",
-          );
+      // Results keep the four leaders in view. Your rank has a separate line, even outside the top four.
+      function drawRankings(cx) {
+        const world = results.worlds, seat = results.seat, solo = (ranked() && seat?.moths) || board?.moths || board,
+          local = !!solo?.local;
+        const compact = H < 400, u = Math.min(W / 362, Math.max(0.87, Math.min(H / 490, 1.5))),
+          width = Math.min(W - 24, 332 * u), left = cx - width / 2, right = cx + width / 2,
+          row = Math.min(37 * u, H * 0.073), tabs = Math.min(46 * u, H * 0.109),
+          foot = Math.min(66 * u, H * 0.148), height = tabs + row * 4 + foot,
+          top = H * 0.55 - height / 2, bottom = top + height, edge = 16 * u,
+          ink = "#fff6e0", muted = "#b5afcd", gold = "#ffd56d", cyan = "#82efff",
+          accent = world ? cyan : gold, t = scrT;
+        const fit = (s, x, y, size, max, col, align = "center", weight = 700) => {
+          g.font = weight + " " + size * u + "px " + FONT;
+          text(s, x, y, size * u * Math.min(1, max / Math.max(1, g.measureText(s).width)), col, weight, align);
         };
-        list.forEach((r, i) =>
-          row(
-            i,
-            i + 1,
-            r.name,
-            r.score,
-            board.local ? i === 0 : r.name === myName,
-            medal[i] || "rgba(255,255,255,.55)",
-          ),
-        );
-        if (pinned) {
-          row(list.length, "⋯", "", "", false, "rgba(255,255,255,.4)");
-          row(list.length + 1, "#" + board.rank, "You", best, true, "#3dffa8");
+        g.fillStyle = "rgba(5,2,16," + (0.72 * (RM ? 1 : clamp01(t / 0.3))) + ")";
+        g.fillRect(0, 0, W, H);
+        const points = roman(Math.round(w.p.pot.score * eOut(seg(t, 0.06, 0.64))));
+        g.shadowColor = newBest ? "#3dffa8" : "#ff9d40";
+        g.shadowBlur = 16 * u;
+        fit(points, cx, top * 0.59, Math.min(70, top * 0.58 / u), width * 0.9, newBest ? "#64ffc3" : ink, "center", 800);
+        g.shadowBlur = 0;
+        const high = Math.max(seat?.moths?.top[0]?.score || 0, local ? 0 : solo?.top[0]?.score || 0);
+        const global = local && !high ? "ON THIS DEVICE" : "GLOBAL HIGH  " + (high ? roman(high) : "—");
+        fit(global, cx, top * 0.83, compact ? 11 : 12, width - edge, gold);
+        g.globalAlpha = seg(t, 0.18, 0.25);
+        panel(left, top, width, height, 16 * u, "rgba(13,9,33,.94)", "rgba(195,171,255,.28)");
+        for (let i = 0; i < 2; i++) {
+          const active = !!i === world, x = left + i * width / 2;
+          if (active) {
+            panel(x + 4 * u, top + 4 * u, width / 2 - 8 * u, tabs - 8 * u, 10 * u,
+              world ? "rgba(80,211,255,.16)" : "rgba(255,190,67,.15)", null);
+          }
+          spaced("0.12em");
+          text(i ? "WORLDS" : "MOTH", x + width / 4, top + tabs / 2 + 5 * u, 14 * u,
+            active ? accent : BOARD ? muted : "#706b85", 800);
+          spaced("0px");
+          if (BOARD && t >= 0.18) menu.hits.push([x, top, x + width / 2, top + tabs, () => selectBoard(!!i), i ? "Worlds" : "Moth"]);
         }
+        const rows = (world ? seat : solo)?.top || [];
+        for (let i = 0; i < 4; i++) {
+          const r = rows[i], y = top + tabs + row * i, mid = y + row / 2,
+            mine = r && (world ? r.name === seat.name : local ? i === 0 : solo.rank === i + 1);
+          g.globalAlpha = seg(t, 0.2 + i * 0.045, 0.22);
+          if (mine) panel(left + 6 * u, y + 1, width - 12 * u, row - 2, 7 * u, "rgba(66,244,190,.10)");
+          const color = mine ? "#68ffd0" : ink;
+          text(i + 1, left + edge, mid + 5 * u, 13 * u, [gold, "#dde9ff", "#ffac78", muted][i], 800, "left");
+          if (r) {
+            fit(world ? r.name.toUpperCase() : r.name, left + 46 * u, mid + 5 * u, 15,
+              width * 0.60, color, "left", mine ? 800 : 600);
+            fit(roman(world ? r.level : r.score), right - edge, mid + 5 * u, 16, width * 0.20, mine ? color : accent, "right", 800);
+          } else text("—", left + 46 * u, mid + 4 * u, 14 * u, "#746e90", 500, "left");
+        }
+        g.globalAlpha = seg(t, 0.3, 0.2);
+        g.fillStyle = "rgba(197,180,255,.2)";
+        g.fillRect(left + edge, bottom - foot, width - edge * 2, 1);
+        const rank = solo?.rank || seat?.moths?.rank;
+        let primary, secondary;
+        if (world) {
+          const remaining = seat ? Math.max(0, Math.ceil((seat.until - Date.now()) / 60000)) : 0;
+          primary = seat ? "#" + seat.rank + "   " + seat.name.toUpperCase() + "   ·   " + roman(seat.level) : results.error ? "Worlds unavailable" : "Finding your World";
+          secondary = results.pending ? (seat ? "Checking standings…" : "Reserving a seat for 24 hours…") :
+            results.error || (remaining ? "Seat " + seat.slot + "   ·   " + Math.floor(remaining / 60) + "h " + remaining % 60 + "m left" : "Seat expired · Tap Worlds");
+        } else {
+          primary = local ? "Your best   " + roman(best) : (rank ? "You   #" + rank : "You") + "    ·    Best   " + roman(Math.max(solo?.best || 0, seat?.moths?.best || 0, best));
+          secondary = boardMsg || (local ? "Local flights" : solo ? "Global   ·   " + solo.total + (solo.total === 1 ? " moth" : " moths") : "Loading…");
+        }
+        fit(primary, cx, bottom - foot * 0.57, 15, width - edge * 2, accent);
+        fit(secondary, cx, bottom - foot * 0.18, 12, width - edge * 2, muted, "center", 600);
+        menu.hits.push([left, top, right, bottom, null]);
+        const waiting = world && (results.pending || (ranked() && net.phase !== "open"));
+        const label = !world ? (WORLD ? "BACK TO MOTH" : "TAP TO LEAP") :
+          waiting ? (results.pending ? "CHECKING…" : "ROUND ENDING…") :
+          !ownsSeat() ? "RETRY" : API ? "FLY WITH YOUR WORLD" : "FLY FOR YOUR WORLD";
+        const by = (bottom + H) / 2, bh = Math.min(44 * u, (H - bottom) * 0.76);
+        panel(left, by - bh / 2, width, bh, 13 * u, "rgba(12,9,24,.84)", accent);
+        spaced("0.10em");
+        text(label, cx, by + 5 * u, 14 * u, waiting ? muted : accent, 800);
+        spaced("0px");
         g.globalAlpha = 1;
-        return top + h;
       }
       function drawTitle(cx, full) {
         // On a short screen the title shrinks, so the moth above it fits.
@@ -4387,6 +4538,7 @@ void main(){
         }
       }
       function drawResults(cx, u) {
+        if (!WORLD || ranked()) return drawRankings(cx);
         const t = scrT,
           top = H * 0.22;
         g.fillStyle = `rgba(5,2,12,${0.72 * (RM ? 1 : clamp01(t / 0.3))})`;
@@ -4426,8 +4578,7 @@ void main(){
           text(boardMsg, cx, y, 13 * u, "#3dffa8", 600);
         }
         g.globalAlpha = 1;
-        if (WORLD) drawPlaces(cx, y + 40 * u, u);
-        else drawBoardPanel(cx, y + 40 * u, u, 5, t - 1.1);
+        drawPlaces(cx, y + 40 * u, u);
         if (w.p.deadT > 0.45 && (!WORLD || net.phase === "open")) {
           g.globalAlpha =
             (RM ? 0.85 : 0.6 + 0.3 * Math.sin(time * 5)) * seg(t, 0.45, 0.3);
@@ -4484,7 +4635,7 @@ void main(){
         let d = Math.min(0.1, (t - last) / 1000 || 0);
         last = t;
         scrT += d;
-        if (WORLD) netFrame(d);
+        if (WORLD && API) netFrame(d);
         else if (w.freeze > 0) {
           w.freeze -= d;
           // A deep hit stops the moth, but the turn glides on.

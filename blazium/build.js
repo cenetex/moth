@@ -1,4 +1,4 @@
-// Blazium allows its Scripted API for the board. Worlds still need a direct Fly socket.
+// Blazium uses hosted routes for standings and one-moth World rounds. Live rooms need Fly.
 const fs = require("fs"),
   path = require("path");
 const root = path.join(__dirname, ".."),
