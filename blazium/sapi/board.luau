@@ -1,0 +1,23 @@
+-- Keep the response as JSON text so an empty top or ghosts list stays an array.
+return {
+    auth = "anonymous",
+    methods = { "GET" },
+    uses = { "http" },
+    http = { allow = { "moth-lanterns.fly.dev" } },
+    rate = { per_ip = 12, window = 60 },
+    handler = function(req)
+        local day, v = req.query.day, req.query.v
+        if (req.action or "") ~= "" or not string.match(day or "", "^%d%d%d%d%-%d%d%-%d%d$")
+            or not string.match(v or "", "^%d%d?%d?%d?%d?%d?$") then
+            return { status = 400, body = { error = "bad board request" } }
+        end
+        local r = api.http({
+            method = "GET",
+            url = "https://moth-lanterns.fly.dev/api/board?day=" .. day .. "&v=" .. v,
+        })
+        if not r.ok then
+            return { status = 503, body = { error = "board unavailable" } }
+        end
+        return { status = 200, body = r.body }
+    end,
+}

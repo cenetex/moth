@@ -4,7 +4,7 @@ A moth, a black hole, and one button.
 
 [![Moth](docs/cover.jpg)](https://moth-lanterns.fly.dev/)
 
-**Play free in your browser:** [moth-lanterns.fly.dev](https://moth-lanterns.fly.dev/) or [itch.io](https://ratimics.itch.io/moth). [Blazium](https://ratimics.blazium.games/moth) has the daily sky, your five best flights and your own ghosts. Its browser player only connects to Blazium hosts, so the shared board and Worlds are available on Fly and itch.io.
+**Play free in your browser:** [moth-lanterns.fly.dev](https://moth-lanterns.fly.dev/) or [itch.io](https://ratimics.itch.io/moth). [Blazium](https://ratimics.blazium.games/moth) shares the daily board and ghosts through the Blazium Scripted API. Worlds need a direct connection to Fly, so play them on Fly or itch.io.
 
 ## How to play
 
@@ -55,7 +55,7 @@ If you change the rules, raise `SIM` in `index.html`. That starts a new leaderbo
 ## Release
 
 - **Web:** run `fly deploy`.
-- **Blazium:** push a tag such as `v1.0.4`. GitHub checks, builds and uploads it. Then, on Blazium, promote it to Stable and choose it in the browser player.
+- **Blazium:** push a tag such as `v1.0.4`. GitHub checks the game, publishes the two routes in `blazium/sapi` and uploads the browser pack. Enable Scripted API with anonymous calls for the game. The pack sends daily personal bests to Fly for replay through Blazium. If the board is unavailable it shows your five best local flights. Then, on Blazium, promote it to Stable and choose it in the browser player.
 
 ## Licence
 

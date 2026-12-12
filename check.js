@@ -14,7 +14,7 @@ const day = new Date().toISOString().slice(0, 10);
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 
 // The real game code in a box. search is the page address after "?".
-function game(search = "", api = "", extra = {}) {
+function game(search = "", api = "", extra = {}, board = "") {
   const noop = () => {};
   const canvas = {
     getContext: () => ({}),
@@ -26,7 +26,7 @@ function game(search = "", api = "", extra = {}) {
   const box = {
     document: {
       getElementById: () => canvas,
-      querySelector: (q) => (api && /moth:api/.test(q) ? { content: api } : null),
+      querySelector: (q) => ({ content: /moth:api/.test(q) ? api : board }),
     },
     addEventListener: noop,
     requestAnimationFrame: noop,
@@ -289,6 +289,29 @@ const post = (port, body) =>
     run('w.p.pot.score = w.p.pot.peak = 12; die("test"); reset(); w.p.pot.score = w.p.pot.peak = 5; die("test")');
     assert.strictEqual(run('board.top.map(r => r.score).join()'), "12,5");
     assert.strictEqual(run('rivals.length'), 2);
+  }
+
+  // The hosted daily board has no Worlds socket. Post only a new best and recover from quota errors.
+  {
+    const calls = [], host = "https://sapi.blazium.online/v1/test";
+    const fetch = async (url, opts) => {
+      calls.push([url, opts]);
+      return { json: async () => opts ? { error: "limit" } : { day, top: [], total: 0, ghosts: [] } };
+    };
+    const c = game("?world=ignored", "", { fetch, Blazium: {} }, host);
+    const run = (src) => vm.runInContext(src, c);
+    await new Promise(setImmediate);
+    assert.strictEqual(run("daily && !WORLD && !menuOn() && !board.local"), true);
+    assert.strictEqual(calls[0][0], host + "/board?day=" + day + "&v=" + SIMV);
+    run('w.p.taps = [0]; w.p.pot.score = w.p.pot.peak = 12; die("test")');
+    await new Promise(setImmediate);
+    assert.strictEqual(calls[1][0], host + "/score");
+    assert.strictEqual(calls[1][1].headers["content-type"], "application/json");
+    assert.deepStrictEqual(JSON.parse(calls[1][1].body).taps, [0]);
+    assert.strictEqual(run("board.local && board.top[0].score"), 12);
+    run('reset(); w.p.pot.score = w.p.pot.peak = 4; die("test")');
+    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(run("board.top.length"), 2);
   }
 
   // Pages with a server offer a picker. Enter and leave a world in place.

@@ -16,6 +16,11 @@ jobs:
           node-version: 24
       - run: npm run check
       - run: npm run blazium
+      - name: Publish the shared board routes
+        env:
+          BLAZIUM_ACCESS_TOKEN: ${{ secrets.BLAZIUM_ACCESS_TOKEN }}
+          BLAZIUM_SECRET_KEY: ${{ secrets.BLAZIUM_SECRET_KEY }}
+        run: npx --yes @blazium-games/cli@0.1.36 sapi publish --dir blazium/sapi --channel stable --activate
       - name: Upload
         working-directory: dist/blazium/web
         env:
