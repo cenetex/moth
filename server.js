@@ -21,15 +21,18 @@ const MAX_STEPS = 60 * 60 * 20,
   MAX_BODY = 64 * 1024,
   TOP = 20;
 
-const REPLAY = new vm.Script(`(function (day, list) {
-  DAY = day; daily = true; reset();
+// Score the same fixed steps as a ghost. Skip sound, drawing effects and flight recording.
+const SOLO_RUN = `(function (day, list) {
+  DAY = day; daily = true; ghosting = true; reset();
   let i = 0;
   for (let s = 0; s < ${MAX_STEPS} && w.p.state !== 'dead'; s++) {
-    while (i < list.length && list[i] === s) { tap(); i++; }
-    step();
+    while (i < list.length && list[i] === s) { act(); i++; }
+    update(STEP);
+    w.stepN++;
   }
   return { dead: w.p.state === 'dead', score: w.p.pot.score, lights: w.p.hops, used: i, sim: SIM };
-})`);
+})`;
+const REPLAY = new vm.Script(SOLO_RUN);
 
 // A world round played again from its taps, the way every screen played it. Its score is the
 // pot: the score all the moths of the round shared.
@@ -43,7 +46,7 @@ const WORLD_RUN = `(function (name, n, taps, max) {
   // The stars the hole ate, by kind. A star's kind is read before each step, since eating it
   // clears its sign.
   const stats = { plain: 0, drift: 0, twin: 0, pulsar: 0, fade: 0, sign: 0, revive: 0 };
-  const kinds = new Map();
+  const kinds = [];
   while (w.stepN < max && !gone()) {
     while (i < taps.length && taps[i][0] < w.stepN) i++;
     while (i < taps.length && taps[i][0] === w.stepN) {
@@ -51,11 +54,16 @@ const WORLD_RUN = `(function (name, n, taps, max) {
       if (m && m.state !== 'dead') { w.p = m; act(); w.p = lead(); }
       i++;
     }
-    kinds.clear();
-    for (const n of w.nodes) kinds.set(n, n.rev ? 'revive' : n.con ? 'sign' : n.type);
+    // The horizon filters into a new array. Keep the original order and count,
+    // since the step can also append new stars and break up a sign.
+    const before = w.nodes, count = before.length;
+    for (let j = 0; j < count; j++) {
+      const n = before[j];
+      kinds[j] = n.rev ? 'revive' : n.con ? 'sign' : n.type;
+    }
     update(STEP);
     w.stepN++;
-    for (const [n, k] of kinds) if (n.eaten && k in stats) stats[k]++;
+    for (let j = 0; j < count; j++) if (before[j].eaten) stats[kinds[j]]++;
   }
   return { done: gone(), pot: Math.max(...w.moths.map((m) => m.pot.peak)), hash: worldHash(), steps: w.stepN, sim: SIM, stats };
 })`;
@@ -94,26 +102,26 @@ function worldReplay(name, n, taps, max) {
 let worker = null;
 const asks = new Map();
 let askN = 0;
-function worldReplayLater(name, n, taps, max) {
+function replayLater(kind, ...args) {
   if (!worker) {
     worker = new Worker(
       `const { parentPort, workerData } = require("worker_threads");
       const vm = require("vm");
       const GAME = new vm.Script(workerData.code, { filename: "moth.js" });
-      const RUN = new vm.Script(workerData.run);
+      const runs = { solo: new vm.Script(workerData.solo), world: new vm.Script(workerData.world) };
       const box = eval("(" + workerData.box + ")");
       parentPort.on("message", (m) => {
         let out;
         try {
           const ctx = vm.createContext(box());
           GAME.runInContext(ctx, { timeout: 1000 });
-          out = RUN.runInContext(ctx, { timeout: 60000 })(m.name, m.n, m.taps, m.max);
+          out = runs[m.kind].runInContext(ctx, { timeout: 60000 })(...m.args);
         } catch (e) {
           out = { error: String(e && e.message) };
         }
         parentPort.postMessage({ id: m.id, out });
       });`,
-      { eval: true, workerData: { code: GAME_CODE, run: WORLD_RUN, box: gameBox.toString() } },
+      { eval: true, workerData: { code: GAME_CODE, solo: SOLO_RUN, world: WORLD_RUN, box: gameBox.toString() } },
     );
     worker.unref();
     worker.on("message", ({ id, out }) => {
@@ -130,7 +138,7 @@ function worldReplayLater(name, n, taps, max) {
   return new Promise((ok) => {
     const id = ++askN;
     asks.set(id, ok);
-    worker.postMessage({ id, name, n, taps, max });
+    worker.postMessage({ id, kind, args });
   });
 }
 
@@ -332,7 +340,7 @@ function sendStandings(peer) {
 // A round over: the server plays it again from its own taps, never a number a screen sends.
 function scoreRound(name, n, taps, steps, seat) {
   if (!n) return Promise.resolve(null);
-  return worldReplayLater(name, n, taps, steps).then((run) => {
+  return replayLater("world", name, n, taps, steps).then((run) => {
     if (!run || run.error || run.sim !== SIMV) return null;
     if (ranked(name) && !run.done) return null;
     if (seat && (seat.until <= Date.now() || taps.at(-1)?.[0] >= run.steps)) return null;
@@ -457,12 +465,9 @@ function submit(req, res, route) {
       if (!result) return send(res, 400, { error: "invalid round" });
       return send(res, 200, standings(seat, id));
     }
-    let run;
-    try {
-      run = replay(day, taps);
-    } catch (e) {
-      return send(res, 500, { error: "replay failed" });
-    }
+    if (asks.size >= 8) return send(res, 503, { error: "busy" });
+    const run = await replayLater("solo", day, taps);
+    if (!run || run.error) return send(res, 500, { error: "replay failed" });
     if (!run.dead) return send(res, 400, { error: "run not finished" });
     const b = load(day),
       old = b[id];

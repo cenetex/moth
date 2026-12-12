@@ -189,6 +189,31 @@ function spiralAndDensity() {
   assert.strictEqual(run("w.hz = START_HZ + 156; ring()"), 9, "larger horizons get more targets");
 }
 
+// Drive the frame clock independently of physics on a high-refresh display.
+function frameWork() {
+  const ctx = game();
+  const run = (src) => vm.runInContext(src, ctx);
+  run(`
+    let paints = 0;
+    draw = () => paints++;
+    w.p.state = "play";
+    frame(0);
+    for (let i = 1; i <= 120; i++) frame(i * 1000 / 120);
+  `);
+  assert(run("w.stepN >= 59 && w.stepN <= 60 && paints === w.stepN + 1"),
+    "solo play skips duplicate draws and keeps advancing the simulation");
+  run(`
+    acc = 0;
+    const before = paints;
+    press(); frame(1002);
+    resize(); frame(1004);
+    w.freeze = 0.1; frame(1006);
+  `);
+  assert(run("paints === before + 3"), "input, resizing and a camera turn repaint between steps");
+  run('w.freeze = 0; w.p.state = "dead"; frame(1008); frame(1010)');
+  assert(run("paints === before + 5"), "results animation still draws on every frame");
+}
+
 function smallHoles() {
   const ctx = worldGame("?world=holes");
   const run = (src) => vm.runInContext(src, ctx);
@@ -392,6 +417,7 @@ const post = (port, body) =>
   smallHoles();
   spacing();
   spiralAndDensity();
+  frameWork();
 
   // A moth that catches an occupied star knocks the first moth off; a quick tap boosts it.
   const quick = bump(5), slow = bump(60);
@@ -440,6 +466,16 @@ const post = (port, body) =>
     run('w.p.pot.score = w.p.pot.peak = 12; die("test"); reset(); w.p.pot.score = w.p.pot.peak = 5; die("test")');
     assert.strictEqual(run('board.top.map(r => r.score).join()'), "12,5");
     assert.strictEqual(run('rivals.length'), 2);
+    run(`
+      for (let i = 1; i <= 12; i++) {
+        w.p.taps = [i]; w.p.pot.score = i * 10; saveOwnGhost();
+      }
+      serverGhosts = [{ name: "rival", taps: [70] }];
+      ghostCache.set(DAY + "70", { xy: [], sc: [] });
+      setRivals();
+    `);
+    assert(run("ghostCache.size === 6 && rivals.every(r => ghostCache.has(DAY + r.taps.join()))"),
+      "only the five best personal flights and current rivals stay cached");
   }
 
   // The hosted daily board has no Worlds socket. Post only a new best and recover from quota errors.

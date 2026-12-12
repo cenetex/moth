@@ -400,13 +400,15 @@
       const glc = document.getElementById("gl");
       let GLS = 1,
         sharp = 1,
-        gx = null;
+        gx = null,
+        redraw = true;
       function resize() {
+        redraw = true;
         dpr = Math.min(window.devicePixelRatio || 1, 2);
         W = innerWidth;
         H = innerHeight;
-        cv.width = W * dpr;
-        cv.height = H * dpr;
+        if (cv.width !== floor(W * dpr)) cv.width = W * dpr;
+        if (cv.height !== floor(H * dpr)) cv.height = H * dpr;
         // At most about 2.5 million shader pixels, however big the screen.
         GLS = Math.min(dpr, 1.25, Math.sqrt(2.5e6 / (W * H))) * sharp;
         glc.width = Math.round(W * GLS);
@@ -816,7 +818,6 @@
           f: [],
         },
       ];
-      const suck = (n) => [n.x, n.y, 1, 1];
       const far = (x, y) => sqrt(x * x + y * y);
       // far(x, y) < r, the same answer, but the root is only taken right at the edge.
       const within = (x, y, r) => {
@@ -1168,7 +1169,9 @@
           a.y = mate ? star.by : star.y;
           a.r = mate ? star.tw + Math.max(star.r, mate.r) : star.r;
           if (bounds) clearSign(a, bounds, limit * 1.5);
-          const cx = a.cx = floor(a.x / 200), cy = a.cy = floor(a.y / 200);
+          const cx = floor(a.x / 200), cy = floor(a.y / 200);
+          a.cx = cx;
+          a.cy = cy;
           for (let y = cy - 1; y <= cy + 1; y++)
             for (let x = cx - 1; x <= cx + 1; x++)
               for (let b = buckets[bucket(x, y)]; b; b = b.next)
@@ -1250,6 +1253,7 @@
         store(ghostKey(), ownMem);
         setRivals();
       }
+      const ghostCache = new Map();
       // Each rival is only a list of tap times. The hole is the same centre for every run,
       // so each run can be shown round it, even though its stars fell differently.
       function setRivals() {
@@ -1262,8 +1266,10 @@
             me: !i,
           }),
         );
+        // Each cached flight holds thousands of positions. Keep only current rivals.
+        const keys = new Set(rivals.map((r) => DAY + r.taps.join()));
+        for (const key of ghostCache.keys()) if (!keys.has(key)) ghostCache.delete(key);
       }
-      const ghostCache = new Map();
       let flown = { xy: [], sc: [] };
       // Re-play each rival on today's sky and keep where it was at every step.
       function buildGhosts() {
@@ -1888,6 +1894,7 @@
       }
       // A tap from the player: alone it acts at once; in a world it goes to everyone.
       function press() {
+        redraw = true;
         results.notice = "";
         if (w.p.state === "dead" && (!WORLD || ranked())) return playResults();
         if (!WORLD || !API) return tap();
@@ -3044,14 +3051,15 @@
           while (w.front < highest() + 800) addShell();
         }
         let spent;
+        const ease = Math.min(1, dt * 9);
         for (const n of w.nodes) {
           n.d = far(n.x, n.y);
           if (!(n.type === "pulsar" && !n.seen)) n.r = n.base * shrink(n.d);
           if (!n.seen) n.ot = n.r;
           else if (n.ot > n.r) n.ot = n.r;
           if (!ghosting) {
-            n.pulse = Math.max(0, n.pulse - dt * 2.5);
-            n.o += (n.ot - n.o) * Math.min(1, dt * 9);
+            if (n.pulse) n.pulse = Math.max(0, n.pulse - dt * 2.5);
+            n.o += (n.ot - n.o) * ease;
           }
           if (n.type === "drift") n.x = n.bx + dsin(w.runT * n.sp + n.ph) * n.amp;
           else if (n.type === "twin") {
@@ -3492,12 +3500,11 @@ void main(){
         4: [1, 0.82, 0.15],
         5: [0.06, 1, 0.5],
       };
-      const near = [];
-      function drawGL() {
+      // Keep projected lights out of the game state and its rollback snapshots.
+      const near = [], lights = [];
+      function drawGL(rc, rs) {
         if (!gx) return false;
         const { gl, u, A, B, K, Hh } = gx,
-          rc = Math.cos(camRot),
-          rs = Math.sin(camRot),
           vx = (x, y) => (x - camX) * rc - (y - camY) * rs,
           vy = (x, y) => (x - camX) * rs + (y - camY) * rc;
         gl.viewport(0, 0, glc.width, glc.height);
@@ -3508,49 +3515,48 @@ void main(){
         near.length = 0;
         for (const n of w.nodes) {
           if (n.gone) continue;
-          const q = suck(n);
-          n.cd = Math.hypot(q[0] - camX, q[1] - camY);
-          // How far past the edge of the screen, against how far its glow reaches.
-          n.past = Math.max(
-            0,
-            Math.abs(vx(q[0], q[1])) - W / S / 2,
-            Math.abs(vy(q[0], q[1])) - (H / S) * 0.52,
-          );
-          n.reach = n.seen ? 220 : 80;
-          if (n.past < n.reach) near.push(n);
+          const x = vx(n.x, n.y), y = vy(n.x, n.y);
+          const past = Math.max(0, Math.abs(x) - W / S / 2, Math.abs(y) - (H / S) * 0.52);
+          const reach = n.seen ? 220 : 80;
+          if (past >= reach) continue;
+          const light = lights[near.length] ??= {};
+          light.n = n;
+          light.x = x;
+          light.y = y;
+          light.past = past;
+          light.dim = clamp01((reach - past) / 60);
+          light.distance = (n.x - camX) ** 2 + (n.y - camY) ** 2;
+          near.push(light);
         }
-        near
-          .sort((a, b) => a.past - b.past || a.cd - b.cd)
-          .slice(0, 40)
-          .forEach((n, i) => {
-            const dim = clamp01((n.reach - n.past) / 60);
-            const lit = n.seen,
-              depth = Math.max(0, 1 - n.o / n.r),
-              fade = n.type === "fade" && n.i > 0 ? Math.max(0, n.fade) : 1;
-            const q = suck(n);
-            A[i * 4] = vx(q[0], q[1]);
-            A[i * 4 + 1] = vy(q[0], q[1]);
-            A[i * 4 + 2] =
-              (lit
-                ? Math.max(4, n.o * 0.5) * (1 + n.pulse * 0.2)
-                : n.r * (n.power ? 0.45 : 0.33)) * q[2];
-            A[i * 4 + 3] = n.r * q[2];
-            B[i * 4] = lit ? 1 : 0;
-            B[i * 4 + 1] = (2400 + depth * 4600) * (0.55 + 0.45 * fade);
-            B[i * 4 + 2] =
-              n.power && !lit
-                ? 5
-                : n.gold && !lit
-                  ? 4
-                  : n.type === "pulsar"
-                    ? 2
-                    : n.type === "fade"
-                      ? 1
-                      : 0;
-            B[i * 4 + 3] = (0.3 + 0.7 * fade) * dim;
-            const c = lit ? blackbody(B[i * 4 + 1]) : TINT[B[i * 4 + 2]];
-            for (let j = 0; j < 3; j++) K[i * 3 + j] = c[j] * (lit ? 1 : dim);
-          });
+        near.sort((a, b) => a.past - b.past || a.distance - b.distance);
+        for (let i = 0; i < near.length && i < 40; i++) {
+          const { n, x, y, dim } = near[i];
+          const lit = n.seen,
+            depth = Math.max(0, 1 - n.o / n.r),
+            fade = n.type === "fade" && n.i > 0 ? Math.max(0, n.fade) : 1;
+          A[i * 4] = x;
+          A[i * 4 + 1] = y;
+          A[i * 4 + 2] =
+            lit
+              ? Math.max(4, n.o * 0.5) * (1 + n.pulse * 0.2)
+              : n.r * (n.power ? 0.45 : 0.33);
+          A[i * 4 + 3] = n.r;
+          B[i * 4] = lit ? 1 : 0;
+          B[i * 4 + 1] = (2400 + depth * 4600) * (0.55 + 0.45 * fade);
+          B[i * 4 + 2] =
+            n.power && !lit
+              ? 5
+              : n.gold && !lit
+                ? 4
+                : n.type === "pulsar"
+                  ? 2
+                  : n.type === "fade"
+                    ? 1
+                    : 0;
+          B[i * 4 + 3] = (0.3 + 0.7 * fade) * dim;
+          const c = lit ? blackbody(B[i * 4 + 1]) : TINT[B[i * 4 + 2]];
+          for (let j = 0; j < 3; j++) K[i * 3 + j] = c[j] * (lit ? 1 : dim);
+        }
         [...w.holes]
           .sort(
             (a, b) =>
@@ -3610,7 +3616,16 @@ void main(){
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
         shX = RM ? 0 : rand(-shake, shake);
         shY = RM ? 0 : rand(-shake, shake);
-        const glOn = drawGL();
+        const rc = Math.cos(camRot), rs = Math.sin(camRot);
+        const glOn = drawGL(rc, rs);
+        // Include the shake offset and the full radius of each halo in the clip.
+        const onScreen = (x, y, r) => {
+          const dx = x - camX, dy = y - camY,
+            px = W / 2 + shX + (dx * rc - dy * rs) * S,
+            py = H * 0.52 + shY + (dx * rs + dy * rc) * S,
+            margin = r * S + 1;
+          return px >= -margin && px <= W + margin && py >= -margin && py <= H + margin;
+        };
         if (glOn) g.clearRect(0, 0, W, H);
         else {
           const hue = Math.round(hueCur);
@@ -3732,21 +3747,12 @@ void main(){
         }
         g.globalAlpha = 1;
         for (const n of w.nodes) {
-          if (
-            Math.hypot(n.x - camX, n.y - camY) >
-            Math.hypot(W, H) / S / 2 + 120
-          )
-            continue;
+          if (!onScreen(n.x, n.y, glOn ? 120 : Math.max(120, 3.4 * n.r))) continue;
           const nextN =
             w.p.state === "play" && n.con && !n.seen && need(n.con).includes(n.k)
               ? n
               : null;
-          const sq = suck(n);
-          if (sq[3] < 0 && sq[2] < 1) continue;
           g.save();
-          g.translate(sq[0], sq[1]);
-          g.scale(sq[2], sq[2]);
-          g.translate(-n.x, -n.y);
           if (n.gone) {
             g.strokeStyle = "rgba(160,160,180,.25)";
             g.lineWidth = 1;
@@ -3993,7 +3999,7 @@ void main(){
 
         drawPicks();
         g.globalCompositeOperation = "lighter";
-        drawNovas();
+        drawNovas(onScreen);
         g.lineCap = "round";
         for (const q of parts) {
           const k = 1 - q.t / q.life;
@@ -4409,7 +4415,7 @@ void main(){
         p.y += p.vy * dt;
         return true;
       }
-      function drawNovas() {
+      function drawNovas(onScreen) {
         for (const v of novas) {
           const k = v.t / NOVA_LIFE;
           // The flash: white-hot, gone in a moment.
@@ -4443,11 +4449,13 @@ void main(){
               x = p.eat ? p.ex + (p.x - p.ex) * e : p.x,
               y = p.eat ? p.ey + (p.y - p.ey) * e : p.y,
               rr = p.r * (1 + 1.6 * Math.sqrt(Math.min(1, v.t / 3))) * (0.3 + 0.7 * e),
-              al = a * e * 0.4;
+              al = a * e * 0.4,
+              stretch = 1 + Math.min(2.2, sp / 110);
+            if (!onScreen(x, y, rr * stretch)) continue;
             g.save();
             g.translate(x, y);
             g.rotate(Math.atan2(p.vy, p.vx));
-            g.scale(1 + Math.min(2.2, sp / 110), 1 / (1 + Math.min(0.5, sp / 400)));
+            g.scale(stretch, 1 / (1 + Math.min(0.5, sp / 400)));
             const gr = g.createRadialGradient(0, 0, 0, 0, 0, rr);
             gr.addColorStop(0, p.c ? `rgba(185,140,255,${al})` : `rgba(255,150,170,${al * 0.8})`);
             gr.addColorStop(1, "rgba(60,30,120,0)");
@@ -4709,6 +4717,9 @@ void main(){
         let d = Math.min(0.1, (t - last) / 1000 || 0);
         last = t;
         scrT += d;
+        // Between 60 Hz steps the solo sky is unchanged on fast displays.
+        // Always paint new input, resizes, menus, camera turns and network frames.
+        let paint = redraw || !!WORLD || w.p.state !== "play" || w.freeze > 0;
         if (WORLD && API) netFrame(d);
         else if (w.freeze > 0) {
           w.freeze -= d;
@@ -4717,12 +4728,16 @@ void main(){
         } else {
           acc += d;
           while (acc >= STEP) {
+            paint = true;
             step();
             acc -= STEP;
           }
         }
         music();
-        draw();
+        if (paint) {
+          draw();
+          redraw = false;
+        }
         requestAnimationFrame(frame);
       }
       setRivals();
