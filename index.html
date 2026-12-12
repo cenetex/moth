@@ -51,12 +51,14 @@
       const cv = document.getElementById("c"),
         g = cv.getContext("2d");
       const FONT = 'system-ui,-apple-system,"Segoe UI",sans-serif';
+      // Avoid repeated global lookups in the score server’s replay sandbox.
+      const { sqrt, floor } = Math;
       const TAU = Math.PI * 2;
       const HPI = Math.PI / 2,
         STEP = 1 / 60;
       // Trig built from + - * / only, so every browser and the score server compute the same run.
       function dsin(x) {
-        x -= TAU * Math.floor(x / TAU + 0.5);
+        x -= TAU * floor(x / TAU + 0.5);
         if (x > HPI) x = Math.PI - x;
         else if (x < -HPI) x = -Math.PI - x;
         const q = x * x;
@@ -815,14 +817,14 @@
         },
       ];
       const suck = (n) => [n.x, n.y, 1, 1];
-      const far = (x, y) => Math.sqrt(x * x + y * y);
+      const far = (x, y) => sqrt(x * x + y * y);
       // far(x, y) < r, the same answer, but the root is only taken right at the edge.
       const within = (x, y, r) => {
         const d2 = x * x + y * y,
           r2 = r * r;
         if (d2 < r2 * (1 - 1e-9)) return true;
         if (d2 > r2 * (1 + 1e-9)) return false;
-        return Math.sqrt(d2) < r;
+        return sqrt(d2) < r;
       };
       // Favour targets the moth is already flying toward when two stars meet.
       const inFlight = (n) =>
@@ -863,7 +865,7 @@
       }
       // Stars shrink as they near the hole.
       const shrink = (d) =>
-        0.5 + 0.5 * Math.max(0, Math.min(1, (d - w.hz) / 130));
+        0.5 + 0.5 * clamp01((d - w.hz) / 130);
       const POWER = {
         comet: ["COMET", "#3dffa8"],
         slow: ["SLOW TIME", "#3dffa8"],
@@ -1141,9 +1143,14 @@
       }
       // Keep stars in catch order. Only compare neighbours. Even two full twin
       // orbits and the gap fit in one cell, so the adjacent cells cover every contact.
+      // Scratch space for one pass, never part of a world or a rewind snapshot.
+      // Distant cells can share a bucket. Check both cell coordinates before nudging.
+      const contacts = [], buckets = new Array(32 * 32).fill(null);
+      const bucket = (x, y) => (x & 31) + ((y & 31) << 5);
       function separateNeighbours(limit, bounds) {
-        const nodes = w.nodes, cells = new Map(), stride = 65536;
-        let crowded = false;
+        const nodes = w.nodes;
+        buckets.fill(null);
+        let crowded = false, count = 0;
         for (let i = 0; i < nodes.length; i++) {
           const star = nodes[i];
           if (star.gone || star.con || within(star.x, star.y, w.hz + star.r * 0.2)) continue;
@@ -1153,20 +1160,22 @@
             i++;
             if (within(mate.x, mate.y, w.hz + mate.r * 0.2)) continue;
           }
-          const a = {
-            star, mate,
-            x: mate ? star.bx : star.x,
-            y: mate ? star.by : star.y,
-            r: mate ? star.tw + Math.max(star.r, mate.r) : star.r,
-          };
+          const a = contacts[count] ??= {};
+          count++;
+          a.star = star;
+          a.mate = mate;
+          a.x = mate ? star.bx : star.x;
+          a.y = mate ? star.by : star.y;
+          a.r = mate ? star.tw + Math.max(star.r, mate.r) : star.r;
           if (bounds) clearSign(a, bounds, limit * 1.5);
-          const cell = Math.floor(a.x / 200) + Math.floor(a.y / 200) * stride;
-          for (let row = cell - stride; row <= cell + stride; row += stride)
-            for (let k = row - 1; k <= row + 1; k++)
-              for (let b = cells.get(k); b; b = b.next)
-                if (separate(a, b, limit)) crowded = true;
-          a.next = cells.get(cell);
-          cells.set(cell, a);
+          const cx = a.cx = floor(a.x / 200), cy = a.cy = floor(a.y / 200);
+          for (let y = cy - 1; y <= cy + 1; y++)
+            for (let x = cx - 1; x <= cx + 1; x++)
+              for (let b = buckets[bucket(x, y)]; b; b = b.next)
+                if (b.cx === x && b.cy === y && separate(a, b, limit)) crowded = true;
+          const cell = bucket(cx, cy);
+          a.next = buckets[cell];
+          buckets[cell] = a;
         }
         return crowded;
       }
