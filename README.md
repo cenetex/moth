@@ -4,7 +4,7 @@ A moth, a black hole, and one button.
 
 [![Moth](docs/cover.jpg)](https://moth-lanterns.fly.dev/)
 
-**Play free in your browser:** [moth-lanterns.fly.dev](https://moth-lanterns.fly.dev/) or [itch.io](https://ratimics.itch.io/moth). [Blazium](https://ratimics.blazium.games/moth) shares the daily board and ghosts through the Blazium Scripted API. Worlds need a direct connection to Fly, so play them on Fly or itch.io.
+Play free on [Fly](https://moth-lanterns.fly.dev/), [itch.io](https://ratimics.itch.io/moth) or [Blazium](https://ratimics.blazium.games/moth).
 
 ## How to play
 
@@ -20,9 +20,31 @@ Tap, click or press space to leap from star to star.
 - Reach zone 2 to start the music. Each deeper zone adds a song. Press M to turn the music off.
 - Light the twelve signs of the zodiac, star by star.
 - Each sign you finish makes every star worth more, until you pay for a bounce.
-- Worlds: add `?world=name` to the address. Everyone playing that world at the same time flies in one sky. The first tap starts a round after a short countdown; anyone who comes during it joins, and later arrivals watch until the next round. While you watch, or once your moth is down, the worlds list shows so you can leave. A page from an older version is told to reload. The sky falls by the lowest moth still flying. A moth that catches a star another moth is on knocks that moth off; if the knocked moth taps within about half a second (34 steps at 60 a second), it gets a BOOST. With two or more moths, the score belongs to the hole: every catch adds to one shared score, every bounce by any moth pays the same rising toll (1, 3, 5, … for the round), the banked free bounces are shared, and a moth is swallowed when the shared score can't pay. Combo and sign multiplier stay with each moth. A swallowed moth leaves a revive in the sky, a star with a cross in its colour; a moth that catches it brings it back on the same star. If the revive or the moth is lost again, a new one comes. A world's level is the best shared score a round in it has made, played again by the server from the round's taps; it colours the world's name like a score. World runs do not go on the board. Each moth shows its player's board name. Off the sky, under the title, a list shows every world the server knows: live ones first, then the rest by level. Each row has the world's name in its level colour, how many moths are in it out of 8, a lock if it is locked, and small coloured dots counting the stars its hole has eaten, by kind (plain, drift, twin, pulsar, fade, sign, revive). The server counts these when it plays each round again, and keeps them with the level in `worlds.json`; `/api/worlds` gives them as `stats`. Tap a row to fly in that world; the button under it makes a new world. In a world, tap its own row to lock it: the server gives you a 4-digit PIN to share, shown in the row and at the bottom of the screen, and only you can unlock it. A locked world lets no one in without the PIN; they tap it in on a number pad (digit keys work too), or open `?world=name&pin=1234`. The lock lives in memory only, and goes when the moth that locked it leaves; the PIN is never logged or listed. The list lets itch.io players reach worlds without an address bar. With a score server configured, the Blazium integration also gives each world a relay lobby named `moth:<world>` (up to 4), which shows Blazium names and lists Moth lobbies in the worlds list. Blazium's lobby API doesn't answer the game's frame yet, so the frame gets its ticket through `/api/blazium/admit`. That proxy is one block in `server.js` and one in `index.html`, ready to remove.
 
-Everyone gets the same sky each day. You can race the ghosts of the best flights.
+## Moth and Worlds
+
+After a flight, tap **Moth** or **Worlds**. You can also switch with the left and right arrow keys and press space to play.
+
+**Moth** shows the four highest solo scores worldwide. Each player keeps one place for their best verified flight across all daily skies under the current rules. You can see your own best and rank below the four leaders. Everyone gets the same sky each day and races ghosts from that day.
+
+**Worlds** shows the four leading Worlds and your World’s rank. The global solo high score stays visible on both tabs. Your first visit to Worlds reserves one of eight seats for 24 hours. The server fills the busiest World with a free seat first, breaking ties by rank. It opens another World when needed. Your seat follows your player ID in this browser. Leaving, reloading or playing again keeps the original expiry. Once it expires, tap Worlds for a new assignment.
+
+A World’s level is the highest shared score its players reached in a completed round. The server replays the taps to verify the score. World rounds count only towards the World leaderboard.
+
+- On Fly and itch.io you fly together. Join during the countdown to play or watch a round already in progress.
+- On Blazium you fly a one-moth round for your assigned World. The server verifies that flight against the same World leaderboard.
+
+### Flying together
+
+The sky follows the lowest moth still flying. Everyone shares the score, the rising bounce cost (1, 3, 5, …) and the bank of free bounces. Each moth keeps its own combo and sign multiplier. When a moth lands on an occupied star, it knocks the other moth off. Tap within 34 steps (just over half a second) of being knocked off for a boost.
+
+When the shared score cannot cover the toll, the hole swallows that moth. Catch the star marked with a cross in its colour to revive it. If the revive star disappears or the moth falls in again, a new one appears.
+
+### Friends
+
+On Fly and itch.io, use **Friends** on the title screen to join or create an unranked room. You can also open `?world=name`. Live rooms appear first, followed by the others in level order. The coloured dots count stars eaten by the hole. The server saves those counts and levels in `worlds.json` and returns the counts in `/api/worlds` as `stats`.
+
+Tap your room’s row to lock it. Share the four-digit PIN with friends. They can use the number pad or open `?world=name&pin=1234`. Only the player who set the PIN can unlock the room. The lock clears when that player leaves.
 
 ![Playing Moth](docs/play.jpg)
 
@@ -39,13 +61,13 @@ Then open <http://localhost:8080>.
 | Command | What it does |
 | --- | --- |
 | `npm start` | Runs the game and the leaderboard |
-| `npm run check` | Plays test runs and checks their scores |
+| `npm run check` | Checks physics, replays, leaderboard controls, World seats and expiry |
 | `npm run blazium` | Builds the Blazium version in `dist/blazium/web` |
 
 ## How it works
 
 - [index.html](index.html) is the whole game: rules, drawing and sound, with no libraries.
-- [server.js](server.js) serves the game and keeps the daily leaderboard.
+- [server.js](server.js) serves the game, verifies scores, manages seats and runs live rooms.
 - [songs](songs) holds the music, made with Suno.
 - [blazium](blazium) builds the plain page for Blazium.
 
@@ -55,8 +77,13 @@ If you change the rules, raise `SIM` in `index.html`. That starts a new leaderbo
 
 ## Release
 
-- **Web:** run `fly deploy`.
-- **Blazium:** push a tag such as `v1.0.4`. GitHub checks the game, publishes the two routes in `blazium/sapi` and uploads the browser pack. Enable Scripted API with anonymous calls for the game. The pack sends daily personal bests to Fly for replay through Blazium. If the board is unavailable it shows your five best local flights. Then, on Blazium, promote it to Stable and choose it in the browser player.
+Keep the server and both browser packs on the same simulation version. Run `npm run check` and `npm run blazium` first. Run `lua blazium/check-routes.lua` to test the hosted routes with a local HTTP stub.
+
+1. Run `fly deploy` for the game and score server.
+2. Update the itch.io browser pack with the same game and the Fly API address.
+3. Push a version tag such as `v1.0.20`. GitHub checks the game, publishes the Blazium routes `/board`, `/score` and `/seat` from `blazium/sapi`, then uploads the browser pack. Enable Scripted API with anonymous calls. Promote the pack to Stable and select it in the browser player.
+
+Blazium submits new daily personal bests and completed World rounds for verification. If the score service is unavailable, the Moth tab can show local flights.
 
 ## Licence
 
