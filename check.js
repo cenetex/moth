@@ -103,6 +103,60 @@ function emberChain(replay) {
   return run("worldHash()");
 }
 
+// Exercise real movement, not just the spawn clearance. The score hash alone
+// cannot tell us if a rollback moved a star or split a twin orbit.
+function spacing() {
+  const ctx = game();
+  const run = (src) => vm.runInContext(src, ctx);
+  run(`
+    reset();
+    w.nodes = [w.p.node];
+    w.front = 3000;
+    const left = mkNode(-55, 450, 40), right = mkNode(55, 450, 40);
+    const coords = () => JSON.stringify(w.nodes.map(n => [n.i, n.bx, n.by, n.x, n.y]));
+    const ready = coords();
+    for (let i = 0; i < 600; i++) step();
+  `);
+  assert(run('coords() === ready'), "waiting at the title cannot change spacing");
+  run(`
+    w.p.state = "play";
+    const saved = copyWorld(w);
+    const advance = () => { for (let i = 0; i < 200; i++) step(); };
+    advance();
+    const live = coords();
+  `);
+  assert(run("left.y < 340 && right.x - left.x > 95"), "converging neighbours keep a clear gap");
+  assert(run("left.bx === left.x && right.bx === right.x"), "a nudge carries both anchors");
+  run("w = saved; ghosting = true; advance()");
+  assert(run("coords() === live"), "copied and replayed star positions match");
+
+  run(`
+    reset();
+    w.nodes = [w.p.node];
+    w.front = 3000;
+    w.p.state = "play";
+    const c = w.sign = { cx: 0, cy: 500, z: { e: [[0, 1]], o: [0, 1] }, lit: 0 };
+    c.pts = [-100, 100].map((x, k) => mkNode(x, 500, 18, { con: c, k }));
+    const intruder = mkNode(0, 500, 35, { type: "drift", sp: 1.2, amp: 30 });
+    const pair = w.idN;
+    const twins = [0, Math.PI].map(ph => mkNode(450, 0, 30, { type: "twin", ph, tw: 48, pair }));
+    const other = mkNode(555, 0, 42, { type: "pulsar" });
+    advance();
+  `);
+  assert(run("w.nodes.includes(intruder) && Math.abs(intruder.y - c.pts[0].y) > intruder.r + 30"),
+    "a drifting star moves off the connecting line and survives");
+  assert(run("c.pts[1].x - c.pts[0].x === 200 && c.pts[0].y === c.pts[1].y"), "the figure stays rigid");
+  assert(run("twins[0].bx === twins[1].bx && twins[0].by === twins[1].by"), "twins share their centre");
+  assert(run("twins.every(t => far(t.x - other.x, t.y - other.y) > t.r + other.r)"), "the pulsar clears both twins");
+  run(`
+    w.nodes = [];
+    w.sign = null;
+    const a = mkNode(250, 0, 32), b = mkNode(250, 0, 32);
+    for (let i = 0; i < 15; i++) jostle(7);
+  `);
+  assert(run("b.x - a.x > 80 && Number.isFinite(a.y + b.y)"), "coincident stars separate deterministically");
+}
+
 function smallHoles() {
   const ctx = worldGame("?world=holes");
   const run = (src) => vm.runInContext(src, ctx);
@@ -304,6 +358,7 @@ const post = (port, body) =>
   assert.strictEqual(JSON.stringify(ember()), "[true,true]", "a lit ember burns down and blows after the moth jumps off");
   assert.strictEqual(emberChain(false), emberChain(true), "a replay produces the same chain reaction");
   smallHoles();
+  spacing();
 
   // A moth that catches an occupied star knocks the first moth off; a quick tap boosts it.
   const quick = bump(5), slow = bump(60);
