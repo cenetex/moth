@@ -1045,6 +1045,8 @@
         };
         const rad = Math.max(16, 19 - climb() * 0.05);
         w.sign.pts = pts.map((q, k) => mkNode(q[0], q[1], rad, { con: w.sign, k }));
+        // Make room while the new figure is still ahead of the camera.
+        jostle(40, 7);
       }
       
       // Move every star toward the hole by the same small step. A sign moves as one.
@@ -1099,60 +1101,99 @@
             m.y -= (m.y / d) * q;
           }
       }
-      // Translate the orbit with its star. Twins are adjacent in spawn order and
-      // share one centre until either one is eaten. Moving both keeps their orbit round.
-      function nudge(i, x, y) {
-        const n = w.nodes[i];
-        n.x += x; n.y += y;
-        n.bx += x; n.by += y;
-        if (n.pair < 0) return;
-        const mate = w.nodes[n.i === n.pair ? i + 1 : i - 1];
-        if (mate?.pair === n.pair) {
-          mate.x += x; mate.y += y;
-          mate.bx += x; mate.by += y;
-        }
+      // Move the anchor too, so the next drift or orbit step keeps the nudge.
+      function shiftStar(n, x, y) {
+        n.x += x;
+        n.y += y;
+        n.bx += x;
+        n.by += y;
       }
-      // Let neighbours trade a little space each step, before the moth chooses
-      // a landing. The sign keeps its shape and already swallowed stars stay put.
-      function jostle(dt) {
-        const nodes = w.nodes, limit = 2 * dt / STEP;
-        for (let i = 0; i < nodes.length; i++) {
-          const a = nodes[i];
-          if (a.gone || a.con || a.d <= w.hz + a.r * 0.2) continue;
-          for (let j = i + 1; j < nodes.length; j++) {
-            const b = nodes[j], dx = a.x - b.x, gap = a.r + b.r + 16;
-            if (dx > gap || dx < -gap || b.con || b.gone || b.d <= w.hz + b.r * 0.2) continue;
-            const dy = a.y - b.y, d2 = dx * dx + dy * dy;
-            if (d2 >= gap * gap || (a.pair >= 0 && a.pair === b.pair)) continue;
-            const d = Math.sqrt(d2), move = Math.min(limit, (gap - d) * 0.3);
-            const x = d ? dx * move / d : move, y = d ? dy * move / d : 0;
-            const keepA = held(a) || inFlight(a), keepB = held(b) || inFlight(b);
-            if (!keepA || keepB) nudge(i, x, y);
-            if (!keepB || keepA) nudge(j, -x, -y);
-          }
-          // Keep the entire dotted line readable, including the middle of long edges.
-          const c = w.sign;
-          if (!c) continue;
-          for (const [u, v] of c.z.e) {
-            const p = c.pts[u], q = c.pts[v];
-            if (p.eaten || q.eaten) continue;
-            const x = q.x - p.x, y = q.y - p.y;
-            const t = clamp01(((a.x - p.x) * x + (a.y - p.y) * y) / (x * x + y * y || 1));
-            const dx = a.x - p.x - t * x, dy = a.y - p.y - t * y;
-            const gap = a.r + 36, d2 = dx * dx + dy * dy;
-            if (d2 >= gap * gap) continue;
-            const d = Math.sqrt(d2), move = Math.min(limit, (gap - d) * 0.5);
-            const scale = move / (d || far(x, y) || 1);
-            nudge(i, (d ? dx : -y) * scale, (d ? dy : x) * scale);
-          }
-          for (const p of c.pts) {
-            if (p.eaten) continue;
-            const dx = a.x - p.x, dy = a.y - p.y, gap = a.r + p.r + 36;
-            if (dx * dx + dy * dy >= gap * gap) continue;
-            const d = far(dx, dy), move = Math.min(limit, (gap - d) * 0.5);
-            nudge(i, d ? dx * move / d : move, d ? dy * move / d : 0);
+      function nudge(body, x, y) {
+        shiftStar(body.star, x, y);
+        if (body.mate) shiftStar(body.mate, x, y);
+        body.x += x;
+        body.y += y;
+      }
+      // Support lines around the live stars enclose all their connecting lines too.
+      // A star squeezed inside slides out through the nearest side, even on a closed sign.
+      const signDirections = Array.from({ length: 12 }, (_, i) => [dcos(i * TAU / 12), dsin(i * TAU / 12)]);
+      function signBounds(c) {
+        return signDirections.map(([x, y]) => {
+          let edge = -Infinity;
+          for (const p of c.pts)
+            if (!p.eaten) edge = Math.max(edge, p.x * x + p.y * y + p.r);
+          return edge;
+        });
+      }
+      function clearSign(a, bounds, limit) {
+        let nearest = Infinity, side;
+        for (let k = 0; k < bounds.length; k++) {
+          const [x, y] = signDirections[k];
+          const depth = bounds[k] + a.r + 32 - (a.x * x + a.y * y);
+          if (depth <= 0) return;
+          if (depth < nearest) {
+            nearest = depth;
+            side = signDirections[k];
           }
         }
+        const move = Math.min(nearest, limit);
+        nudge(a, side[0] * move, side[1] * move);
+      }
+      function starPriority(a) {
+        if (held(a.star) || (a.mate && held(a.mate))) return 2;
+        return inFlight(a.star) || (a.mate && inFlight(a.mate)) ? 1 : 0;
+      }
+      function separate(a, b, limit) {
+        const dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy;
+        const gap = a.r + b.r + 20;
+        if (d2 >= gap * gap) return false;
+        const d = Math.sqrt(d2), move = Math.min(limit, (gap - d) * 0.8);
+        // Exact overlap has no normal. Use spawn order to break the tie.
+        const x = d ? dx * move / d : move, y = d ? dy * move / d : 0;
+        const diff = starPriority(a) - starPriority(b);
+        const share = diff === 0 ? 0.5 : diff > 0 ? 0.2 : 0.8;
+        nudge(a, x * share, y * share);
+        nudge(b, -x * (1 - share), -y * (1 - share));
+        return gap - d > 7;
+      }
+      // Keep stars in catch order. Only compare neighbours. Even two full twin
+      // orbits and the gap fit in one cell, so the adjacent cells cover every contact.
+      function separateNeighbours(limit, bounds) {
+        const nodes = w.nodes, cells = new Map(), stride = 65536;
+        let crowded = false;
+        for (let i = 0; i < nodes.length; i++) {
+          const star = nodes[i];
+          if (star.gone || star.con || within(star.x, star.y, w.hz + star.r * 0.2)) continue;
+          // Twins spawn side by side. Keep the whole orbit clear until one is eaten.
+          const mate = star.pair >= 0 && nodes[i + 1]?.pair === star.pair ? nodes[i + 1] : null;
+          if (mate) {
+            i++;
+            if (within(mate.x, mate.y, w.hz + mate.r * 0.2)) continue;
+          }
+          const a = {
+            star, mate,
+            x: mate ? star.bx : star.x,
+            y: mate ? star.by : star.y,
+            r: mate ? star.tw + Math.max(star.r, mate.r) : star.r,
+          };
+          if (bounds) clearSign(a, bounds, limit * 1.5);
+          const cell = Math.floor(a.x / 200) + Math.floor(a.y / 200) * stride;
+          for (let row = cell - stride; row <= cell + stride; row += stride)
+            for (let k = row - 1; k <= row + 1; k++)
+              for (let b = cells.get(k); b; b = b.next)
+                if (separate(a, b, limit)) crowded = true;
+          a.next = cells.get(cell);
+          cells.set(cell, a);
+        }
+        return crowded;
+      }
+      function jostle(limit, settle = 0) {
+        const bounds = w.sign && signBounds(w.sign);
+        // A new sign can appear around several stars. Give those time to slide out.
+        for (let i = 0; i < settle; i++) separateNeighbours(limit, bounds);
+        // In a tight group the last push can close an earlier gap.
+        for (let i = 0; i < 3; i++)
+          if (!separateNeighbours(limit, bounds)) break;
       }
       // Where a leap made now would go, bent by any black hole nearby.
       function aimPath() {
@@ -3030,7 +3071,7 @@
           }
           if (n.type === "fade" && n.burn && !n.gone && (n.fade -= dt / 0.875) <= 0) (spent ??= []).push(n);
         }
-        if (w.p.state === "play") jostle(dt);
+        if (w.p.state === "play") jostle(7 * dt / STEP);
         // Tick every fuse before lighting the next wave, regardless of star order.
         if (spent) for (const n of spent) blow(n);
         if (!ghosting) {
