@@ -4733,7 +4733,9 @@ void main(){
           turnView(Math.min(d, 0.05));
         } else {
           acc += d;
-          while (acc >= STEP) {
+          // A timestamp rounded just below 1/60 should not skip this frame
+          // and take two steps on the next one. Carry the tiny remainder.
+          while (acc >= STEP - 1e-9) {
             paint = true;
             step();
             acc -= STEP;

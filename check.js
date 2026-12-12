@@ -198,19 +198,19 @@ function frameWork() {
     draw = () => paints++;
     w.p.state = "play";
     frame(0);
-    for (let i = 1; i <= 120; i++) frame(i * 1000 / 120);
+    for (let i = 1; i <= 60; i++) frame(i * 1000 / 60);
   `);
-  assert(run("w.stepN >= 59 && w.stepN <= 60 && paints === w.stepN + 1"),
-    "solo play skips duplicate draws and keeps advancing the simulation");
+  assert(run("w.stepN === 60 && paints === 61"), "60 Hz advances one step on every refresh");
+  run("for (let i = 1; i <= 120; i++) frame(1000 + i * 1000 / 120)");
+  assert(run("w.stepN === 120 && paints === 121"), "120 Hz skips only the duplicate draws");
   run(`
-    acc = 0;
     const before = paints;
-    press(); frame(1002);
-    resize(); frame(1004);
-    w.freeze = 0.1; frame(1006);
+    press(); frame(2002);
+    resize(); frame(2004);
+    w.freeze = 0.1; frame(2006);
   `);
   assert(run("paints === before + 3"), "input, resizing and a camera turn repaint between steps");
-  run('w.freeze = 0; w.p.state = "dead"; frame(1008); frame(1010)');
+  run('w.freeze = 0; w.p.state = "dead"; frame(2008); frame(2010)');
   assert(run("paints === before + 5"), "results animation still draws on every frame");
 }
 
