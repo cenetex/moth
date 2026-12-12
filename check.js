@@ -157,6 +157,38 @@ function spacing() {
   assert(run("b.x - a.x > 80 && Number.isFinite(a.y + b.y)"), "coincident stars separate deterministically");
 }
 
+function spiralAndDensity() {
+  const ctx = game();
+  const run = (src) => vm.runInContext(src, ctx);
+  run(`
+    reset();
+    w.nodes = [w.p.node];
+    w.front = 3000;
+    w.p.state = "play";
+    const inner = mkNode(240, 0, 24), outer = mkNode(600, 0, 24);
+    for (let i = 0; i < 60; i++) step();
+    const drop = 3000 - w.front;
+  `);
+  assert(run("outer.y > 0 && inner.y / inner.x > outer.y / outer.x"),
+    "both spiral with the disc and the inner star turns faster");
+  assert(run("Math.abs(far(inner.x, inner.y) + drop - 240) < 1e-8 && Math.abs(far(outer.x, outer.y) + drop - 600) < 1e-8"),
+    "the spiral preserves the inward pace of both stars");
+
+  // Empty each ring so spawn clearance cannot hide the lane count.
+  run(`
+    reset();
+    w.front = 2000;
+    const ring = () => { w.nodes = []; addShell(); return w.nodes.length; };
+  `);
+  assert.strictEqual(run("ring()"), 6, "the opening field keeps six lanes");
+  run("w.hz += 26");
+  assert.strictEqual(run("ring()"), 6);
+  run("const mid = copyWorld(w)");
+  assert.strictEqual(run("ring()"), 7, "half a lane gives one extra star every other ring");
+  assert.strictEqual(run("w = mid; ring()"), 7, "a rewind keeps the partial lane");
+  assert.strictEqual(run("w.hz = START_HZ + 156; ring()"), 9, "larger horizons get more targets");
+}
+
 function smallHoles() {
   const ctx = worldGame("?world=holes");
   const run = (src) => vm.runInContext(src, ctx);
@@ -359,6 +391,7 @@ const post = (port, body) =>
   assert.strictEqual(emberChain(false), emberChain(true), "a replay produces the same chain reaction");
   smallHoles();
   spacing();
+  spiralAndDensity();
 
   // A moth that catches an occupied star knocks the first moth off; a quick tap boosts it.
   const quick = bump(5), slow = bump(60);

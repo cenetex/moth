@@ -150,6 +150,7 @@
       };
       // Each other moth has its own colour.
       const mothCol = (i) => `hsl(${(150 + i * 137.5) % 360},90%,70%)`;
+      const START_HZ = 44;
       // The world: everything the rules read and change, and nothing else. Swap it to
       // run another sky; copy it to go back in time.
       let w = {
@@ -159,7 +160,8 @@
         // The moth the rules are working on just now. Between steps it is yours.
         p: undefined,
         ra: null,
-        hz: 44,
+        hz: START_HZ,
+        laneCarry: 0,
         front: 0,
         idN: 0,
         push: 0,
@@ -208,7 +210,7 @@
       };
       // A new simulation gets a fresh daily best as well as fresh ghosts.
       // Bump SIM whenever the rules change. Old taps no longer fit.
-      const SIM = 117;
+      const SIM = 118;
       const keys = () =>
         daily
           ? ["moth.open.daily." + DAY + ".v" + SIM, "moth.open.dailyHops." + DAY + ".v" + SIM]
@@ -525,7 +527,6 @@
       // The open sky. The black hole sits at the origin and every star falls toward it.
       const LEASH = 225,
         EAT = 40,
-        SPACE = 230,
         FLY = 0.75;
       let camX = 0,
         camRot = 0,
@@ -954,16 +955,16 @@
         !w.nodes.some((m) => far(m.bx - x, m.by - y) < q);
       // One ring of stars, added far outside the view.
       function addShell() {
-        const step = 110,
-          lanes = Math.max(
-            6,
-            Math.round((TAU * (w.hz + 380) * step) / (SPACE * SPACE)),
-          ),
+        // Keep six lanes at the start. Each 52 units of growth adds one lane
+        // around the playable band. Spread partial lanes over successive rings.
+        const target = 6 + (w.hz - START_HZ) / 52 + w.laneCarry,
+          lanes = Math.floor(target),
           off = rr(0, TAU),
           z = zoneOf(climb(4)),
           d = Math.min(climb(4), 40) / 40,
           kinds = ["fade", "drift", "twin", "pulsar"];
-        w.front += step;
+        w.laneCarry = target - lanes;
+        w.front += 110;
         for (let k = 0; k < lanes; k++) {
           const th = off + ((k + rr(-0.3, 0.3)) * TAU) / lanes,
             R = w.front + rr(-35, 35),
@@ -1049,57 +1050,39 @@
         jostle(40, 7);
       }
       
-      // Move every star toward the hole by the same small step. A sign moves as one.
-      function fall(q) {
-        let sx = 0,
-          sy = 0,
-          whole = false;
-        if (w.sign) {
-          // Near the hole a sign breaks up, and each star falls on its own.
-          const d = far(w.sign.cx, w.sign.cy) || 1;
-          whole = d > w.hz + 180;
-          sx = (-w.sign.cx / d) * q;
-          sy = (-w.sign.cy / d) * q;
-          if (whole) {
-            w.sign.cx += sx;
-            w.sign.cy += sy;
-          }
+      // A sideways step in the direction of the disc turns through a larger angle
+      // near the rim. Normalize it so the radius still decreases by exactly q.
+      function spiral(x, y, q, side) {
+        const d = far(x, y) || 1,
+          turn = side / d,
+          scale = (d - q) / far(d, side);
+        return [(x - y * turn) * scale - x, (y + x * turn) * scale - y];
+      }
+      function fall(q, side) {
+        // A sign moves as one until it breaks up near the hole.
+        const c = w.sign,
+          whole = c && far(c.cx, c.cy) > w.hz + 180,
+          shift = whole && spiral(c.cx, c.cy, q, side);
+        if (whole) {
+          c.cx += shift[0];
+          c.cy += shift[1];
         }
         w.front -= q;
         for (const n of w.nodes) {
-          const ox = n.bx,
-            oy = n.by;
-          if (whole && n.con === w.sign) {
-            n.bx += sx;
-            n.by += sy;
-          } else {
-            const d = far(ox, oy) || 1;
-            n.bx -= (ox / d) * q;
-            n.by -= (oy / d) * q;
-          }
-          n.x += n.bx - ox;
-          n.y += n.by - oy;
+          const [dx, dy] = whole && n.con === c ? shift : spiral(n.bx, n.by, q, side);
+          shiftStar(n, dx, dy);
         }
-        for (const h of w.holes) {
-          const d = far(h.x, h.y) || 1;
-          h.x -= (h.x / d) * q;
-          h.y -= (h.y / d) * q;
+        function carry(b) {
+          const [dx, dy] = spiral(b.x, b.y, q, side);
+          b.x += dx;
+          b.y += dy;
         }
-        // The gas of burned-out stars falls with the sky. Looks only.
+        for (const h of w.holes) carry(h);
         if (!ghosting)
           for (const v of novas)
-            for (const p of v.gas) {
-              const d = Math.hypot(p.x, p.y) || 1;
-              p.x -= (p.x / d) * q;
-              p.y -= (p.y / d) * q;
-            }
-        // In flight a moth is carried too, so a leap stays a straight line across the sky.
-        for (const m of w.moths)
-          if (!m.node) {
-            const d = far(m.x, m.y) || 1;
-            m.x -= (m.x / d) * q;
-            m.y -= (m.y / d) * q;
-          }
+            for (const p of v.gas) carry(p);
+        // Carry a flying moth with its targets without steering its launch velocity.
+        for (const m of w.moths) if (!m.node) carry(m);
       }
       // Move the anchor too, so the next drift or orbit step keeps the nudge.
       function shiftStar(n, x, y) {
@@ -1385,7 +1368,8 @@
         w.stepN = 0;
         w.revN = 0;
         boardMsg = "";
-        w.hz = 44;
+        w.hz = START_HZ;
+        w.laneCarry = 0;
         w.idN = 0;
         w.push = 0;
         w.sign = null;
@@ -3039,15 +3023,15 @@
           // The sky falls as fast as the dark used to rise, and the hole is never far behind.
           // A sign you have begun holds the sky up while you finish it.
           const holding = w.sign && w.sign.lit && !w.sign.done;
-          let q = v * (holding ? 0.4 : 1);
-          q += Math.max(0, gap - (holding ? LEASH + 220 : LEASH)) * 4;
-          q *= dt;
+          // Only the steady fall drives the spiral. Catch-up and pushes stay radial.
+          const pull = v * (holding ? 0.4 : 1) * dt;
+          let q = pull + Math.max(0, gap - (holding ? LEASH + 220 : LEASH)) * 4 * dt;
           if (w.push > 0) {
             const k = Math.min(w.push, 300 * dt);
             w.push -= k;
             q -= k;
           }
-          fall(q);
+          fall(q, pull * 0.24);
           while (w.front < highest() + 800) addShell();
         }
         let spent;
