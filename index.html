@@ -212,7 +212,7 @@
       };
       // A new simulation gets a fresh daily best as well as fresh ghosts.
       // Bump SIM whenever the rules change. Old taps no longer fit.
-      const SIM = 118;
+      const SIM = 119;
       const keys = () =>
         daily
           ? ["moth.open.daily." + DAY + ".v" + SIM, "moth.open.dailyHops." + DAY + ".v" + SIM]
@@ -916,6 +916,7 @@
           k.pot = pots[j + 1];
           k.node = star(m.node);
           k.from = star(m.from);
+          k.boostTo = star(m.boostTo);
           k.taps = m.taps.slice();
           k.log = m.log.slice();
           return k;
@@ -1465,6 +1466,8 @@
           bumpAt: -99,
           landAt: -99,
           sprung: true,
+          signReady: false,
+          boostTo: null,
           signMul: 1,
           signsDone: 0,
           taps: [],
@@ -1489,11 +1492,44 @@
         }
       }
 
-      function launch() {
-        const n = w.p.node;
+      // A centre hit opens a window each time the moth faces a star it can light.
+      // From the middle of a sign, take the better aligned of the two ends.
+      function signTarget() {
+        const m = w.p, c = m.node?.con;
+        if (!m.signReady || !c || !m.node.seen) return null;
+        const tx = -dsin(m.ang) * m.dir, ty = dcos(m.ang) * m.dir;
+        let best = 0.88, target = null; // About 13 steps per pass at full orbit speed.
+        for (const k of need(c)) {
+          const n = c.pts[k], dx = n.x - m.x, dy = n.y - m.y,
+            aim = (tx * dx + ty * dy) / far(dx, dy);
+          if (!n.eaten && !n.seen && aim > best) {
+            best = aim;
+            target = n;
+          }
+        }
+        return target;
+      }
+
+      function steerBoost(v) {
+        const m = w.p, dx = m.boostTo.x - m.x, dy = m.boostTo.y - m.y,
+          d = far(dx, dy) || 1;
+        // Switching ends can mean crossing the whole figure before the hole pulls again.
+        const scale = Math.max(v / d, 1.5);
+        m.vx = dx * scale;
+        m.vy = dy * scale;
+      }
+
+      function launch(target = null) {
         const v = speed() * 2.5;
-        w.p.vx = -dsin(w.p.ang) * w.p.dir * v;
-        w.p.vy = dcos(w.p.ang) * w.p.dir * v;
+        w.p.signReady = false;
+        w.p.boostTo = target;
+        if (target) {
+          steerBoost(v);
+          spring();
+        } else {
+          w.p.vx = -dsin(w.p.ang) * w.p.dir * v;
+          w.p.vy = dcos(w.p.ang) * w.p.dir * v;
+        }
         w.p.from = w.p.node;
         w.p.node = null;
         w.p.comet = w.p.charged ? 2 : 0;
@@ -1599,7 +1635,10 @@
         const deep = Math.abs(cr) < n.r * 0.2;
         n.pulse = deep ? 2 : 1;
         const c = n.con;
-        if (c && !n.seen && !need(c).includes(n.k)) {
+        const inOrder = c && !n.seen && need(c).includes(n.k);
+        w.p.boostTo = null;
+        w.p.signReady = !!inOrder && perfect;
+        if (c && !n.seen && !inOrder) {
           // Out of order: the sign goes dark, and begins again from this star.
           c.lit = 0;
           for (const m of c.pts) m.seen = false;
@@ -1708,6 +1747,8 @@
           buf: 0,
           comet: 0,
           charged: 0,
+          signReady: false,
+          boostTo: null,
           combo: 0,
           deadT: 0,
           landAt: w.stepN,
@@ -1799,6 +1840,7 @@
       // A black hole throws the moth back, along (ux, uy) from its centre.
       // Each bounce costs more than the last: 1, 3, 5, 7 and so on.
       function bounceOff(ux, uy, v, hole) {
+        w.p.boostTo = null;
         const was = w.p.pot.score,
           paid = !hole?.free && !w.p.pot.free;
         // A small hole's first bounce belongs to the whole sky. Spend it before the bank.
@@ -1926,7 +1968,7 @@
           w.p.state = "play";
           w.startStep = w.stepN;
         }
-        if (w.p.node) launch();
+        if (w.p.node) launch(signTarget());
         else {
           w.p.buf = 0.12;
           w.p.flyTap = w.stepN;
@@ -2871,6 +2913,13 @@
           w.p.y = w.p.node.y + dsin(w.p.ang) * w.p.rad;
         } else {
           w.p.fly += dt;
+          const target = w.p.boostTo;
+          if (target) {
+            // Another moth may have changed the order, or the sign may have broken up.
+            if (!target.con || !w.p.from.seen || target.seen || !need(target.con).includes(target.k) || w.p.fly > FLY)
+              w.p.boostTo = null;
+            else steerBoost(far(w.p.vx, w.p.vy));
+          }
           for (const h of w.holes) {
             const hx = h.x - w.p.x,
               hy = h.y - w.p.y,
@@ -2927,7 +2976,8 @@
           w.p.y += w.p.vy * dt;
           const v = Math.sqrt(w.p.vx * w.p.vx + w.p.vy * w.p.vy);
           for (const n of w.nodes) {
-            if (n.gone) continue;
+            // A boost can cross the lit stretch without catching an intervening star.
+            if (n.gone || (w.p.boostTo && n !== w.p.boostTo)) continue;
             const dx = w.p.x - n.x,
               dy = w.p.y - n.y,
               cat = n.con ? Math.min(CATCH, 9) : CATCH;
