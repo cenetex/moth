@@ -3688,7 +3688,8 @@ void main(){
         g.stroke();
         g.rotate(-camRot);
         g.textBaseline = "middle";
-        text("TAP", 0, Math.sin(angle) > 0.7 ? n.r + 20 : -n.r - 20, 13, "#fff3b0", 800);
+        if (w.p === mine())
+          text("TAP", 0, Math.sin(angle) > 0.7 ? n.r + 20 : -n.r - 20, 13, "#fff3b0", 800);
         g.rotate(angle);
         g.translate(-len, 0);
         g.shadowBlur = 0;
