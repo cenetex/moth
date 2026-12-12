@@ -20,6 +20,7 @@ Tap, click or press space to launch straight into the global daily sky. Tap agai
 - Reach zone 2 to start the music. Each deeper zone adds a song. Press M to turn the music off.
 - Falling stars nudge each other apart. Watch for clear space around constellation lines and pairs of stars that orbit together.
 - Light the twelve signs of the zodiac, star by star.
+- Hit the centre of a new star in the sign. When a gold arrow points to the next star, tap to boost straight to it. Time another tap at each star to keep going.
 - Each sign you finish makes every star worth more, until you pay for a bounce.
 
 ## Moth and Worlds
