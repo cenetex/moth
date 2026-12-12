@@ -268,7 +268,8 @@ function findSeat(id, assign) {
     for (let i = 0; i < SEATS; i++) {
       const held = seats[i];
       if (!held || held.until <= now) {
-        if (!free++) slot = i + 1;
+        if (!free) slot = i + 1;
+        free++;
       } else if (held.key === key) return { name, slot: i + 1, until: held.until };
     }
     // Fill the busiest sky first, preferring the higher rank in a tie.
@@ -301,7 +302,7 @@ function standings(seat, id, day) {
 }
 function sendStandings(peer) {
   if (peer.seat && peer.seat.until > Date.now())
-    peer.send({ t: "standings", ...standings(peer.seat, peer.id, new Date().toISOString().slice(0, 10)) });
+    peer.send({ t: "standings", ...standings(peer.seat, peer.id, new Date(Date.now()).toISOString().slice(0, 10)) });
 }
 
 // A round over: the server plays it again from its own taps, never a number a screen sends.
@@ -309,7 +310,8 @@ function scoreRound(name, n, taps, steps, seat) {
   if (!n) return Promise.resolve(null);
   return worldReplayLater(name, n, taps, steps).then((run) => {
     if (!run || run.error || run.sim !== SIMV) return null;
-    if (seat && (!run.done || seat.until <= Date.now() || taps.at(-1)?.[0] >= run.steps)) return null;
+    if (ranked(name) && !run.done) return null;
+    if (seat && (seat.until <= Date.now() || taps.at(-1)?.[0] >= run.steps)) return null;
     const stats = statsOf(name);
     for (const k of KINDS) stats[k] += run.stats[k] || 0;
     levels[name] = { ...levels[name], level: Math.max(run.pot, levelOf(name)), t: Date.now(), stats };
@@ -422,6 +424,8 @@ function submit(req, res, forSeat = false) {
     if (forSeat) {
       const seat = findSeat(id, false);
       if (!seat || seat.name !== m.name) return send(res, 403, { error: "seat expired" });
+      if ([...(rooms.get(seat.name)?.peers || [])].some((p) => p.id === id))
+        return send(res, 409, { error: "seat in use" });
       if (asks.size >= 8) return send(res, 503, { error: "busy" });
       const result = await scoreRound(seat.name, 1, taps.map((s) => [s, 0]), MAX_STEPS, seat);
       if (!result) return send(res, 400, { error: "invalid round" });
@@ -656,6 +660,14 @@ class Peer {
   send(o) {
     this.frame(0x81, Buffer.from(JSON.stringify(o)));
   }
+  expire() {
+    if (!this.open) return;
+    const p = Buffer.from("\0\0seat expired");
+    p.writeUInt16BE(4000);
+    this.frame(0x88, p);
+    this.sock.end();
+    this.end();
+  }
   kill() {
     if (this.open) this.frame(0x88, Buffer.alloc(0));
     this.sock.destroy();
@@ -732,7 +744,7 @@ function startRound(room) {
 }
 function onWorldMsg(room, peer, m) {
   if (peer.seat) {
-    if (peer.seat.until <= Date.now()) return peer.kill();
+    if (peer.seat.until <= Date.now()) return peer.expire();
     if (m.t === "lock" || m.t === "unlock" || m.t === "name") return;
   }
   if (m.t === "ping" && typeof m.c === "number") return peer.send({ t: "pong", c: m.c, s: Date.now() });
@@ -807,7 +819,7 @@ function joinWorld(req, sock, head) {
     seat = findSeat(id, false);
     if (!seat || seat.name !== name) return refuse(4000, "seat expired");
     // Use the reservation, not a browser-selected tab, as the round identity.
-    tab = seatKey(id);
+    tab = seatKey(id) + ":" + seat.until;
     if (room && [...room.peers].some((p) => p.tab === tab)) return refuse(4000, "seat in use");
   } else if (name.startsWith("sky-") && !levels[name]) return refuse(4000, "reserved world");
   // A locked world lets in only those with its PIN.
@@ -826,7 +838,7 @@ function joinWorld(req, sock, head) {
   if (seat) {
     peer.id = id;
     peer.seat = seat;
-    peer.expiry = setTimeout(() => peer.kill(), Math.max(0, seat.until - Date.now()));
+    peer.expiry = setTimeout(() => peer.expire(), Math.max(0, seat.until - Date.now()));
   }
   // A moth's name comes from its player id, the same name the board shows, so no one picks another's.
   if (/^[A-Za-z0-9_-]{16,64}$/.test(id) && room.names.size < 64) room.names.set(tab, nameOf(id));
