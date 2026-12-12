@@ -214,6 +214,44 @@ function frameWork() {
   assert(run("paints === before + 5"), "results animation still draws on every frame");
 }
 
+function flightAnimation() {
+  const ctx = game();
+  const run = (src) => vm.runInContext(src, ctx);
+  run(`
+    const m = w.p, orbit = mothPose(m), ready = mothPose(m, 1);
+    launch();
+    const takeoff = mothPose(m);
+    m.fly = 0.25;
+    const cruise = mothPose(m);
+    m.boostTo = w.nodes[1];
+    const boost = mothPose(m);
+    m.node = m.boostTo; m.boostTo = null; m.landAt = w.stepN - 1;
+    const contact = mothPose(m);
+    w.stepN += 20;
+  `);
+  assert(run("ready.fore > orbit.fore && orbit.fore !== orbit.hind"), "the wings anticipate a boost and beat out of phase");
+  assert(run("takeoff.length > cruise.length && boost.sweep > cruise.sweep"), "a boost holds the swept launch pose");
+  assert(run("contact.fore > 1 && contact.length < 1 && mothPose(m).length === 1"), "the catch flares and settles");
+
+  const calm = game("", "", { matchMedia: () => ({ matches: true }) });
+  assert(vm.runInContext(`
+    const still = JSON.stringify(mothPose(w.p, 1));
+    launch(); step(); kickView(4); burst(0, 0, 8, "#fff", 120);
+    still === JSON.stringify(mothPose(w.p)) && !recoil && !parts.length && !bgX && !bgY
+  `, calm), "reduced motion keeps wings and scenery still and skips impact effects");
+
+  const room = worldGame("?world=impact");
+  assert(vm.runInContext(`
+    net.n = 2; net.r = 1; net.me = 1; reset();
+    const [other, rider] = w.moths;
+    blow(other.node);
+    recoil && recoil.x * rider.vx + recoil.y * rider.vy > 0
+  `, room), "a shared ember pushes the view along the local rider's launch");
+  assert(vm.runInContext(`
+    reset(); w.moths[1].node = w.nodes[1]; blow(w.moths[0].node); !recoil
+  `, room), "another player's ember leaves the camera still");
+}
+
 function smallHoles() {
   const ctx = worldGame("?world=holes");
   const run = (src) => vm.runInContext(src, ctx);
@@ -278,8 +316,9 @@ function signBoosts() {
   assert(run("ordinary()"), "an automatic launch cannot spend a boost");
   run("w = copyWorld(middle); until(() => signTarget()?.k === 2); tap()");
   assert(run("w.p.boostTo === w.sign.pts[2] && far(w.p.vx, w.p.vy) > speed() * 3"), "an aligned tap speeds toward the chosen end");
+  run("fr = 0.85; frV = 0; step()");
+  assert(run("fr === 0.85 && trail.at(-1).boost"), "guided flight holds the constellation in frame and marks the trail");
   run(`
-    step();
     const flight = copyWorld(w);
     const finish = () => {
       until(() => w.p.node);
@@ -474,6 +513,7 @@ const post = (port, body) =>
   spacing();
   spiralAndDensity();
   frameWork();
+  flightAnimation();
 
   // A moth that catches an occupied star knocks the first moth off; a quick tap boosts it.
   const quick = bump(5), slow = bump(60);

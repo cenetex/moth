@@ -191,7 +191,7 @@
         parts,
         pops,
         trail,
-        shake,
+        recoil,
         time = 0,
         newBest = false;
       let danger = 0,
@@ -396,7 +396,7 @@
       // and how far the hole drifts first (radians).
       const TURN = 5,
         TURNMAX = 1.5,
-        FARTURN = 0.25,
+        FARTURN = RM ? 0 : 0.25,
         DRIFT = 0.35;
       const rand = (a, b) => a + Math.random() * (b - a);
       // How far the climb has come. Zones, speed and difficulty follow the score, so a bounce sends you back.
@@ -1427,7 +1427,7 @@
         pops = [];
         novas = [];
         trail = [];
-        shake = 0;
+        recoil = null;
         newBest = false;
         w.freeze = 0;
         danger = 0;
@@ -1476,7 +1476,7 @@
       }
 
       function burst(x, y, n, col, v) {
-        if (ghosting) return;
+        if (ghosting || RM) return;
         for (let i = 0; i < n; i++) {
           const a = rand(0, TAU),
             s = rand(0.3, 1) * v;
@@ -1556,7 +1556,6 @@
           if (riding) {
             pops.push({ x: n.x, y: n.y, up: n.r + 14, text: "BURNED OUT", t: 0, col: "#ff5c8a" });
             beep(120, 0.25, "triangle", 0.1);
-            shake = Math.max(shake, 10);
           }
           if (!novas.length || novas[novas.length - 1].t > 0.12) beep(70, 0.6, "sine", 0.1);
           novas.push({ x: n.x, y: n.y, r: n.r, t: 0, ph: rand(0, TAU), gas: novaGas(n) });
@@ -1568,6 +1567,7 @@
           if (m.node === n && m.state === "play") {
             w.p = m;
             launch();
+            kickView(4);
           }
         w.p = p;
       }
@@ -1643,7 +1643,7 @@
           c.lit = 0;
           for (const m of c.pts) m.seen = false;
           w.p.combo = 0;
-          shake = 8;
+          kickView(3);
           pops.push({
             x: n.x,
             y: n.y,
@@ -1707,7 +1707,7 @@
             perfect ? 260 : 140,
           );
           if (perfect) {
-            shake = Math.min(3 + w.p.combo, 9);
+            kickView(Math.min(1 + w.p.combo * 0.35, 3));
             const f =
               392 *
               Math.pow(
@@ -1863,7 +1863,7 @@
         w.p.vx *= v / q;
         w.p.vy *= v / q;
         w.p.fly = 0;
-        shake = 12;
+        kickView(4, ux, uy);
         w.p.bounceAt = w.stepN;
         w.p.sprung = false;
         if (w.stepN - w.p.flyTap <= SPRING) spring();
@@ -1900,7 +1900,7 @@
         w.p.state = "dead";
         w.p.deadT = 0;
         if (!WORLD || w.p === mine()) {
-          shake = 14;
+          kickView(5);
           why = reason;
         }
         // A run is worth the most it ever held, once every moth on it is gone.
@@ -2888,6 +2888,13 @@
           );
       }
 
+      // One short push along the impact, held steady through hit stop.
+      function kickView(distance, x = w.p.vx, y = w.p.vy) {
+        if (RM || ghosting || (WORLD && w.p !== viewMoth())) return;
+        const scale = distance / (Math.hypot(x, y) || 1);
+        recoil = { x: x * scale, y: y * scale, start: time };
+      }
+
       function turnView(dt) {
         // A damped spring: slow in, slow out, no overshoot, and a new target never jerks it.
         const lag = (2 * TURNMAX) / TURN,
@@ -3005,7 +3012,7 @@
           trailT += dt;
           if (trailT >= 1 / 60) {
             trailT = 0;
-            trail.push({ x: w.p.x, y: w.p.y });
+            trail.push({ x: w.p.x, y: w.p.y, boost: !!w.p.boostTo });
             if (trail.length > 22) trail.shift();
           }
         }
@@ -3056,8 +3063,8 @@
             rotTo += off - Math.max(-slack, Math.min(slack, off));
           }
           turnView(real);
-          // On a sign, the whole figure is eased into frame.
-          const framed = w.sign && on.con === w.sign;
+          // Hold the whole figure in frame through the guided leap as well.
+          const framed = w.sign && (on.con === w.sign || w.p.boostTo?.con === w.sign);
           if (framed) {
             frX = w.sign.cx;
             frY = w.sign.cy;
@@ -3072,8 +3079,10 @@
             bt = camRot * (1 - FARTURN);
           camX += mx;
           camY += my;
-          bgX += mx * Math.cos(bt) - my * Math.sin(bt);
-          bgY += mx * Math.sin(bt) + my * Math.cos(bt);
+          if (!RM) {
+            bgX += mx * Math.cos(bt) - my * Math.sin(bt);
+            bgY += mx * Math.sin(bt) + my * Math.cos(bt);
+          }
         }
       }
 
@@ -3086,7 +3095,7 @@
         // A replay works out the rules only: what is only seen is skipped.
         if (!ghosting) {
           time += dt;
-          shake *= Math.pow(0.002, dt);
+          if (recoil && time - recoil.start >= 0.22) recoil = null;
           banner = Math.max(0, banner - dt);
           freeT = Math.max(0, freeT - dt * 1.5);
           hueCur += (ZONES[w.zone][1] - hueCur) * Math.min(1, dt * 1.5);
@@ -3629,7 +3638,7 @@ void main(){
             Hh[i * 3 + 2] = h.r;
           });
         gl.uniform2f(u.uRes, glc.width, glc.height);
-        gl.uniform1f(u.uT, time % 3600);
+        gl.uniform1f(u.uT, RM ? 0 : time % 3600);
         gl.uniform1f(u.uS, S * GLS);
         gl.uniform1f(u.uOX, (W / 2 + shX) * GLS);
         gl.uniform1f(u.uCy, (H * 0.52 + shY) * GLS);
@@ -3713,11 +3722,16 @@ void main(){
 
       function draw() {
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
-        shX = RM ? 0 : rand(-shake, shake);
-        shY = RM ? 0 : rand(-shake, shake);
         const rc = Math.cos(camRot), rs = Math.sin(camRot);
+        shX = shY = 0;
+        if (recoil) {
+          const t = (time - recoil.start) / 0.22,
+            push = Math.cos(t * TAU) * (1 - t) ** 2 * S;
+          shX = (rc * recoil.x - rs * recoil.y) * push;
+          shY = (rs * recoil.x + rc * recoil.y) * push;
+        }
         const glOn = drawGL(rc, rs);
-        // Include the shake offset and the full radius of each halo in the clip.
+        // Include recoil and the full radius of each halo in the clip.
         const onScreen = (x, y, r) => {
           const dx = x - camX, dy = y - camY,
             px = W / 2 + shX + (dx * rc - dy * rs) * S,
@@ -3737,7 +3751,7 @@ void main(){
           for (const st of stars) {
             const y = (((st.y * H - bgY * S * 0.25 * st.z) % H) + H) % H;
             g.globalAlpha =
-              0.15 + 0.5 * st.z * (0.6 + 0.4 * Math.sin(time * 2 + st.x * 40));
+              0.15 + 0.5 * st.z * (RM ? 0.6 : 0.6 + 0.4 * Math.sin(time * 2 + st.x * 40));
             g.fillRect(st.x * W, y, 1.5 * st.z + 0.5, 1.5 * st.z + 0.5);
           }
         }
@@ -3845,6 +3859,7 @@ void main(){
           g.setLineDash([]);
         }
         g.globalAlpha = 1;
+        let gather = 0;
         for (const n of w.nodes) {
           if (!onScreen(n.x, n.y, glOn ? 120 : Math.max(120, 3.4 * n.r))) continue;
           const nextN =
@@ -3984,10 +3999,19 @@ void main(){
             g.globalAlpha = reach;
           }
           if (n === nextN && w.p.state === "play") {
-            const br = n.r + 10 + (RM ? 0 : Math.sin(time * 5) * 2),
-              sp = RM ? 0 : time * 0.8;
+            const sp = RM ? 0 : time * 0.8;
+            let br = n.r + 10 + (RM ? 0 : Math.sin(time * 5) * 2);
             g.save();
             if (boostSign() === n.con) {
+              // Draw the brackets inward as the moth turns towards this star.
+              // Only signTarget decides when the arrow and TAP appear.
+              if (!RM) {
+                const dx = n.x - w.p.x, dy = n.y - w.p.y,
+                  facing = w.p.dir * (dy * Math.cos(w.p.ang) - dx * Math.sin(w.p.ang)),
+                  wind = clamp01((facing / (far(dx, dy) || 1) - 0.45) / 0.5);
+                gather = Math.max(gather, wind);
+                br = n.r + 15 - 9 * wind;
+              }
               g.strokeStyle = "#ffe680";
               g.lineWidth = 3;
             }
@@ -4026,10 +4050,9 @@ void main(){
           g.restore();
         }
 
+        const target = w.p.state !== "dead" && signTarget();
         if (w.p.state !== "dead") {
-          const target = signTarget();
-          if (target) drawBoostAim(target);
-          else if (w.p.node) {
+          if (!target && w.p.node) {
             const path = aimPath(),
               m = path.length / 2;
             g.fillStyle = "#fff";
@@ -4051,52 +4074,28 @@ void main(){
                 : "#ffd23f";
           g.globalCompositeOperation = "lighter";
           g.lineCap = "round";
-          g.strokeStyle = hot;
           for (let i = 1; i < trail.length; i++) {
             const a = i / trail.length,
               q0 = trail[i - 1],
               q1 = trail[i];
             if (Math.abs(q1.x - q0.x) + Math.abs(q1.y - q0.y) > 60) continue;
+            g.strokeStyle = q1.boost ? "#ffae39" : hot;
             g.globalAlpha = a * a * 0.5;
-            g.lineWidth = 1 + (w.p.comet ? 14 : 7) * a;
+            g.lineWidth = 1 + (w.p.comet ? 14 : q1.boost ? 10 : 7) * a;
             g.beginPath();
             g.moveTo(q0.x, q0.y);
             g.lineTo(q1.x, q1.y);
             g.stroke();
+            if (q1.boost) {
+              g.strokeStyle = "#fff6ba";
+              g.globalAlpha = a * a;
+              g.lineWidth = 3 * a;
+              g.stroke();
+            }
           }
           g.globalCompositeOperation = "source-over";
           g.lineCap = "butt";
           g.globalAlpha = 1;
-          const head = w.p.node ? w.p.ang + w.p.dir * HPI : Math.atan2(w.p.vy, w.p.vx);
-          // A neon moth: the higher its tier, the brighter it burns. The shader adds its wide glow.
-          const tier = tierAt(w.p.pot.score, w.p.pot.bounceN),
-            col = w.p === mine() ? TIERS[tier] : mothCol(w.moths.indexOf(w.p));
-          drawMoth(
-            w.p.x,
-            w.p.y,
-            head,
-            mothPose(w.p),
-            col,
-            1.25,
-            col,
-            (4 + 2 * tier) * S,
-          );
-          g.globalAlpha = 1;
-        }
-        // The other moths in the sky.
-        for (const m of w.moths) {
-          if (m === w.p || m.state === "dead") continue;
-          const col = m === mine() ? TIERS[tierAt(m.pot.score, m.pot.bounceN)] : mothCol(w.moths.indexOf(m));
-          drawMoth(
-            m.x,
-            m.y,
-            m.node ? m.ang + m.dir * HPI : Math.atan2(m.vy, m.vx),
-            mothPose(m),
-            col,
-            1.25,
-            col,
-            8 * S,
-          );
         }
 
         drawPicks();
@@ -4186,7 +4185,7 @@ void main(){
           g.arc(0, 0, w.hz + 60, 0, TAU);
           g.fill();
           // Doppler beaming in 2D fallback: brighter arc on the approaching side.
-          const orbAng2d = time * 0.18;
+          const orbAng2d = RM ? 0 : time * 0.18;
           g.globalCompositeOperation = "lighter";
           for (let a = 0; a < 32; a++) {
             const th = (a / 32) * TAU;
@@ -4212,6 +4211,11 @@ void main(){
           g.globalAlpha = 1;
           g.restore();
         }
+        // Keep the silhouette and the timing cue clear of flares and score pops.
+        for (const m of w.moths)
+          if (m !== w.p && m.state !== "dead") drawPlayer(m);
+        if (target) drawBoostAim(target);
+        if (w.p.state !== "dead") drawPlayer(w.p, gather);
         g.restore();
         // The shader draws its own danger glow, and keeps the hole black.
         if (danger > 0 && !glOn) {
@@ -4313,7 +4317,7 @@ void main(){
       }
 
       // Pose around the hit point. Never ease the heading or delay a tap.
-      function mothPose(m) {
+      function mothPose(m, gather = 0) {
         if (RM) return wingBeat(0);
         if (m.node) {
           const pose = wingBeat(time * 17);
@@ -4324,6 +4328,10 @@ void main(){
           pose.hind += (1.08 - pose.hind) * catchWing;
           pose.length -= 0.16 * catchWing;
           pose.bank = m.dir * 0.11 * (1 - catchWing);
+          // Spread before a possible boost without masking the landing.
+          const ready = age * gather;
+          pose.fore += (1.06 - pose.fore) * ready;
+          pose.hind += (0.96 - pose.hind) * ready;
           return pose;
         }
         // Strike a streamlined pose on launch, then open into a quicker beat.
@@ -4334,6 +4342,13 @@ void main(){
         pose.hind *= 1 - 0.22 * pose.sweep;
         pose.length += 0.25 * pose.sweep;
         return pose;
+      }
+
+      function drawPlayer(m, gather = 0) {
+        const head = m.node ? m.ang + m.dir * HPI : Math.atan2(m.vy, m.vx),
+          tier = tierAt(m.pot.score, m.pot.bounceN),
+          col = m === mine() ? TIERS[tier] : mothCol(w.moths.indexOf(m));
+        drawMoth(m.x, m.y, head, mothPose(m, gather), col, 1.25, col, (m === w.p ? 4 + 2 * tier : 8) * S);
       }
 
       function drawMoth(x, y, rot, pose, col, sc, glow, blur = 16) {
@@ -4723,7 +4738,7 @@ void main(){
         g.globalAlpha = eOut(k);
         drawMoth(
           cx,
-          H * 0.22 - 78 * u + (RM ? 0 : Math.sin(time * 1.6) * 4 * u),
+          H * 0.22 - 91 * u + (RM ? 0 : Math.sin(time * 1.6) * 3 * u),
           -HPI,
           wingBeat(time * 5, 0.79, 0.21),
           "#fff3cf",
