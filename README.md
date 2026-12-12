@@ -8,7 +8,7 @@ Play free on [Fly](https://moth-lanterns.fly.dev/), [itch.io](https://ratimics.i
 
 ## How to play
 
-Tap, click or press space to leap from star to star.
+Tap, click or press space to launch straight into the global daily sky. Tap again to leap from star to star.
 
 - Land dead centre to grow your combo.
 - Fly close to the black hole and stars are worth two or three times as much.
@@ -43,7 +43,7 @@ When the shared score cannot cover the toll, the hole swallows that moth. Catch 
 
 ### Friends
 
-On Fly and itch.io, use **Friends** on the title screen to join or create an unranked room. You can also open `?world=name`. Live rooms appear first, followed by the others in level order. The coloured dots count stars eaten by the hole. The server saves those counts and levels in `worlds.json` and returns the counts in `/api/worlds` as `stats`.
+Open [a room link](https://moth-lanterns.fly.dev/?world=lanterns) with `?world=name` to join or create an unranked room. The **Friends** list appears inside these rooms. Press Escape to return to global play. Live rooms appear first, followed by the others in level order. The coloured dots count stars eaten by the hole. The server saves those counts and levels in `worlds.json` and returns the counts in `/api/worlds` as `stats`.
 
 Tap your room’s row to lock it. Share the four-digit PIN with friends. They can use the number pad or open `?world=name&pin=1234`. Only the player who set the PIN can unlock the room. The lock clears when that player leaves.
 
