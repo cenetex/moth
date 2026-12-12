@@ -189,6 +189,31 @@ function spiralAndDensity() {
   assert.strictEqual(run("w.hz = START_HZ + 156; ring()"), 9, "larger horizons get more targets");
 }
 
+// Drive the frame clock independently of physics on a high-refresh display.
+function frameWork() {
+  const ctx = game();
+  const run = (src) => vm.runInContext(src, ctx);
+  run(`
+    let paints = 0;
+    draw = () => paints++;
+    w.p.state = "play";
+    frame(0);
+    for (let i = 1; i <= 60; i++) frame(i * 1000 / 60);
+  `);
+  assert(run("w.stepN === 60 && paints === 61"), "60 Hz advances one step on every refresh");
+  run("for (let i = 1; i <= 120; i++) frame(1000 + i * 1000 / 120)");
+  assert(run("w.stepN === 120 && paints === 121"), "120 Hz skips only the duplicate draws");
+  run(`
+    const before = paints;
+    press(); frame(2002);
+    resize(); frame(2004);
+    w.freeze = 0.1; frame(2006);
+  `);
+  assert(run("paints === before + 3"), "input, resizing and a camera turn repaint between steps");
+  run('w.freeze = 0; w.p.state = "dead"; frame(2008); frame(2010)');
+  assert(run("paints === before + 5"), "results animation still draws on every frame");
+}
+
 function smallHoles() {
   const ctx = worldGame("?world=holes");
   const run = (src) => vm.runInContext(src, ctx);
@@ -392,6 +417,7 @@ const post = (port, body) =>
   smallHoles();
   spacing();
   spiralAndDensity();
+  frameWork();
 
   // A moth that catches an occupied star knocks the first moth off; a quick tap boosts it.
   const quick = bump(5), slow = bump(60);
@@ -440,6 +466,16 @@ const post = (port, body) =>
     run('w.p.pot.score = w.p.pot.peak = 12; die("test"); reset(); w.p.pot.score = w.p.pot.peak = 5; die("test")');
     assert.strictEqual(run('board.top.map(r => r.score).join()'), "12,5");
     assert.strictEqual(run('rivals.length'), 2);
+    run(`
+      for (let i = 1; i <= 12; i++) {
+        w.p.taps = [i]; w.p.pot.score = i * 10; saveOwnGhost();
+      }
+      serverGhosts = [{ name: "rival", taps: [70] }];
+      ghostCache.set(DAY + "70", { xy: [], sc: [] });
+      setRivals();
+    `);
+    assert(run("ghostCache.size === 6 && rivals.every(r => ghostCache.has(DAY + r.taps.join()))"),
+      "only the five best personal flights and current rivals stay cached");
   }
 
   // The hosted daily board has no Worlds socket. Post only a new best and recover from quota errors.
@@ -464,6 +500,28 @@ const post = (port, body) =>
     run('reset(); w.p.pot.score = w.p.pot.peak = 4; die("test")');
     assert.strictEqual(calls.length, 2);
     assert.strictEqual(run("board.top.length"), 2);
+  }
+
+  // A busy score worker should not lose a personal best or submit a later run.
+  {
+    const bodies = [];
+    const fetch = async (url, opts) => {
+      if (url.endsWith("/score")) {
+        bodies.push(opts.body);
+        if (bodies.length === 1) return { status: 503, json: async () => ({ error: "busy" }) };
+      }
+      return { status: 200, json: async () => ({ day, top: [], ghosts: [], total: bodies.length }) };
+    };
+    const ctx = game("", "", { fetch, setTimeout: (done) => setImmediate(done) }, "https://example.test");
+    await new Promise(setImmediate);
+    await vm.runInContext(`
+      w.p.taps = [10, 20]; w.p.pot.score = 8;
+      const pending = submitRun(); reset(); w.p.taps = [30]; pending;
+    `, ctx);
+    assert.strictEqual(bodies.length, 2);
+    assert.strictEqual(bodies[1], bodies[0]);
+    assert.deepStrictEqual(JSON.parse(bodies[1]).taps, [10, 20]);
+    assert.strictEqual(vm.runInContext("board.total", ctx), 2);
   }
 
   // Tap the post-flight tabs in a short embed. The hosted version plays for the
