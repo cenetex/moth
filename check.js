@@ -244,6 +244,61 @@ function smallHoles() {
   assert.strictEqual(run("a.state"), "dead", "a spent hole can swallow a moth");
 }
 
+// Fly into the middle of three stars, then orbit until a tap can take either end.
+function signBoosts() {
+  const ctx = game();
+  const run = (src) => vm.runInContext(src, ctx);
+  run(`
+    function enter(offset) {
+      reset();
+      w.nodes = []; w.holes = []; w.front = 3000;
+      const c = w.sign = { cx: 0, cy: -370, z: { name: "Line", o: [0, 1, 2] }, n: 3, lit: 0 };
+      c.pts = [-150, 0, 150].map((x, k) => mkNode(x, c.cy, 18, { con: c, k }));
+      Object.assign(w.p, { state: "play", node: null, x: offset, y: -342, vy: -300 });
+      step();
+    }
+    function until(test) {
+      for (let i = 0; i < 100 && !test(); i++) step();
+      if (!test()) throw Error("Did not reach " + test);
+    }
+    const ordinary = () => !w.p.node && !w.p.boostTo && Math.abs(far(w.p.vx, w.p.vy) - speed() * 2.5) < 0.01;
+    enter(12);
+    until(() => -dsin(w.p.ang) * w.p.dir > 0.99);
+    tap();
+  `);
+  assert(run("w.sign.lit === 1 && ordinary()"), "an off-centre entry earns no boost even when aligned");
+  run(`
+    enter(0);
+    const middle = copyWorld(w);
+    until(() => Math.abs(dsin(w.p.ang)) < 0.1);
+    tap();
+  `);
+  assert(run("ordinary()"), "a mistimed tap still leaps normally");
+  run("w = copyWorld(middle); until(() => signTarget()?.k === 0); bump()");
+  assert(run("ordinary()"), "an automatic launch cannot spend a boost");
+  run("w = copyWorld(middle); until(() => signTarget()?.k === 2); tap()");
+  assert(run("w.p.boostTo === w.sign.pts[2] && far(w.p.vx, w.p.vy) > speed() * 3"), "an aligned tap speeds toward the chosen end");
+  run(`
+    step();
+    const flight = copyWorld(w);
+    const finish = () => {
+      until(() => w.p.node);
+      until(() => signTarget()?.k === 0);
+      tap();
+      until(() => w.p.node);
+      return worldHash();
+    };
+    const live = finish();
+  `);
+  assert(run("w.p.node.k === 0 && w.sign.done && w.p.signMul === 2 && w.p.combo === 3 && !signTarget()"),
+    "a second timed tap crosses the lit star, finishes the sign once and ends the chain");
+  assert(run("flight.p.boostTo === flight.sign.pts[2] && !flight.p.boostTo.seen"), "the rewind snapshot owns its target");
+  run("w = flight; ghosting = true");
+  assert(run("finish() === live"), "replaying a boost in progress reaches the same star and score");
+  run("w = middle; until(() => signTarget()?.k === 0); tap(); lightSign(w.sign.pts[0]); step()");
+  assert(run("!w.p.boostTo"), "another moth lighting the destination cancels guidance");
+}
+
 // Moth 0 sits on a star; moth 1 catches the same star, which knocks moth 0 off. Moth 0 then
 // taps after wait steps. Returns whether it was knocked off, how much faster the tap made it,
 // and the same again from a copied world.
@@ -415,6 +470,7 @@ const post = (port, body) =>
   assert.strictEqual(JSON.stringify(ember()), "[true,true]", "a lit ember burns down and blows after the moth jumps off");
   assert.strictEqual(emberChain(false), emberChain(true), "a replay produces the same chain reaction");
   smallHoles();
+  signBoosts();
   spacing();
   spiralAndDensity();
   frameWork();
