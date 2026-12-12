@@ -440,19 +440,23 @@ const post = (port, body) =>
     assert(run('daily && !WORLD && w.p.state === "ready"'));
   }
 
-  // Pages with a server offer a picker. Enter and leave a world in place.
+  // The default title launches a global flight, even when live rooms are available.
   {
-    assert.strictEqual(vm.runInContext("PICK", worldGame()), true, "the web page offers worlds");
+    const web = worldGame();
+    assert(vm.runInContext('daily && !WORLD && !menuOn()', web));
+    assert(vm.runInContext('press(); w.p.state === "play" && daily && !WORLD', web));
     const c = worldGame("", { Blazium: { godotCall() {} } });
     const run = (src) => vm.runInContext(src, c);
-    assert.strictEqual(run("PICK"), true, "a Blazium page offers worlds");
+    assert(run("daily && !WORLD && !menuOn()"), "a hosted title also starts globally");
     assert.match(run("newWorldName()"), /^[a-z]+-[1-9][0-9]$/);
     run('enterWorld("Lan Terns!")');
     assert.strictEqual(run("WORLD + ',' + daily + ',' + net.phase"), "lanterns,false,open");
+    assert(run("menuOn()"), "Friends stays available in an unranked room");
     const sky = "JSON.stringify([w.ra, w.nodes.map((n) => [n.x, n.y, n.r])])";
     assert.strictEqual(run(sky), vm.runInContext(sky, worldGame("?world=lanterns")), "entering a world gives the same sky as opening it");
     run('enterWorld("")');
     assert.strictEqual(run("WORLD + ',' + daily + ',' + net.phase"), ",true,");
+    assert.strictEqual(run("menuOn()"), false, "leaving a room restores the global title");
   }
 
   // The list: a first tap on a world opens its row, a second flies in it; a locked one asks for its PIN.
@@ -463,14 +467,14 @@ const post = (port, body) =>
       set: () => true,
     });
     const canvas = { getContext: (k) => (/webgl/.test(k) ? null : pen), addEventListener() {}, focus() {} };
-    const c = worldGame("", { document: { getElementById: () => canvas, querySelector: () => ({ content: "/api" }) } });
+    const c = worldGame("?world=home", { document: { getElementById: () => canvas, querySelector: () => ({ content: "/api" }) } });
     const run = (src) => vm.runInContext(src, c);
     const rows = () => run('menu.rows = [{ name: "aa", here: 1, level: 3 }, { name: "bb", here: 0, level: 0, locked: true }]; menu.at = performance.now() + 1e9');
     rows();
     const tapRow = (name) => run(`menu.hits = []; drawMenu(1); (([x, y]) => menuAt(x + 5, y + 5))(menu.hits.find((h) => h[5] === ${JSON.stringify(name)}))`);
-    assert.strictEqual(run("menuSel()"), null, "nothing is open at first");
+    assert.strictEqual(run("menuSel()"), "home", "the linked room opens first");
     tapRow("aa");
-    assert.strictEqual(run("menuSel() + ',' + WORLD"), "aa,", "a first tap opens the row");
+    assert.strictEqual(run("menuSel() + ',' + WORLD"), "aa,home", "a first tap opens the row");
     tapRow("aa");
     assert.strictEqual(run("WORLD"), "aa", "a second tap flies in it");
     assert.strictEqual(run("menuSel()"), "aa", "your own world is open");
@@ -478,6 +482,8 @@ const post = (port, body) =>
     tapRow("bb");
     tapRow("bb");
     assert.strictEqual(run("WORLD + ',' + (pad && pad.name)"), "aa,bb", "a locked world asks for its PIN");
+    run('enterWorld("")');
+    assert(run('!menuOn() && !menu.hits.length && !pad'), "room controls cannot intercept the next global tap");
   }
 
   await new Promise((r) => server.listen(0, r));

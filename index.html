@@ -2083,7 +2083,6 @@
           net.agree = o.agree;
         }
       }
-      const PICK = !!API && typeof window !== "undefined";
       function newWorldName() {
         const r = new Uint8Array(2);
         try {
@@ -2094,9 +2093,7 @@
         }
         return ZODIAC[r[0] % ZODIAC.length].name.toLowerCase() + "-" + (10 + (r[1] % 90));
       }
-      // The title menu is for unranked rooms with friends. A tap picks a world and shows what its
-      // hole has eaten; a second tap flies in it. A world you are in can be locked; the server gives
-      // you a PIN to share.
+      // Only a direct room link opens Friends. The normal title goes straight to global play.
       const menu = { rows: null, at: -1e9, hits: [], sel: undefined, big: false, scroll: 0, max: 0, view: null, drag: null };
       const SEATS = 8;
       const KINDS = [
@@ -2110,9 +2107,9 @@
       ];
       // In a round the list shows only while you watch or your moth is down, so you can leave.
       const menuOn = () => {
-        if (!PICK || pad || ranked()) return false;
-        if (WORLD && net.phase !== "open") return (!mine() || mine().state === "dead") && (w.p.state !== "dead" || w.p.deadT > 0.45);
-        return w.p.state === "ready" || (WORLD && w.p.state === "dead" && w.p.deadT > 0.45);
+        if (!WORLD || ranked() || pad) return false;
+        if (net.phase !== "open") return (!mine() || mine().state === "dead") && (w.p.state !== "dead" || w.p.deadT > 0.45);
+        return w.p.state === "ready" || (w.p.state === "dead" && w.p.deadT > 0.45);
       };
       function menuLoad() {
         menu.at = performance.now();
@@ -2390,6 +2387,8 @@
         results.managed = start;
         results.worlds = start;
         pad = null;
+        menu.hits = [];
+        menu.view = menu.drag = null;
         menu.big = false;
         menu.scroll = 0;
         menu.sel = undefined;
@@ -2549,10 +2548,11 @@
         bz.want = world;
         try {
           bzClose();
+          if (!world) return;
           const t = await bzTicket("join");
           if (bz.want !== world || !t || !(await bzOpen(t))) return;
           await bzList();
-          if (!world || bz.want !== world) return;
+          if (bz.want !== world) return;
           const row = bz.lobbies.find((x) => x.name === bzLobbyName(world));
           if (row && +row.current_players >= +row.max_players) return;
           const t2 = await bzTicket(row ? "join" : "create", row ? String(row.id) : "");
