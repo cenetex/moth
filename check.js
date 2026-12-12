@@ -34,6 +34,7 @@ function game(search = "", api = "", extra = {}, board = "") {
     innerHeight: 640,
     location: { search, href: "http://127.0.0.1/" + search },
     performance,
+    AbortSignal,
     WebSocket,
     sessionStorage: storage,
     localStorage: storage,
