@@ -1363,7 +1363,7 @@
             q[0],
             q[1],
             Math.atan2(q[1] - o[1], q[0] - o[0]),
-            RM ? 0.8 : 0.35 + 0.6 * Math.abs(Math.sin(time * 10 + li * 2)),
+            wingBeat(time * 18 + li * 2),
             gh.col,
             0.75,
           );
@@ -4066,13 +4066,8 @@ void main(){
           }
           g.globalCompositeOperation = "source-over";
           g.lineCap = "butt";
-          g.globalAlpha = w.p.node ? 1 : 1;
-          const head = w.p.node ? w.p.ang + w.p.dir * HPI : Math.atan2(w.p.vy, w.p.vx),
-            flap = RM
-              ? 0.8
-              : w.p.node
-                ? 0.35 + 0.65 * Math.abs(Math.sin(time * 9))
-                : 0.45 + 0.4 * Math.abs(Math.sin(time * 22));
+          g.globalAlpha = 1;
+          const head = w.p.node ? w.p.ang + w.p.dir * HPI : Math.atan2(w.p.vy, w.p.vx);
           // A neon moth: the higher its tier, the brighter it burns. The shader adds its wide glow.
           const tier = tierAt(w.p.pot.score, w.p.pot.bounceN),
             col = w.p === mine() ? TIERS[tier] : mothCol(w.moths.indexOf(w.p));
@@ -4080,9 +4075,9 @@ void main(){
             w.p.x,
             w.p.y,
             head,
-            flap,
+            mothPose(w.p),
             col,
-            1.25 * (w.p.node ? 1 + Math.min(1, w.p.node.pulse) * 0.2 : 1),
+            1.25,
             col,
             (4 + 2 * tier) * S,
           );
@@ -4096,7 +4091,7 @@ void main(){
             m.x,
             m.y,
             m.node ? m.ang + m.dir * HPI : Math.atan2(m.vy, m.vx),
-            RM ? 0.8 : 0.45 + 0.4 * Math.abs(Math.sin(time * 11 + 2)),
+            mothPose(m),
             col,
             1.25,
             col,
@@ -4311,43 +4306,77 @@ void main(){
           g.stroke();
         }
       }
-      // The moth, all one colour: nose along +x, wings folded by flap (0 shut, 1 open).
-      // Each pass of glow is drawn over the last, so more passes burn brighter.
-      function drawMoth(x, y, rot, flap, col, sc, glow, blur = 16, passes = 1) {
+      // The hindwings follow the leading pair a fraction of a beat later.
+      function wingBeat(phase, span = 0.73, arc = 0.27) {
+        const spread = (t) => RM ? 0.88 : span + arc * Math.sin(t);
+        return { fore: spread(phase), hind: spread(phase - 0.8), sweep: 0, length: 1, bank: 0 };
+      }
+
+      // Pose around the hit point. Never ease the heading or delay a tap.
+      function mothPose(m) {
+        if (RM) return wingBeat(0);
+        if (m.node) {
+          const pose = wingBeat(time * 17);
+          // Catch with wide wings, spring back, then settle into the orbit.
+          const age = clamp01(((w.stepN - m.landAt - 1) * STEP) / 0.26),
+            catchWing = Math.cos(age * TAU) * (1 - age) ** 2;
+          pose.fore += (1.18 - pose.fore) * catchWing;
+          pose.hind += (1.08 - pose.hind) * catchWing;
+          pose.length -= 0.16 * catchWing;
+          pose.bank = m.dir * 0.11 * (1 - catchWing);
+          return pose;
+        }
+        // Strike a streamlined pose on launch, then open into a quicker beat.
+        const rush = (1 - clamp01(m.fly / 0.2)) ** 2,
+          pose = wingBeat(m.fly * 34 - HPI, 0.7, 0.24);
+        pose.sweep = m.boostTo ? 0.68 + 0.32 * rush : 0.14 + 0.62 * rush;
+        pose.fore *= 1 - 0.34 * pose.sweep;
+        pose.hind *= 1 - 0.22 * pose.sweep;
+        pose.length += 0.25 * pose.sweep;
+        return pose;
+      }
+
+      function drawMoth(x, y, rot, pose, col, sc, glow, blur = 16) {
         g.save();
         g.translate(x, y);
         g.rotate(rot);
         g.scale(sc, sc);
-        g.fillStyle = g.strokeStyle = col;
-        g.lineWidth = 0.8;
-        for (let i = 0; i < passes; i++) {
-          if (glow) {
-            g.shadowColor = glow;
-            g.shadowBlur = blur;
-          }
-          for (const sd of [-flap, flap]) {
-            g.beginPath();
-            g.moveTo(2, 0);
-            g.bezierCurveTo(9, sd * 4, 7, sd * 15, -3, sd * 13);
-            g.bezierCurveTo(-6, sd * 9, -3, sd * 3, 0, 0);
-            g.fill();
-            g.beginPath();
-            g.moveTo(-1, 0);
-            g.bezierCurveTo(-3, sd * 5, -10, sd * 10, -11, sd * 5);
-            g.bezierCurveTo(-11, sd * 2, -5, sd, -1, 0);
-            g.fill();
-          }
-          g.beginPath();
-          g.moveTo(4, 0);
-          g.quadraticCurveTo(8, -2, 10, -5);
-          g.moveTo(4, 0);
-          g.quadraticCurveTo(8, 2, 10, 5);
-          g.stroke();
-          g.beginPath();
-          g.ellipse(-1, 0, 6, 1.8, 0, 0, TAU);
-          g.fill();
+        const { fore, hind, sweep, length, bank } = pose;
+        g.fillStyle = col;
+        g.strokeStyle = "rgba(28,8,48,.7)";
+        g.lineWidth = 1;
+        g.lineJoin = "round";
+        g.beginPath();
+        for (const side of [-1, 1]) {
+          const f = side * fore * (1 - side * bank),
+            h = side * hind * (1 - side * bank),
+            tip = -2 - 7 * sweep - 2 * (1 - fore);
+          g.moveTo(3, 0);
+          g.bezierCurveTo(9, f * 5, tip + 8, f * 13, tip, f * 13);
+          g.bezierCurveTo(tip - 2, f * 9, -3, f * 3, 0, 0);
+          g.moveTo(0, 0);
+          g.bezierCurveTo(-4, h * 6, -10 * length, h * 10, -11 * length, h * 5);
+          g.bezierCurveTo(-11 * length, h * 2, -5, h, 0, 0);
         }
+        g.stroke();
+        if (glow) {
+          g.shadowColor = glow;
+          g.shadowBlur = blur;
+        }
+        g.fill();
         g.shadowBlur = 0;
+        g.beginPath();
+        g.ellipse(-length, 0, 6 * length, 1.8, 0, 0, TAU);
+        g.stroke();
+        g.fill();
+        g.strokeStyle = col;
+        g.beginPath();
+        const feeler = 5 - 2 * sweep;
+        g.moveTo(4 * length, 0);
+        g.quadraticCurveTo(8 * length, -1, 10 * length, -feeler);
+        g.moveTo(4 * length, 0);
+        g.quadraticCurveTo(8 * length, 1, 10 * length, feeler);
+        g.stroke();
         g.restore();
       }
       // Right-hand track: your score climbing to today's best and the rivals' scores.
@@ -4696,7 +4725,7 @@ void main(){
           cx,
           H * 0.22 - 78 * u + (RM ? 0 : Math.sin(time * 1.6) * 4 * u),
           -HPI,
-          RM ? 0.9 : 0.55 + 0.45 * Math.abs(Math.sin(time * 3)),
+          wingBeat(time * 5, 0.79, 0.21),
           "#fff3cf",
           2.6 * u,
           "#ffb02e",
