@@ -54,9 +54,6 @@ function worldGame(search = "", extra = {}) {
   return game(search, "/api", { fetch: () => new Promise(() => {}), WebSocket: undefined, ...extra });
 }
 
-// Moth 0 sits on a star; moth 1 catches the same star, which knocks moth 0 off. Moth 0 then
-// taps after wait steps. Returns whether it was knocked off, how much faster the tap made it,
-// and the same again from a copied world.
 function ember() {
   return vm.runInContext(
     `(function () {
@@ -76,6 +73,68 @@ function ember() {
   );
 }
 
+// Leave an unlit ember at the horizon and two more a single blast apart.
+function emberChain(replay) {
+  const ctx = worldGame("?world=chain");
+  const run = (src) => vm.runInContext(src, ctx);
+  run(`
+    net.n = 2; net.r = 1; reset();
+    ghosting = ${replay};
+    w.nodes = [w.p.node];
+    const spark = (x) => mkNode(x, 0, 20, { type: "fade" });
+    const source = spark(w.hz + 1), next = spark(175), thirdEmber = spark(305),
+      distant = spark(525), plain = mkNode(185, 50, 20);
+    step();
+  `);
+  assert(run("source.eaten && source.gone && !w.nodes.includes(source)"), "the horizon detonates and eats the unlit ember");
+  assert(run("next.burn && !next.gone && !thirdEmber.burn"), "the blast lights only the first neighbor");
+  run("const copy = copyWorld(w); for (let i = 0; i < 16; i++) step()");
+  assert(run("next.gone && thirdEmber.burn && !thirdEmber.gone"), "an ember lights the next wave after a short fuse");
+  assert(run("copy.nodes.find(n => n.i === next.i).fade === 0.3"), "a rewind snapshot retains its fuse");
+  run(`
+    // Both moths can be sharing an ember after a revive.
+    for (const m of w.moths) m.node = thirdEmber;
+    for (let i = 0; i < 16; i++) step();
+  `);
+  assert(run("thirdEmber.gone && w.moths.every(m => !m.node && m.from === thirdEmber)"), "both riders are launched");
+  assert(run("!plain.burn && !distant.burn && !w.p.pot.score"), "no unrelated stars ignite or award points");
+  assert.strictEqual(run("novas.length"), replay ? 0 : 3, "one flash per ember, none on replay");
+  return run("worldHash()");
+}
+
+function smallHoles() {
+  const ctx = worldGame("?world=holes");
+  const run = (src) => vm.runInContext(src, ctx);
+  run(`
+    net.n = 2; net.r = 1; reset();
+    const [a, b] = w.moths, pot = a.pot;
+    w.nodes = [];
+    w.holes = [{x: 300, y: 0, r: 15, free: true}, {x: -300, y: 0, r: 15, free: true}];
+    const hit = (m, h) => {
+      w.p = m; m.node = null; m.x = h.x; m.y = h.y;
+      m.vx = -Math.sign(h.x) * 200; m.vy = 0; m.signMul = 3;
+      flyMoth(STEP, STEP, false);
+    };
+    const snapshot = copyWorld(w);
+    hit(a, w.holes[0]);
+  `);
+  assert(run('a.state === "play" && a.x > 315 && a.signMul === 3 && !pot.bounceN'), "a free bounce at zero clears the rim");
+  assert(run("!w.holes[0].free && snapshot.holes[0].free"), "spending the bounce leaves snapshots intact");
+  run("act()");
+  assert(run("a.sprung && a.vx === 270"), "a timed tap boosts a free bounce");
+  run("pot.free = 1; hit(b, w.holes[1])");
+  assert(run("pot.free === 1 && !pot.bounceN && b.signMul === 3"), "each distinct hole pays before the shared bank");
+  run("hit(b, w.holes[0])");
+  assert(run("!pot.free && !pot.bounceN && b.signMul === 3"), "a second moth uses the bank on a spent hole");
+  run("pot.score = pot.peak = 1; hit(a, w.holes[0])");
+  assert(run("!pot.score && pot.bounceN === 1 && a.signMul === 1"), "the first paid bounce still costs one");
+  run("hit(a, w.holes[1])");
+  assert.strictEqual(run("a.state"), "dead", "a spent hole can swallow a moth");
+}
+
+// Moth 0 sits on a star; moth 1 catches the same star, which knocks moth 0 off. Moth 0 then
+// taps after wait steps. Returns whether it was knocked off, how much faster the tap made it,
+// and the same again from a copied world.
 function bump(wait) {
   return vm.runInContext(
     `(function (day, wait) {
@@ -241,8 +300,11 @@ const post = (port, body) =>
   // A ghost recorded in flight must match the same run worked out from its taps.
   assert.strictEqual(good.ghost, good.rebuilt, "ghosts must match");
 
-  // A moth that catches an occupied star knocks the first moth off; a quick tap boosts it.
   assert.strictEqual(JSON.stringify(ember()), "[true,true]", "a lit ember burns down and blows after the moth jumps off");
+  assert.strictEqual(emberChain(false), emberChain(true), "a replay produces the same chain reaction");
+  smallHoles();
+
+  // A moth that catches an occupied star knocks the first moth off; a quick tap boosts it.
   const quick = bump(5), slow = bump(60);
   for (const r of [quick, slow])
     assert.strictEqual(JSON.stringify(r[0]), JSON.stringify(r[1]), "a copied world must bump the same way");
