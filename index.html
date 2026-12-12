@@ -103,9 +103,15 @@
         return y < 0 ? -r : r;
       }
       const NOTES = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+      // Full service for Worlds, or just the daily board on Blazium.
+      const API = (
+        (document.querySelector('meta[name="moth:api"]') || {}).content || ""
+      ).replace(/\/$/, "");
+      const BOARD = API || (document.querySelector('meta[name="moth:board"]') || {}).content || "";
       // ?world=name: a shared sky. Every moth in that world at the same time flies in it.
       // World runs are not scored on the board.
       let WORLD = (() => {
+        if (!API) return "";
         const m = typeof location !== "undefined" && /[?&]world=([^&#]*)/.exec(location.search);
         if (!m) return "";
         let n = m[1];
@@ -234,10 +240,6 @@
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
       }
       let CATCH = 20;
-      // Daily board. Off unless the page names a score server in its moth:api meta tag.
-      const API = (
-        (document.querySelector('meta[name="moth:api"]') || {}).content || ""
-      ).replace(/\/$/, "");
       let pid = store("moth.pid");
       if (!pid) {
         const A =
@@ -255,6 +257,7 @@
         boardMsg = "",
         myName = store("moth.name") || "";
       function gotBoard(b) {
+        if (!b || !Array.isArray(b.top) || b.day !== DAY) throw new Error("Invalid board");
         board = b;
         serverGhosts = Array.isArray(b.ghosts) ? b.ghosts : [];
         if (b.name) {
@@ -264,24 +267,30 @@
         setRivals();
         if (w.p.state === "ready") reset();
       }
+      function localBoard() {
+        const top = ownGhosts().map((run, i) => ({ name: i ? "Run " + (i + 1) : "Your best", score: run.score }));
+        board = { local: true, top, total: top.length, rank: 0 };
+      }
       function loadBoard() {
         board = null;
         boardMsg = "";
-        if (!API || !daily) return;
-        fetch(API + "/board?day=" + DAY + "&v=" + SIM)
+        if (!daily) return;
+        if (!BOARD) return localBoard();
+        fetch(BOARD + "/board?day=" + DAY + "&v=" + SIM)
           .then((r) => r.json())
-          .then(gotBoard)
-          .catch(() => {});
+          .then((b) => { if (daily && !board) gotBoard(b); })
+          .catch(() => { if (daily && !board) localBoard(); });
       }
       function submitRun() {
-        if (!API || !daily || !w.p.pot.score) return;
-        fetch(API + "/score", {
+        if (!BOARD || !daily || !w.p.pot.score) return;
+        fetch(BOARD + "/score", {
           method: "POST",
-          headers: { "content-type": "text/plain" },
+          headers: { "content-type": API ? "text/plain" : "application/json" },
           body: JSON.stringify({ day: DAY, id: pid, taps: w.p.taps, v: SIM }),
         })
           .then((r) => r.json())
           .then((b) => {
+            if (!daily) return;
             if (b.error === "version") {
               boardMsg = "New version out: reload to post scores";
               return;
@@ -291,6 +300,8 @@
             boardMsg = "";
           })
           .catch(() => {
+            if (!daily) return;
+            localBoard();
             boardMsg = "Board not reachable";
           });
       }
@@ -1681,7 +1692,8 @@
         beep(110, 0.5, "sawtooth", 0.12);
         if (ghosting || WORLD) return;
         if (w.p.pot.score > bestEver) store("moth.bestEver", (bestEver = w.p.pot.score));
-        if (w.p.pot.score > best) {
+        const improved = w.p.pot.score > best;
+        if (improved) {
           best = w.p.pot.score;
           bestHops = w.p.hops;
           const k = keys();
@@ -1689,7 +1701,9 @@
           store(k[1], w.p.hops);
         }
         saveOwnGhost();
-        submitRun();
+        if (!BOARD || board?.local) localBoard();
+        // Save Blazium's hourly HTTP allowance for new personal bests.
+        if (API || improved) submitRun();
       }
 
       function sound() {
@@ -1966,7 +1980,7 @@
           net.agree = o.agree;
         }
       }
-      const PICK = typeof window !== "undefined";
+      const PICK = !!API && typeof window !== "undefined";
       function newWorldName() {
         const r = new Uint8Array(2);
         try {
@@ -4250,7 +4264,7 @@ void main(){
       }
       // The daily board as a panel. Returns the y of its bottom edge.
       function drawBoardPanel(cx, top, u, rows, t) {
-        if (!API || !daily || !board || !board.top.length) return top;
+        if (!daily || !board || !board.top.length) return top;
         const list = board.top.slice(0, rows),
           pinned = board.rank > list.length,
           w = Math.min(W * 0.86, 300 * u),
@@ -4269,7 +4283,7 @@ void main(){
           "rgba(255,210,63,.25)",
         );
         spaced("0.12em");
-        text("TODAY", x + 16 * u, top + 23 * u, 11 * u, "#ffd23f", 700, "left");
+        text(board.local ? "YOUR TOP 5 TODAY" : "TODAY", x + 16 * u, top + 23 * u, 11 * u, "#ffd23f", 700, "left");
         spaced("0px");
         text(
           board.total + (board.total === 1 ? " flight" : " flights"),
@@ -4320,7 +4334,7 @@ void main(){
             i + 1,
             r.name,
             r.score,
-            r.name === myName,
+            board.local ? i === 0 : r.name === myName,
             medal[i] || "rgba(255,255,255,.55)",
           ),
         );
