@@ -370,6 +370,25 @@
         if (!BOARD || !daily || !w.p.pot.score) return;
         return requestBoard(w.p.taps, w.p.pot.score);
       }
+      async function postBoard(route, body) {
+        const send = () => fetch(BOARD + "/" + route, {
+          method: "POST",
+          headers: { "content-type": API ? "text/plain" : "application/json" },
+          body,
+          signal: API ? undefined : AbortSignal.timeout?.(route === "score" ? 30000 : 12000),
+        });
+        const response = await send();
+        // Direct Fly games send every score. Finish retrying a busy replay
+        // even when a newer, lower flight has taken over the results screen.
+        if (API && route === "score" && response.status === 503) {
+          const wait = retryDelay(response);
+          if (wait <= 120000) {
+            await new Promise((done) => setTimeout(done, wait));
+            return send();
+          }
+        }
+        return response;
+      }
       async function requestBoard(taps, score) {
         const route = taps ? "score" : "board", request = ++boardRequest, day = DAY;
         const body = JSON.stringify({ day, id: pid, v: SIM, taps });
@@ -389,12 +408,7 @@
           }
           let response;
           try {
-            response = await fetch(BOARD + "/" + route, {
-              method: "POST",
-              headers: { "content-type": API ? "text/plain" : "application/json" },
-              body,
-              signal: API ? undefined : AbortSignal.timeout(taps ? 30000 : 12000),
-            });
+            response = await postBoard(route, body);
             if (!current()) return;
             if (response.status === 429 || response.status >= 500) throw new Error("Busy");
             const b = await response.json();
@@ -418,14 +432,13 @@
               boardMsg = "Flight not verified";
               return;
             }
-            const retry = API ? response?.status === 503 :
-              !response || response.status === 429 || response.status >= 500;
+            const retry = !API && (!response || response.status === 429 || response.status >= 500);
             if (retry) {
               wait = retryDelay(response);
-              if (!API) store(retryKey, Date.now() + wait);
+              store(retryKey, Date.now() + wait);
             }
             if (attempt || !retry) {
-              boardMsg = taps && !API && retry ? "Best saved · retry on reload" : "Board unavailable · local flights";
+              boardMsg = taps && retry ? "Best saved · retry on reload" : "Board unavailable · local flights";
               return;
             }
           }

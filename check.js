@@ -620,6 +620,28 @@ const post = (port, body) =>
     assert.strictEqual(vm.runInContext("board.total", ctx), 2);
   }
 
+  // Fly sends even a lower score from a later flight. Do not let it cancel
+  // the retry of a better flight or let an old reply overwrite newer standings.
+  {
+    const timers = [], calls = [];
+    const fetch = async (url, opts) => {
+      if (url.endsWith("/score")) {
+        calls.push(JSON.parse(opts.body).taps);
+        if (calls.length === 1) return { status: 503 };
+      }
+      return { status: 200, json: async () => ({ day, top: [], total: calls.length }) };
+    };
+    const c = game("", "/api", { fetch, setTimeout: (done) => timers.push(done) });
+    await new Promise(setImmediate);
+    vm.runInContext('w.p.taps = [4]; w.p.pot.score = 20; submitRun()', c);
+    await new Promise(setImmediate);
+    await vm.runInContext('w.p.taps = [8]; w.p.pot.score = 4; submitRun()', c);
+    timers.shift()();
+    await new Promise(setImmediate);
+    assert.deepStrictEqual(calls, [[4], [8], [4]]);
+    assert.strictEqual(vm.runInContext("board.total", c), 2);
+  }
+
   // Blazium may send an HTML gateway error instead of a Scripted API reply.
   // Show local flights immediately, wait for Retry-After, and ignore late reads.
   {
