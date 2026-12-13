@@ -6,7 +6,7 @@ These rooms are separate from Fly and itch.io. Live Blazium flights are **unrank
 
 ## Enable live play
 
-A version tag publishes the score routes, uploads the browser build and enables the Scripted lobby. These manual commands also work for a lobby-only rollout.
+A version tag publishes the score routes, uploads the browser build and publishes the Scripted lobby pack. The project owner must switch the lobby to Scripted in the dashboard. Deploy keys cannot enable it (Blazium error 4033). Running the Blazium workflow manually on main reads settings and aggregate counters without publishing. These manual commands also work for a lobby-only rollout.
 
 1. Include the Worlds client with `window.mothLive` support and build the web pack with `npm run blazium`. The build inlines `live.js` and leaves the SDK to the browser host.
 2. Use the [Blazium CLI](https://docs.blazium.games/docs/cli/reference/lobby) with the game's deploy key. From the repository root, check the current settings and publish only the lobby directory.
@@ -14,13 +14,12 @@ A version tag publishes the score routes, uploads the browser build and enables 
    ```sh
    chauffeur lobby status
    chauffeur lobby publish --dir blazium/lobby --type scripted
-   chauffeur lobby set --enabled true --type scripted
    chauffeur lobby status
    ```
 
-3. Check the active pack checksum and select the matching web build in the browser player. Reload the game in a new play session. The SDK should report `lobby.config` with `enabled: true` and `type: "scripted"`. Leave TURN off.
+3. Enable Scripted mode in the owner dashboard. Check the active pack checksum and select the matching web build in the browser player. Reload the game in a new play session. The SDK should report `lobby.config` with `enabled: true` and `type: "scripted"`. Leave TURN off.
 4. Use two licensed accounts in separate browsers. Enter the same World, one after the other. Confirm that both show two moths, taps reach both screens, and the later arrival starts in a cocoon. Close the first tab. Check that the other moth keeps flying and the vacant slot can be reused. Check a guest session separately.
-5. To restore Moth's previous Relay configuration, run `chauffeur lobby set --enabled true --type relay --ice false` and reload the browser player.
+5. To restore Moth's previous Relay configuration, select Relay with TURN off in the dashboard and reload the browser player.
 
 ## Protocol
 

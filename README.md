@@ -83,7 +83,7 @@ Keep the server and both browser packs on the same simulation version. Run `npm 
 
 1. Run `fly deploy` for the game and score server.
 2. Update the itch.io browser pack with the same game and the Fly API address.
-3. Push a version tag such as `v1.0.20`. GitHub checks the game, publishes the Blazium routes `/board`, `/score` and `/seat` from `blazium/sapi`, uploads the browser pack, then publishes and enables the Scripted lobby. Enable Scripted API with anonymous calls. Promote the pack to Stable and select it in the browser player.
+3. Push a version tag such as `v1.0.20`. GitHub checks the game, publishes the Blazium routes `/board`, `/score` and `/seat` from `blazium/sapi`, uploads the browser pack, then publishes the Scripted lobby pack. In the owner dashboard, enable Scripted API with anonymous calls and set the [lobby mode](blazium/LOBBIES.md) to Scripted. Promote the pack to Stable and select it in the browser player.
 
 Blazium submits daily personal bests and completed single-player World flights for verification. If the score service is unavailable, the Moth tab shows local flights. With browser storage available, reloading retries today’s unverified solo best.
 
