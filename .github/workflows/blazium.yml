@@ -1,5 +1,6 @@
 name: Blazium
 on:
+  workflow_dispatch:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 permissions:
@@ -7,6 +8,7 @@ permissions:
 concurrency: blazium
 jobs:
   upload:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -36,19 +38,44 @@ jobs:
           sed -i -e "s/^  version: .*/  version: $version/" -e "s/^  title: .*/  title: \"Moth $version\"/" -e "/^  description: /d" addfiles.yml
           cat addfiles.yml
           npx --yes @blazium-games/cli@0.1.36 addfiles --asset addfiles.yml
-      - name: Publish and enable the live World lobby
+      - name: Publish the Scripted lobby pack
         env:
           BLAZIUM_ACCESS_TOKEN: ${{ secrets.BLAZIUM_ACCESS_TOKEN }}
           BLAZIUM_SECRET_KEY: ${{ secrets.BLAZIUM_SECRET_KEY }}
         run: |
           npx --yes @blazium-games/cli@0.1.36 lobby publish --dir blazium/lobby --type scripted
-          npx --yes @blazium-games/cli@0.1.36 lobby set --enabled true --type scripted
-          npx --yes @blazium-games/cli@0.1.36 lobby status
-      - name: Inspect Scripted API request totals
-        continue-on-error: true
+          echo "Confirm Scripted mode and pin this browser build in the owner dashboard." >> "$GITHUB_STEP_SUMMARY"
+
+  # A manual run only reads platform status. It never republishes a build.
+  status:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check lobby settings and aggregate score service counters
+        shell: bash
         env:
           BLAZIUM_ACCESS_TOKEN: ${{ secrets.BLAZIUM_ACCESS_TOKEN }}
           BLAZIUM_SECRET_KEY: ${{ secrets.BLAZIUM_SECRET_KEY }}
         run: |
-          npx --yes @blazium-games/cli@0.1.36 sapi analytics --json |
-            jq '[.. | objects | with_entries(select((.key | test("^(total_)?(calls|requests|errors|refusals|outbound_calls|timeouts|failures|rate_limited|successes)$")) and (.value | type == "number"))) | select(length > 0)] | .[:5]'
+          failed=0
+          inspect() {
+            echo "Checking $1 $2"
+            npx --yes @blazium-games/cli@0.1.36 "$1" "$2" --json |
+              jq '[.. | objects | with_entries(select(
+                (.key | test("^(total_)?(enabled|anonymous|anonymous_enabled|allow_anonymous|active|calls|requests|errors|refusals|outbound_calls|timeouts|failures|rate_limited|successes|outbound_per_hour|outbound_used|over_plan_limit|used|limit|status_code|count|error_code|p95_ms|max_players)$")) and
+                (.value | type == "number" or type == "boolean")
+                or (.key | test("^(lobby_type|type|mode|channel|plan)$")) and
+                   (.value | tostring | test("^(scripted|relay|stable|free|premium|business)$"))
+                or (.key | test("^(checksum|pack_hash|pack_sha256|sha256)$")) and
+                   (.value | tostring | test("^[a-f0-9]{64}$"))
+              )) | select(length > 0)] | .[:12]' || failed=1
+          }
+          inspect lobby status
+          inspect sapi status
+          inspect sapi usage
+          inspect sapi analytics
+          exit "$failed"
