@@ -721,8 +721,7 @@ const post = (port, body) =>
     assert.deepStrictEqual(calls, [host + "/board", host + "/score", host + "/board"]);
   }
 
-  // Tap the post-flight tabs in a short embed. The hosted version plays for the
-  // assigned World without opening a socket, and can leave even if the lease expires.
+  // The short embed can browse ten independent records, switch skies and return to solo.
   {
     const calls = [], ink = [];
     const pen = new Proxy(function () {}, {
@@ -736,8 +735,9 @@ const post = (port, body) =>
     const canvas = { getContext: (k) => (/webgl/.test(k) ? null : pen), addEventListener() {}, focus() {} };
     const host = "https://sapi.blazium.online/v1/test";
     const moths = { rank: 8, total: 9, best: 24, top: Array.from({ length: 5 }, (_, i) => ({ name: "Pilot " + i, score: 50 - i })) };
-    const seat = { name: "sky-006", rank: 6, level: 12, slot: 4, until: Date.now() + 86400000,
-      top: Array.from({ length: 5 }, (_, i) => ({ name: "sky-00" + (i + 1), level: 60 - i })), moths };
+    const seat = { name: "sky-006", rank: 6, level: 12, capacity: 8,
+      worlds: [{ name: "sky-006", here: 1 }, { name: "sky-007", here: 0 }],
+      top: Array.from({ length: 10 }, (_, i) => ({ name: "Moth " + i, score: 60 - i })), moths };
     const c = game("", "", {
       document: { getElementById: () => canvas, querySelector: (q) => /moth:board/.test(q) ? { content: host } : null },
       innerWidth: 536, innerHeight: 301,
@@ -746,8 +746,8 @@ const post = (port, body) =>
         assert.strictEqual(url, host + "/seat");
         const body = JSON.parse(options.body);
         calls.push(body);
-        if (body.taps) return { ok: false, status: 403, json: async () => ({ error: "seat expired" }) };
-        return { ok: true, status: 200, json: async () => seat };
+        assert.strictEqual(body.worldSim, 1);
+        return { ok: true, status: 200, json: async () => ({ ...seat, name: body.name || seat.name }) };
       },
     });
     const run = (src) => vm.runInContext(src, c);
@@ -764,23 +764,69 @@ const post = (port, body) =>
     choose("Worlds");
     await new Promise(setImmediate);
     render();
-    assert.deepStrictEqual(ink.filter((s) => s.startsWith("SKY-")), ["SKY-001", "SKY-002", "SKY-003", "SKY-004"]);
-    assert(ink.some((s) => s.includes("#6") && s.includes("SKY-006")));
+    assert(ink.includes("SKY-006") && ink.some((s) => s.includes("You #6")));
+    assert.strictEqual(ink.filter((s) => s.startsWith("Moth ")).length, 10);
     choose("Moth");
     choose("Worlds");
-    assert.strictEqual(calls.length, 1, "one seat request across tab changes");
-    run("press()");
-    assert(run('WORLD === "sky-006" && w.p.state === "play" && ranked()'));
-    run('press(); step(); die("test"); w.p.deadT = 1');
+    assert.strictEqual(calls.length, 1, "browsing the board is cached");
+    choose("Next");
     await new Promise(setImmediate);
-    assert.deepStrictEqual(calls[1].taps, [0]);
-    assert.strictEqual(calls[1].name, seat.name);
-    assert(run("!ownsSeat() && ranked()"), "expiry keeps results usable");
     render();
-    assert(ink.includes("Seat expired · Tap Worlds"));
+    assert(ink.includes("SKY-007"));
+    run("press()");
+    assert(run('WORLD === "sky-007" && mine().state === "cocoon" && ranked()'));
+    run('for (let i=0; i<165; i++) step(); press(); while(!mine().departed && w.stepN<2400) step()');
+    assert(run("mine().departed && mine().record > 0"));
+    run("leaveSky()");
+    await new Promise(setImmediate);
+    assert.deepStrictEqual(calls[2].taps, [165]);
+    assert.strictEqual(calls[2].name, "sky-007");
+    assert(run('!ranked() && !WORLD && results.worlds && w.p.state === "dead"'));
+    render();
     choose("Moth");
     run("press()");
     assert(run('daily && !WORLD && w.p.state === "ready"'));
+  }
+
+  // A landing can hatch the cocoon early. An active death uses the same
+  // catchable star, keeps its record and resets only that moth's score.
+  {
+    const c = worldGame();
+    const run = (s) => vm.runInContext(s, c);
+    run(`WORLD = "sky-001"; daily = false; results.managed = true;
+      net.n = 8; net.r = 1; reset(); changePlayer(0,"join");
+      while (mine().state === "cocoon" && w.stepN < 200) netStep();
+      changePlayer(1,"join");`);
+    assert(run('mine().state === "play" && w.moths[1].state === "cocoon"'));
+    run(`w.p = mine(); w.p.pot.score = w.p.pot.peak = 42;
+      land(w.moths[1].node, false, 24, 24, 0);`);
+    assert(run('w.moths[1].state === "play" && w.moths[1].node === mine().node'));
+    assert(run("mine().pot.score === 42 && w.moths[1].pot.score === 0"));
+    run(`w.p = w.moths[1]; act(); w.p.pot.score = w.p.pot.peak = 7;
+      die("test"); w.p = mine();`);
+    assert(run('w.moths[1].state === "cocoon" && !w.moths[1].idle && w.moths[1].record === 7'));
+    run('land(w.moths[1].node, false, 24, 24, 0)');
+    assert(run('w.moths[1].state === "play" && w.moths[1].pot.peak === 0 && mine().pot.score === 42'));
+    run('addSign(); const saved = JSON.stringify(skySnapshot()); for(let i=0;i<60;i++)netStep()');
+    const state = run("worldHash()");
+    run('restoreSky(JSON.parse(saved)); for(let i=0;i<60;i++)netStep()');
+    assert.equal(run("worldHash()"), state, "late arrival preserves shared star and sign references");
+  }
+
+  // On a hosted World, only taps through the best completed death belong in a submission.
+  {
+    const sends = [], host = "https://sapi.blazium.online/v1/test";
+    const c = game("", "", { fetch: async (url, opts) => {
+      if (url.endsWith("/seat")) sends.push(JSON.parse(opts.body));
+      return { ok: true, json: async () => ({ day, top: [] }) };
+    } }, host);
+    const run = (s) => vm.runInContext(s, c);
+    run(`results.seat = localSky("sky-002"); results.worlds = true; w.p.deadT = 1;
+      playResults(); while (w.stepN < 830) { if (w.stepN === 165) press(); step(); }
+      press();`);
+    assert(run("mine().record === 3 && mine().taps.length === 2"));
+    run("leaveSky()");
+    assert.deepEqual(sends[0].taps, [165]);
   }
 
   // The default title launches a global flight, even when live rooms are available.

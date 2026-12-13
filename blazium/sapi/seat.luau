@@ -1,4 +1,4 @@
--- Claim a seat or replay a single-moth flight in the assigned world.
+-- Browse a World or verify a single-moth flight. Browsing never reserves a place.
 return {
     auth = "anonymous",
     methods = { "POST" },
@@ -9,8 +9,8 @@ return {
         local m = req.body
         if (req.action or "") ~= "" or type(m) ~= "table" or type(m.day) ~= "string"
             or type(m.v) ~= "number" or type(m.id) ~= "string"
-            or ((m.name ~= nil or m.taps ~= nil) and
-                (type(m.name) ~= "string" or type(m.taps) ~= "table" or #m.taps > 6000)) then
+            or (m.name ~= nil and type(m.name) ~= "string")
+            or (m.taps ~= nil and (type(m.name) ~= "string" or type(m.taps) ~= "table" or #m.taps > 6000)) then
             return { status = 400, body = { error = "bad seat request" } }
         end
         local r = api.http({
