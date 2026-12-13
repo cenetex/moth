@@ -788,6 +788,22 @@ const post = (port, body) =>
     assert(run('daily && !WORLD && w.p.state === "ready"'));
   }
 
+  // On a hosted World, only taps through the best completed death belong in a submission.
+  {
+    const sends = [], host = "https://sapi.blazium.online/v1/test";
+    const c = game("", "", { fetch: async (url, opts) => {
+      if (url.endsWith("/seat")) sends.push(JSON.parse(opts.body));
+      return { ok: true, json: async () => ({ day, top: [] }) };
+    } }, host);
+    const run = (s) => vm.runInContext(s, c);
+    run(`results.seat = localSky("sky-002"); results.worlds = true; w.p.deadT = 1;
+      playResults(); while (w.stepN < 830) { if (w.stepN === 165) press(); step(); }
+      press();`);
+    assert(run("mine().record === 3 && mine().taps.length === 2"));
+    run("leaveSky()");
+    assert.deepEqual(sends[0].taps, [165]);
+  }
+
   // The default title launches a global flight, even when live rooms are available.
   {
     const web = worldGame();

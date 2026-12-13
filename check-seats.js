@@ -165,7 +165,33 @@ async function main() {
   // Only actual taps in an active life count. No unverified score or idle moth earns a slot.
   for (const taps of [[3, 2], [-1], [1.2], [72001], [0], [165, 72000], Array(6001).fill(0)])
     await post(other, { name, taps }, 400);
+  // A player disconnects just after death while another is flying. The delayed
+  // simulation still attributes the completed flight to its original owner.
   now += 60001;
+  const leaving = dial(player(20), name);
+  const run = await message(leaving, "round");
+  const advance = (step) => { now = run.t0 + Math.ceil(step * 1000 / 60); };
+  advance(165);
+  leaving.send(JSON.stringify({ t: "tap", r: 1, s: 165 }));
+  await message(leaving, "tap");
+  advance(400);
+  const companion = dial(player(21), name);
+  await message(companion, "round");
+  advance(571);
+  const departure = message(companion, "presence");
+  leaving.close();
+  await departure;
+  const replacement = dial(player(22), name);
+  assert.equal((await message(replacement, "round")).seat, 0);
+  advance(640);
+  await new Promise(r => setTimeout(r, 250));
+  const delayed = await post(player(20), {name});
+  assert(delayed.rank && delayed.top[delayed.rank - 1].score === 2);
+  assert.equal((await post(player(22), {name})).rank, 0);
+  companion.close();
+  replacement.close();
+  await Promise.all([event(companion, "close"), event(replacement, "close")]);
+
   const empty = await post(other, { name: second, taps: [], score: 99999 });
   assert.deepEqual(empty.top, []);
   let last;
@@ -179,7 +205,7 @@ async function main() {
   const retry = await post(first, { name: second, taps: [165] });
   assert.equal(retry.rank, 1);
   assert.deepEqual(retry.top, last.top);
-  assert.deepEqual((await post(first, { name })).top, live.top, "records are local to each World");
+  assert.deepEqual((await post(first, { name })).top, delayed.top, "records are local to each World");
   assert.deepEqual(retry.moths, global, "World scores never change the solo board");
   const json = fs.readFileSync(levels, "utf8");
   assert(!json.includes(first) && !json.includes("obsolete") && !json.includes("until"));

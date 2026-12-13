@@ -616,6 +616,7 @@ const STEP_MS = 1000 / 60,
   SEATS = 8,
   ROUND_MS = 30 * 60e3,
   MAX_ROOMS = 1000,
+  MAX_LIVE_SKIES = 48, // Active public skies each run a game VM on the 256 MiB machine.
   MAX_PER_IP = 8;
 const rooms = new Map(),
   perIp = new Map();
@@ -814,18 +815,38 @@ function onWorldMsg(room, peer, m) {
 // That lets it confirm individual scores and release even a frozen tab on the
 // same game step as a live client. No idle timeout or client-reported score.
 const liveIds = new Set();
+let liveSkies = 0;
 const SKY = new vm.Script(`(function (name, count) {
   WORLD = name; daily = false; ghosting = true; results.managed = true;
   net.n = count; net.r = 1; reset();
+  const owners = [];
   return {
-    input(s, i, kind) { if (kind) addChange(s, i, kind); else addIn(s, i); },
+    input(s, i, kind, owner) {
+      if (!kind) return addIn(s, i);
+      addChange(s, i, kind);
+      // This third field exists only on the server. Keep the owner until the
+      // matching leave step, even after the socket and slot have been reused.
+      net.changes.get(s).at(-1).push(owner);
+    },
     step() { return w.stepN; },
     advance(to) {
-      while (w.stepN < to) netStep(true);
+      const completed = [];
+      while (w.stepN < to) {
+        const changes = net.changes.get(w.stepN);
+        if (changes) for (const [i, kind, owner] of changes) owners[i] = owner;
+        netStep(true);
+        for (let i = 0; i < count; i++) {
+          const owner = owners[i], score = w.moths[i].record;
+          if (owner && score > owner.best) {
+            owner.best = score;
+            completed.push([owner.id, score]);
+          }
+        }
+      }
       // Discard visual-only state in this headless sky.
       pops.length = picks.length = 0;
       for (const m of w.moths) m.taps.length = m.log.length = 0;
-      return w.moths;
+      return { moths: w.moths, completed };
     },
     snapshot: skySnapshot
   };
@@ -833,24 +854,22 @@ const SKY = new vm.Script(`(function (name, count) {
 function createSky(name) {
   const context = vm.createContext(gameBox());
   GAME.runInContext(context, { timeout: 1000 });
-  const room = { name, peers: new Set(), names: Array(SEATS).fill(""), t0: Date.now(), taps: [],
+  const room = { name, peers: new Set(), names: Array(SEATS).fill(""), last: Array(SEATS).fill(-1), t0: Date.now(), taps: [],
     sim: SKY.runInContext(context)(name, SEATS) };
   rooms.set(name, room);
+  liveSkies++;
   room.timer = setInterval(() => advanceSky(room), 100);
   return room;
 }
 function advanceSky(room, final = false) {
   const to = stepNow(room) - (final ? 0 : WINDOW);
   if (to <= room.sim.step()) return;
-  const moths = room.sim.advance(Math.min(to, room.sim.step() + 600));
+  const { moths, completed } = room.sim.advance(Math.min(to, room.sim.step() + 600));
+  for (const [id, score] of completed) worldBest(room.name, id, score);
   room.taps = room.taps.filter(([s]) => s >= room.sim.step());
   for (const p of room.peers) {
     if (room.sim.step() <= p.joinStep) continue;
     const m = moths[p.slot];
-    if (m.record > p.best) {
-      p.best = m.record;
-      worldBest(room.name, p.id, p.best);
-    }
     if (m.departed && !final) p.finish("idle");
   }
 }
@@ -858,9 +877,11 @@ function joinSky(room, name, id, ip, sock, head) {
   room ||= createSky(name);
   const peer = new Peer(sock);
   const i = room.names.indexOf("");
-  Object.assign(peer, { id, sky: name, slot: i, best: 0, joinStep: Math.max(room.sim.step(), stepNow(room)) });
+  Object.assign(peer, { id, sky: name, slot: i,
+    joinStep: Math.max(room.last[i] + 1, room.sim.step(), stepNow(room)) });
   const presence = (kind, s) => {
-    room.sim.input(s, i, kind);
+    room.last[i] = s;
+    room.sim.input(s, i, kind, kind === "join" ? { id, best: 0 } : null);
     room.taps.push([s, i, kind]);
     cast(room, { t: "presence", r: 1, s, i, kind, names: room.names });
   };
@@ -887,10 +908,11 @@ function joinSky(room, name, id, ip, sock, head) {
     room.names[i] = "";
     if (!room.peers.size) {
       clearInterval(room.timer);
+      liveSkies--;
       rooms.delete(name);
       return;
     }
-    presence("leave", Math.max(room.sim.step(), stepNow(room)));
+    presence("leave", Math.max(peer.joinStep + 1, room.sim.step(), stepNow(room)));
     cast(room, { t: "here", n: room.peers.size });
   };
   peer.send({ t: "round", r: 1, sky: true, n: SEATS, seat: i, names: room.names, t0: room.t0,
@@ -932,6 +954,7 @@ function joinWorld(req, sock, head) {
   if (ranked(name)) {
     if (url.searchParams.get("worldSim") !== "1") return refuse(4009, "new version");
     if (!/^[A-Za-z0-9_-]{16,64}$/.test(id)) return refuse(4000, "bad id");
+    if (!room && liveSkies >= MAX_LIVE_SKIES) return refuse(4013, "Try a busy World");
     if (liveIds.has(id)) return refuse(4000, "Already flying");
     if (room?.peers.size >= SEATS) return refuse(4000, "World full");
     return joinSky(room, name, id, ip, sock, head);

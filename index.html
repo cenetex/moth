@@ -105,7 +105,7 @@
         return y < 0 ? -r : r;
       }
       const NOTES = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
-      // Full service for Worlds, or just the daily board on Blazium.
+      // Fly handles daily scores and live Worlds. Blazium uses its own board and lobby endpoints.
       const API = (
         (document.querySelector('meta[name="moth:api"]') || {}).content || ""
       ).replace(/\/$/, "");
@@ -270,6 +270,7 @@
       const results = { worlds: false, seat: null, pending: false, error: "", notice: "", managed: false,
         refreshed: 0, relay: false, request: 0, lastWorld: 0 };
       const ranked = () => results.managed;
+      let relayAvailable = false;
       const onlineSky = () => !!API || results.relay;
       const selectedWorld = () => results.seat?.worlds.find((x) => x.name === results.seat.name);
       const fullWorld = () => !!API && selectedWorld()?.here >= results.seat?.capacity;
@@ -287,6 +288,7 @@
       }
       async function seatRequest(name = results.seat?.name, taps) {
         if (!BOARD || results.pending) return;
+        if (!API && !results.seat) results.seat = localSky(name);
         const request = ++results.request;
         results.pending = true;
         results.error = "";
@@ -328,10 +330,11 @@
       function leaveSky(reason = "") {
         if (!ranked()) return;
         const m = mine(), name = WORLD, hosted = !onlineSky();
-        const taps = hosted && m?.record > 0 ? m.taps.slice() : undefined;
+        const taps = hosted && m?.record > 0 ? m.taps.slice(0, m.recordLength) : undefined;
         results.lastWorld = m?.record || 0;
         netDrop();
         results.managed = false;
+        results.relay = relayAvailable;
         results.worlds = true;
         WORLD = "";
         daily = true;
@@ -355,7 +358,12 @@
           if (WORLD) return enterWorld("");
           return tap();
         }
-        if (results.pending) return;
+        if (results.pending) {
+          if (!results.relay) return;
+          // Joining a Scripted lobby is independent of the score service.
+          results.request++;
+          results.pending = false;
+        }
         if (!results.seat || fullWorld()) return seatRequest();
         sound();
         if (!onlineSky()) {
@@ -1723,6 +1731,7 @@
       }
       // The score, counting from what it was to what it is. Only the newest one shows.
       function popScore(was, at) {
+        if (ranked() && w.p !== mine()) return;
         pops = pops.filter((q) => q.was === undefined);
         pops.push({ was, n: w.p.pot.bounceN, text: w.p.pot.score, t: 0, life: 1.4, ...at });
       }
@@ -1770,7 +1779,7 @@
           if (!perfect && w.p.combo >= 3) beep(150, 0.22, "triangle", 0.08);
           w.p.combo = perfect ? w.p.combo + 1 : 0;
           w.p.maxCombo = Math.max(w.p.maxCombo, w.p.combo);
-          w.p.log.push(deep ? "D" : perfect ? "C" : ".");
+          if (!ranked()) w.p.log.push(deep ? "D" : perfect ? "C" : ".");
           // A long leap past nearer stars counts as a skip.
           const skip = w.p.fly <= FLY && w.p.fly * speed() * 2.5 > 330 ? 1 : 0;
           if (n.power) {
@@ -1970,7 +1979,7 @@
             });
           }
           w.p.pot.zoneTop = z;
-          banner = 2.6;
+          if (!ranked() || w.p === mine()) banner = 2.6;
           beep(523, 0.5, "triangle", 0.08);
           beep(784, 0.6, "sine", 0.06);
         } else if (z < w.zone) beep(196, 0.6, "sine", 0.08);
@@ -2061,7 +2070,10 @@
       function die(reason) {
         if (ranked()) {
           const m = w.p;
-          if (m.active) m.record = Math.max(m.record, m.pot.peak);
+          if (m.active && m.pot.peak > m.record) {
+            m.record = m.pot.peak;
+            m.recordLength = m.taps.length;
+          }
           cocoon(w.moths.indexOf(m), !m.active);
           return;
         }
@@ -2129,7 +2141,7 @@
       // One tap as the simulation sees it. Replays call this directly.
       function act() {
         if (ranked()) w.p.active = true;
-        w.p.taps.push(w.stepN);
+        if (!ranked() || !onlineSky()) w.p.taps.push(w.stepN);
         if (w.p.state === "ready") {
           w.p.state = "play";
           w.startStep = w.stepN;
@@ -2210,7 +2222,7 @@
         if (v && menuOn() && e.clientX >= v[0] && e.clientX < v[2] && e.clientY >= v[1] && e.clientY < v[3])
           return void (menu.drag = { y: e.clientY, s: menu.scroll, moved: false });
         if (menuAt(e.clientX, e.clientY)) return;
-        if (inCorner(e)) return toggleMusic();
+        if (!ranked() && inCorner(e)) return toggleMusic();
         press();
       });
       addEventListener("keydown", (e) => {
@@ -2221,7 +2233,7 @@
           else if (e.key === "Escape") padKey("x");
           return;
         }
-        if (w.p.state === "dead" && (!WORLD || ranked()) && BOARD && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
+        if (w.p.state === "dead" && !WORLD && BOARD && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
           e.preventDefault();
           return selectBoard(e.code === "ArrowRight");
         }
@@ -2783,10 +2795,8 @@
         bzSync();
       }
 
-      // ---- Blazium lobby (remove this block when api.blazium.online lets the play frame in itself) ----
-      // On Blazium a world is also a relay lobby, "moth:<world>": it says who is there and their Blazium
-      // names. The moths still fly over the Fly room. The lobby API refuses the play frame, so our server
-      // asks it for the ticket (/api/blazium/admit). Anything that fails leaves the game as it was.
+      // Optional Friends presence on hosts with direct Fly access. The Blazium
+      // browser pack uses the separate Scripted lobby adapter for public Worlds.
       const bz = { on: false, game: "", url: "", max: 4, ws: null, me: "", sub: "", lobby: "", name: "", lobbies: [], peers: [], want: null, id: 1, wait: new Map() };
       const bzLobbyName = (world) => "moth:" + world;
       const bzPeerId = (p) => String((p && (p.peer_id || p.user_id || p.id)) || "");
@@ -4510,10 +4520,11 @@ void main(){
             y = H * 0.3;
           g.globalAlpha = a;
           spaced("0.3em");
-          text("ZONE " + (w.zone + 1), cx, y - 34 * u, 11 * u, "#ffd23f", 700);
+          const currentZone = ranked() ? zoneOf(climb()) : w.zone;
+          text("ZONE " + (currentZone + 1), cx, y - 34 * u, 11 * u, "#ffd23f", 700);
           spaced("0.2em");
-          text(ZONES[w.zone][0], cx, y, 30 * u, "#fff", 800);
-          const hw = g.measureText(ZONES[w.zone][0]).width / 2 + 14 * u,
+          text(ZONES[currentZone][0], cx, y, 30 * u, "#fff", 800);
+          const hw = g.measureText(ZONES[currentZone][0]).width / 2 + 14 * u,
             len = 46 * u * eOut(clamp01((2.6 - banner) * 2));
           spaced("0px");
           g.strokeStyle = "rgba(255,210,63,.7)";
@@ -4532,7 +4543,7 @@ void main(){
           if (results.notice) text(results.notice, cx, H * 0.3, 14 * u, "#ffe680", 700);
         }
         if (w.p.state === "dead" && !ranked()) drawResults(cx, u);
-        if (w.p.state !== "play") drawNote();
+        if (!ranked() && w.p.state !== "play") drawNote();
         if (WORLD && (!ranked() || w.p.state !== "dead")) drawWorld(u);
         if (ranked()) {
           if (w.p.state === "cocoon" || w.p.state === "ready") {
@@ -4540,9 +4551,9 @@ void main(){
               "The hole will wake you";
             text(caption, cx, H * 0.72, 14 * u, "#bffff4", 700);
           }
-          panel(cx - 52 * u, 10 * u, 104 * u, 31 * u, 11 * u, "#130e26", "#8cdcff");
-          text("Leave World", cx, 30 * u, 12 * u, "#8cdcff", 700);
-          menu.hits.push([cx - 55 * u, 7 * u, cx + 55 * u, 45 * u, () => leaveSky(), "Leave"]);
+          panel(12 * u, 12 * u, 90 * u, 32 * u, 11 * u, "#130e26", "#8cdcff");
+          text("Leave World", 57 * u, 32 * u, 12 * u, "#8cdcff", 700);
+          menu.hits.push([6 * u, 6 * u, 108 * u, 50 * u, () => leaveSky(), "Leave"]);
         }
         if (menuOn()) drawMenu(u);
         if (pad) drawPad(u);
@@ -5026,7 +5037,7 @@ void main(){
           fit(secondary, cx, bottom - foot * 0.18, 12, width - edge * 2, muted, "center", 600);
         }
         menu.hits.push([left, top, right, bottom, null]);
-        const waiting = world && results.pending;
+        const waiting = world && results.pending && !results.relay;
         const label = !world ? "TAP TO LEAP" : waiting ? "CHECKING…" : !seat ? "RETRY" :
           fullWorld() ? "WORLD FULL · REFRESH" : onlineSky() ? "JOIN WORLD" : seat.local ? "PRACTICE SOLO" : "FLY SOLO IN WORLD";
         const by = (bottom + H) / 2, bh = Math.min(44 * u, (H - bottom) * 0.76);
@@ -5134,7 +5145,7 @@ void main(){
         const on = w.p.state !== "dead";
         update(STEP);
         w.stepN++;
-        if (on && w.startStep >= 0) {
+        if (on && w.startStep >= 0 && !ranked()) {
           flown.xy.push(w.p.x, w.p.y);
           flown.sc.push(w.p.pot.score);
         }
@@ -5206,9 +5217,13 @@ void main(){
       loadBoard();
       netConnect();
       bzStart();
-      if (!API && window.mothLive) window.mothLive.available().then((ok) => {
-        if (!WORLD) results.relay = ok;
-      }).catch(() => {});
+      if (!API && window.mothLive) {
+        const refresh = window.mothLive.onchange = (ok) => {
+          relayAvailable = !!ok;
+          if (!WORLD) results.relay = relayAvailable;
+        };
+        window.mothLive.available().then(refresh).catch(() => {});
+      }
       if (WORLD) window.mothNet = net;
       try {
         cv.focus({ preventScroll: true });
