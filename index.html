@@ -341,7 +341,7 @@
         const top = ownGhosts().map((run, i) => ({ name: i ? "Run " + (i + 1) : "Your best", score: run.score }));
         board = { local: true, top, total: top.length, rank: 0 };
       }
-      // Blazium may hide Retry-After on a cross-origin gateway error.
+      // Browsers can hide Retry-After on cross-origin gateway failures.
       function retryDelay(response) {
         const header = response?.headers?.get("Retry-After");
         if (header) {
@@ -351,29 +351,49 @@
         return response?.status === 429 ? 60000 : API ? 1500 : 30000;
       }
       let boardRequest = 0;
+      const checkedKey = () => ghostKey() + ".checked." + pid;
       function loadBoard() {
         board = null;
         boardMsg = "";
         if (!daily) return;
         if (!BOARD) return localBoard();
-        // Include the player in the body so a returning moth sees its rank even after a zero.
-        return requestBoard("board", { day: DAY, id: pid, v: SIM });
+        // The highest daily ghost already holds the taps. A successful replay
+        // includes the whole board, so recovery costs just one hosted call.
+        if (!API) {
+          const saved = ownGhosts()[0];
+          if (saved?.score === best && best > (+store(checkedKey()) || 0) && saved.taps.length)
+            return requestBoard(saved.taps, best);
+        }
+        return requestBoard();
       }
       function submitRun() {
         if (!BOARD || !daily || !w.p.pot.score) return;
-        return requestBoard("score", { day: DAY, id: pid, taps: w.p.taps, v: SIM });
+        return requestBoard(w.p.taps, w.p.pot.score);
       }
-      async function requestBoard(route, payload) {
-        const request = ++boardRequest, body = JSON.stringify(payload);
-        const current = () => request === boardRequest && daily && payload.day === DAY;
+      async function requestBoard(taps, score) {
+        const route = taps ? "score" : "board", request = ++boardRequest, day = DAY;
+        const body = JSON.stringify({ day, id: pid, v: SIM, taps });
+        const current = () => request === boardRequest && daily && day === DAY;
+        const retryKey = "moth.retry." + route;
+        let wait = API ? 0 : +store(retryKey) - Date.now();
         for (let attempt = 0; attempt < 2; attempt++) {
+          if (wait > 0) {
+            localBoard();
+            if (wait > 120000) {
+              boardMsg = "Board unavailable · local flights";
+              return;
+            }
+            boardMsg = taps ? "Best saved · retrying…" : "Local flights · retrying…";
+            await new Promise((done) => setTimeout(done, wait));
+            if (!current()) return;
+          }
           let response;
           try {
             response = await fetch(BOARD + "/" + route, {
               method: "POST",
               headers: { "content-type": API ? "text/plain" : "application/json" },
               body,
-              signal: AbortSignal.timeout(route === "board" ? 12000 : 30000),
+              signal: API ? undefined : AbortSignal.timeout(taps ? 30000 : 12000),
             });
             if (!current()) return;
             if (response.status === 429 || response.status >= 500) throw new Error("Busy");
@@ -386,21 +406,28 @@
             }
             if (response.ok === false || b.error) throw new Error("Rejected");
             gotBoard(b);
+            if (!API && taps) store(checkedKey(), score);
             boardMsg = "";
             return;
           } catch {
             if (!current()) return;
             localBoard();
-            const retry = API ? response?.status === 503 :
-              !response || response.status === 429 || response.status >= 500;
-            const wait = retryDelay(response);
-            if (attempt || !retry || wait > 120000) {
-              boardMsg = "Board unavailable · local flights";
+            if (!API && taps && response?.status === 400) {
+              // An invalid replay cannot be repaired by sending it again.
+              store(checkedKey(), score);
+              boardMsg = "Flight not verified";
               return;
             }
-            boardMsg = "Local flights · retrying…";
-            await new Promise((done) => setTimeout(done, wait));
-            if (!current()) return;
+            const retry = API ? response?.status === 503 :
+              !response || response.status === 429 || response.status >= 500;
+            if (retry) {
+              wait = retryDelay(response);
+              if (!API) store(retryKey, Date.now() + wait);
+            }
+            if (attempt || !retry) {
+              boardMsg = taps && !API && retry ? "Best saved · retry on reload" : "Board unavailable · local flights";
+              return;
+            }
           }
         }
       }
