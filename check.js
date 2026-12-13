@@ -620,6 +620,107 @@ const post = (port, body) =>
     assert.strictEqual(vm.runInContext("board.total", ctx), 2);
   }
 
+  // Fly sends even a lower score from a later flight. Do not let it cancel
+  // the retry of a better flight or let an old reply overwrite newer standings.
+  {
+    const timers = [], calls = [];
+    const fetch = async (url, opts) => {
+      if (url.endsWith("/score")) {
+        calls.push(JSON.parse(opts.body).taps);
+        if (calls.length === 1) return { status: 503 };
+      }
+      return { status: 200, json: async () => ({ day, top: [], total: calls.length }) };
+    };
+    const c = game("", "/api", { fetch, setTimeout: (done) => timers.push(done) });
+    await new Promise(setImmediate);
+    vm.runInContext('w.p.taps = [4]; w.p.pot.score = 20; submitRun()', c);
+    await new Promise(setImmediate);
+    await vm.runInContext('w.p.taps = [8]; w.p.pot.score = 4; submitRun()', c);
+    timers.shift()();
+    await new Promise(setImmediate);
+    assert.deepStrictEqual(calls, [[4], [8], [4]]);
+    assert.strictEqual(vm.runInContext("board.total", c), 2);
+  }
+
+  // Blazium may send an HTML gateway error instead of a Scripted API reply.
+  // Show local flights immediately, wait for Retry-After, and ignore late reads.
+  {
+    const host = "https://sapi.blazium.online/v1/test", timers = [], calls = [];
+    const wait = (done, ms) => timers.push({ done, ms });
+    const fetch = async (url, options) => {
+      calls.push(url);
+      assert(options.signal instanceof AbortSignal);
+      if (calls.length === 1) return { status: 504, headers: { get: (h) => h === "Retry-After" ? "45" : null } };
+      return { status: 200, json: async () => ({ day, top: [], total: 8 }) };
+    };
+    const c = game("", "", { fetch, setTimeout: wait }, host);
+    const run = (src) => vm.runInContext(src, c);
+    await new Promise(setImmediate);
+    assert(run("board.local && boardMsg.includes('retrying')"));
+    assert.strictEqual(timers[0].ms, 45000);
+    run('w.p.taps = [3]; w.p.pot.score = w.p.pot.peak = 9; die("test")');
+    await new Promise(setImmediate);
+    timers.shift().done();
+    await new Promise(setImmediate);
+    assert.deepStrictEqual(calls, [host + "/board", host + "/score"]);
+    assert(run("board.total === 8 && !boardMsg"));
+  }
+
+  // After two failed attempts, retry today's best once the gateway recovers.
+  // Reloading during a cooldown must neither bypass it nor lose the replay.
+  {
+    const host = "https://sapi.blazium.online/v1/test", timers = [], calls = [];
+    const fetch = async (url, options) => {
+      calls.push([url, options.body]);
+      if (url.endsWith("/score") && calls.length < 4) return { status: 504 };
+      return { status: 200, json: async () => ({ day, top: [], total: 10 }) };
+    };
+    const options = { fetch, setTimeout: (done, ms) => timers.push({ done, ms }) };
+    const c = game("", "", options, host);
+    options.localStorage = c.localStorage;
+    await new Promise(setImmediate);
+    vm.runInContext('w.p.taps = [4, 9]; w.p.pot.score = w.p.pot.peak = 12; die("test"); reset()', c);
+    await new Promise(setImmediate);
+    assert.strictEqual(timers[0].ms, 30000);
+    timers.shift().done();
+    await new Promise(setImmediate);
+    assert.strictEqual(timers.length, 0);
+    assert.strictEqual(calls.length, 3);
+    assert(vm.runInContext("board.local && boardMsg.includes('reload')", c));
+    const reload = game("", "", options, host);
+    await new Promise(setImmediate);
+    assert.strictEqual(calls.length, 3);
+    assert(timers[0].ms > 0 && timers[0].ms <= 30000);
+    timers.shift().done();
+    await new Promise(setImmediate);
+    assert.deepStrictEqual(calls[3], calls[1]);
+    assert.deepStrictEqual(JSON.parse(calls[3][1]).taps, [4, 9]);
+    assert(vm.runInContext("board.total === 10 && !boardMsg", reload));
+    game("", "", options, host);
+    await new Promise(setImmediate);
+    assert.strictEqual(calls[4][0], host + "/board", "a verified flight is not sent again on reload");
+  }
+
+  // Stale rules and invalid runs do not benefit from a retry.
+  {
+    const host = "https://sapi.blazium.online/v1/test", calls = [];
+    const fetch = async (url) => {
+      calls.push(url);
+      return url.endsWith("/board")
+        ? { status: 409, ok: false, json: async () => ({ error: "version" }) }
+        : { status: 400, ok: false, json: async () => ({ error: "bad run" }) };
+    };
+    const c = game("", "", { fetch }, host);
+    await new Promise(setImmediate);
+    assert(vm.runInContext("board.local && boardMsg.includes('reload')", c));
+    vm.runInContext('w.p.taps = [2]; w.p.pot.score = w.p.pot.peak = 5; die("test")', c);
+    await new Promise(setImmediate);
+    assert(vm.runInContext("board.local && boardMsg === 'Flight not verified'", c));
+    game("", "", { fetch, localStorage: c.localStorage }, host);
+    await new Promise(setImmediate);
+    assert.deepStrictEqual(calls, [host + "/board", host + "/score", host + "/board"]);
+  }
+
   // Tap the post-flight tabs in a short embed. The hosted version plays for the
   // assigned World without opening a socket, and can leave even if the lease expires.
   {
