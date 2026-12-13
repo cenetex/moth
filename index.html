@@ -4939,15 +4939,18 @@ void main(){
           ),
         );
       }
-      // Results keep the four leaders in view. Your rank has a separate line, even outside the top four.
+      // Keep the solo podium. Each public sky has its own ten places.
+      // Landscape uses two columns so the controls remain large enough to tap.
       function drawRankings(cx) {
-        const world = results.worlds, seat = results.seat, solo = (ranked() && seat?.moths) || board?.moths || board,
+        const world = results.worlds, seat = results.seat, solo = board?.moths || seat?.moths || board,
           local = !!solo?.local;
         const compact = H < 400, u = Math.min(W / 362, Math.max(0.87, Math.min(H / 490, 1.5))),
-          width = Math.min(W - 24, 332 * u), left = cx - width / 2, right = cx + width / 2,
-          row = Math.min(37 * u, H * 0.073), tabs = Math.min(46 * u, H * 0.109),
-          foot = Math.min(66 * u, H * 0.148), height = tabs + row * 4 + foot,
-          top = H * 0.55 - height / 2, bottom = top + height, edge = 16 * u,
+          wide = world && H < 480 && W >= 420, count = world ? (wide ? 5 : 10) : 4,
+          width = Math.min(W - 24, (wide ? 548 : 332) * u), left = cx - width / 2, right = cx + width / 2,
+          row = world ? Math.min(29 * u, H * (wide ? 0.078 : 0.043)) : Math.min(37 * u, H * 0.073),
+          tabs = Math.min(46 * u, H * 0.109), picker = world ? Math.min(45 * u, H * 0.108) : 0,
+          foot = Math.min((world ? 43 : 66) * u, H * (world ? 0.093 : 0.148)), height = tabs + picker + row * count + foot,
+          top = H * (world ? 0.52 : 0.55) - height / 2, bottom = top + height, edge = 16 * u,
           ink = "#fff6e0", muted = "#b5afcd", gold = "#ffd56d", cyan = "#82efff",
           accent = world ? cyan : gold, t = scrT;
         const fit = (s, x, y, size, max, col, align = "center", weight = 700) => {
@@ -4979,18 +4982,29 @@ void main(){
           if (BOARD && t >= 0.18) menu.hits.push([x, top, x + width / 2, top + tabs, () => selectBoard(!!i), i ? "Worlds" : "Moth"]);
         }
         const rows = (world ? seat : solo)?.top || [];
-        for (let i = 0; i < 4; i++) {
-          const r = rows[i], y = top + tabs + row * i, mid = y + row / 2,
-            mine = r && (world ? r.name === seat.name : local ? i === 0 : solo.rank === i + 1);
-          g.globalAlpha = seg(t, 0.2 + i * 0.045, 0.22);
-          if (mine) panel(left + 6 * u, y + 1, width - 12 * u, row - 2, 7 * u, "rgba(66,244,190,.10)");
+        if (world) {
+          const y = top + tabs, mid = y + picker * 0.5;
+          fit(seat ? seat.name.toUpperCase() : results.error || "Finding Worlds…", cx, mid + 5 * u, 16, width * 0.56, cyan);
+          if (seat) for (const dir of [-1, 1]) {
+            const x = cx + dir * (width / 2 - 30 * u);
+            panel(x - 21 * u, mid - picker * 0.39, 42 * u, picker * 0.78, 8 * u, "rgba(92,210,255,.12)");
+            text(dir < 0 ? "‹" : "›", x, mid + 6 * u, 24 * u, cyan, 800);
+            menu.hits.push([x - 30 * u, y, x + 30 * u, y + picker, () => switchSky(dir), dir < 0 ? "Previous" : "Next"]);
+          }
+        }
+        for (let i = 0; i < (world ? 10 : 4); i++) {
+          const r = rows[i], y = top + tabs + picker + row * (i % count), mid = y + row / 2,
+            mine = r && (world ? seat.rank === i + 1 : local ? i === 0 : solo.rank === i + 1),
+            col = wide ? width / 2 : width, x = left + Math.floor(i / count) * col,
+            size = Math.min(world ? 14 : 15, row * 0.65 / u), base = mid + size * u * 0.33;
+          g.globalAlpha = seg(t, 0.2 + i * 0.032, 0.22);
+          if (mine) panel(x + 6 * u, y + 1, col - 12 * u, row - 2, 7 * u, "rgba(66,244,190,.10)");
           const color = mine ? "#68ffd0" : ink;
-          text(i + 1, left + edge, mid + 5 * u, 13 * u, [gold, "#dde9ff", "#ffac78", muted][i], 800, "left");
+          text(i + 1, x + edge, base, size * 0.9 * u, [gold, "#dde9ff", "#ffac78", muted][Math.min(i, 3)], 800, "left");
           if (r) {
-            fit(world ? r.name.toUpperCase() : r.name, left + 46 * u, mid + 5 * u, 15,
-              width * 0.60, color, "left", mine ? 800 : 600);
-            fit(roman(world ? r.level : r.score), right - edge, mid + 5 * u, 16, width * 0.20, mine ? color : accent, "right", 800);
-          } else text("—", left + 46 * u, mid + 4 * u, 14 * u, "#746e90", 500, "left");
+            fit(r.name, x + 42 * u, base, size, col * 0.57, color, "left", mine ? 800 : 600);
+            fit(roman(r.score), x + col - edge, base, size, col * 0.2, mine ? color : accent, "right", 800);
+          } else text("—", x + 42 * u, base, size * u, "#746e90", 500, "left");
         }
         g.globalAlpha = seg(t, 0.3, 0.2);
         g.fillStyle = "rgba(197,180,255,.2)";
@@ -4998,21 +5012,23 @@ void main(){
         const rank = solo?.rank || seat?.moths?.rank;
         let primary, secondary;
         if (world) {
-          const remaining = seat ? Math.max(0, Math.ceil((seat.until - Date.now()) / 60000)) : 0;
-          primary = seat ? "#" + seat.rank + "   " + seat.name.toUpperCase() + "   ·   " + roman(seat.level) : results.error ? "Worlds unavailable" : "Finding your World";
-          secondary = results.pending ? (seat ? "Checking standings…" : "Reserving a seat for 24 hours…") :
-            results.error || (remaining ? "Seat " + seat.slot + "   ·   " + Math.floor(remaining / 60) + "h " + remaining % 60 + "m left" : "Seat expired · Tap Worlds");
+          const summary = API ? (selectedWorld()?.here || 0) + " / " + (seat?.capacity || SEATS) + " flying" :
+            results.relay ? "Live · unranked" : seat?.local ? "Solo practice" : "Verified solo flights";
+          primary = results.pending ? "Checking standings…" :
+            [summary, seat?.rank ? "You #" + seat.rank : "Top ten", results.error].filter(Boolean).join("   ·   ");
         } else {
           primary = local ? "Your best   " + roman(best) : (rank ? "You   #" + rank : "You") + "    ·    Best   " + roman(Math.max(solo?.best || 0, seat?.moths?.best || 0, best));
           secondary = boardMsg || (local ? "Local flights" : solo ? "Global   ·   " + solo.total + (solo.total === 1 ? " moth" : " moths") : "Loading…");
         }
-        fit(primary, cx, bottom - foot * 0.57, 15, width - edge * 2, accent);
-        fit(secondary, cx, bottom - foot * 0.18, 12, width - edge * 2, muted, "center", 600);
+        if (world) fit(primary, cx, bottom - foot / 2 + 4 * u, 13, width - edge * 2, accent);
+        else {
+          fit(primary, cx, bottom - foot * 0.57, 15, width - edge * 2, accent);
+          fit(secondary, cx, bottom - foot * 0.18, 12, width - edge * 2, muted, "center", 600);
+        }
         menu.hits.push([left, top, right, bottom, null]);
-        const waiting = world && (results.pending || (ranked() && net.phase !== "open"));
-        const label = !world ? (WORLD ? "BACK TO MOTH" : "TAP TO LEAP") :
-          waiting ? (results.pending ? "CHECKING…" : "ROUND ENDING…") :
-          !ownsSeat() ? "RETRY" : API ? "FLY WITH YOUR WORLD" : "FLY FOR YOUR WORLD";
+        const waiting = world && results.pending;
+        const label = !world ? "TAP TO LEAP" : waiting ? "CHECKING…" : !seat ? "RETRY" :
+          fullWorld() ? "WORLD FULL · REFRESH" : onlineSky() ? "JOIN WORLD" : seat.local ? "PRACTICE SOLO" : "FLY SOLO IN WORLD";
         const by = (bottom + H) / 2, bh = Math.min(44 * u, (H - bottom) * 0.76);
         panel(left, by - bh / 2, width, bh, 13 * u, "rgba(12,9,24,.84)", accent);
         spaced("0.10em");
