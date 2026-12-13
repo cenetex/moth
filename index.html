@@ -2807,7 +2807,8 @@
         }
         const u = new URL(API + "/world", location.href);
         u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
-        u.search = "worldSim=" + WORLD_SIM + "&name=" + encodeURIComponent(WORLD) + "&tab=" + encodeURIComponent(tab) + "&id=" + encodeURIComponent(pid) + "&v=" + SIM + (net.pin ? "&pin=" + net.pin : "");
+        u.search = new URLSearchParams({ worldSim: WORLD_SIM, name: WORLD, tab, id: pid, v: SIM });
+        if (net.pin) u.searchParams.set("pin", net.pin);
         return new WebSocket(u);
       }
       // Only one socket and one retry at a time; each retry waits twice as long, up to 30 s.

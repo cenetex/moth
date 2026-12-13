@@ -3,13 +3,14 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
+const { SIM, WORLD_SIM } = require("../replay");
 const code = fs.readFileSync(__dirname + "/live.js", "utf8");
 const game = "8e4a77a7-0bad-4fef-934c-633a855d296d";
 const wait = () => new Promise((resolve) => setImmediate(resolve));
 
 function browser({ type = "scripted", guest = false, invalidSDK = false, existing = false, full = false, refused = false } = {}) {
   const sent = [], requests = [], sockets = [], sdk = [], names = ["Moth 1", "", "", ""];
-  const room = "moth:119:1:sky-001";
+  const room = "moth:" + SIM + ":" + WORLD_SIM + ":sky-001";
   const taps = [[0, 0, "join"]];
   if (existing) {
     names[1] = "Moth 2";
@@ -79,7 +80,7 @@ function browser({ type = "scripted", guest = false, invalidSDK = false, existin
       if (action === "ping") reply({ now: 20010, count: taps.length });
     }
   }
-  vm.runInNewContext(code, { window, fetch, WebSocket: Socket, SIM: 119, WORLD_SIM: 1, AbortController,
+  vm.runInNewContext(code, { window, fetch, WebSocket: Socket, SIM, WORLD_SIM, AbortController,
     setTimeout, clearTimeout, addEventListener() {} });
   const live = window.mothLive;
   async function open() {

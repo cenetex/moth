@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { once } = require("node:events");
+const { SIM, WORLD_SIM } = require("./replay");
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moth-seats-"));
 process.env.MOTH_DATA = dir;
@@ -14,13 +15,12 @@ const dayOf = (ms) => new Date(ms).toISOString().slice(0, 10);
 const player = (i) => "moth-seat-player-" + i;
 const first = player(0), other = player(1);
 const dayMs = 86400000;
-let now = Date.now(), server, api, version;
+let now = Date.now(), server, api;
 const clock = Date.now;
 Date.now = () => now;
 async function boot() {
   delete require.cache[require.resolve("./server")];
   const game = require("./server");
-  version = game.replay(dayOf(now), [0]).sim;
   server = game.server;
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -31,15 +31,15 @@ async function post(id, fields = {}, status = 200) {
   const r = await fetch(api + "/seat", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ day: dayOf(now), v: version, worldSim: 1, id, ...fields }),
+    body: JSON.stringify({ day: dayOf(now), v: SIM, worldSim: WORLD_SIM, id, ...fields }),
   });
   const text = await r.text();
   assert.equal(r.status, status, text);
   assert(!text.includes("moth-seat-player-"), "seat replies never return identifiers");
   return JSON.parse(text);
 }
-function dial(id, name, tab = "test-tab") {
-  const q = new URLSearchParams({ id, name, tab, v: version, worldSim: 1 });
+function dial(id, name, tab = "test-tab", worldSim = WORLD_SIM) {
+  const q = new URLSearchParams({ id, name, tab, v: SIM, worldSim });
   return new WebSocket(api.replace("http:", "ws:") + "/world?" + q);
 }
 function event(ws, type) {
@@ -69,8 +69,9 @@ async function main() {
     "sky-002": { level: 32, seats: [{key:"obsolete", until: now + dayMs}], stats: { plain: 8 } } }));
   const gameCode = await boot();
   await post("short", {}, 400);
-  await post(first, { v: version + 1 }, 409);
-  await post(first, { worldSim: 0 }, 409);
+  await post(first, { v: SIM + 1 }, 409);
+  const stale = await post(first, { worldSim: WORLD_SIM + 1 }, 409);
+  assert.deepEqual(stale, { error: "version", worldSim: WORLD_SIM });
   await post(first, { name: "sky-001" }, 400);
   await post(first, { name: "sky-999" }, 400);
   const [a, again] = await Promise.all([post(first), post(first)]);
@@ -83,6 +84,9 @@ async function main() {
   assert.equal(gameCode.rooms.size, 0);
   assert.equal(gameCode.statsOf(a.name).plain, 8);
   const name = a.name, second = a.worlds[1].name;
+  const refusedVersion = await event(dial(first, name, "old-tab", WORLD_SIM + 1), "close");
+  assert.deepEqual([refusedVersion.code, refusedVersion.reason], [4009, "new version"]);
+  assert.equal(gameCode.rooms.size, 0);
   const change = await post(first, { name: second });
   assert.equal(change.name, second);
   assert.equal(change.worlds[0].here, 0);
@@ -90,7 +94,7 @@ async function main() {
   // A player holds one global rank, even when they play two skies. Ghosts remain daily.
   const submit = async (id, day, tap = 0) => {
     const r = await fetch(api + "/score", { method: "POST",
-      body: JSON.stringify({ id, day, v: version, taps: [tap], score: 99999 }) });
+      body: JSON.stringify({ id, day, v: SIM, taps: [tap], score: 99999 }) });
     assert.equal(r.status, 200);
     return r.json();
   };
@@ -116,7 +120,7 @@ async function main() {
   const restored = await post(first);
   assert.deepEqual(restored.moths, global);
   const lookup = await fetch(api + "/board", {
-    method: "POST", body: JSON.stringify({ id: first, day: dayOf(now), v: version }),
+    method: "POST", body: JSON.stringify({ id: first, day: dayOf(now), v: SIM }),
   });
   assert.deepEqual((await lookup.json()).moths, global, "reload shows rank before another score");
   assert.equal(restored.name, name);

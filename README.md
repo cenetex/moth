@@ -6,7 +6,7 @@ A moth, a black hole, and one button. Leap between falling stars, light the twel
 
 **[Play on Fly](https://moth-lanterns.fly.dev/) · [Play on itch.io](https://ratimics.itch.io/moth) · [Play on Blazium](https://ratimics.blazium.games/moth)**
 
-Fly and itch.io share scores and live Worlds. For multiplayer and verified scores, use either of those while [Blazium issue #73](https://github.com/cenetex/moth/issues/73) is open. The Blazium browser build can still save solo bests on your device.
+Fly and itch.io share scores and live Worlds. For multiplayer and verified scores, use either of those while [Blazium issue #73](https://github.com/cenetex/moth/issues/73) is open. Blazium saves solo bests on your device when browser storage is available. Reloading retries today’s unverified best.
 
 ## How to play
 
@@ -27,7 +27,7 @@ After a flight, select **Moth** or **Worlds** with a tap or the left and right a
 
 | Mode | How to join | How scores work |
 | --- | --- | --- |
-| Moth | Start from the title or choose **Moth** | Everyone flies the same daily sky. Ghosts reset daily. The global board keeps each moth’s best verified flight across days under the same rules. |
+| Moth | Start from the title or choose **Moth** | Everyone flies the same daily sky. Ghosts reset daily. The global board shows the top four and your rank. It keeps each moth’s best verified flight across days under the same rules. |
 | Worlds | Pick a sky with the chevrons or the up and down keys, then **Join World** | Each World has a top ten with one personal best per moth. Each moth earns its own points and pays for its own bounces. |
 | Friends | Open a [room link](https://moth-lanterns.fly.dev/?world=lanterns) with `?world=name` | The room shares a score, bounce costs and free bounces. Each moth keeps its own combo and sign multiplier. These rounds are unranked. |
 
@@ -35,7 +35,7 @@ After a flight, select **Moth** or **Worlds** with a tap or the left and right a
 
 Up to eight moths can fly together on Fly and itch.io. Join mid-flight in a glowing cocoon. Another moth can land on your star to wake you, or the black hole wakes you when you reach it. The same rules apply after you die.
 
-If you make no moves for a whole flight, your next cocoon drifts into the hole and returns you to the menu. Tap to rejoin, switch Worlds or choose **Moth** for solo play. Press **Escape** to leave early. Leaving frees your spot immediately and keeps your score on the board. Browsing takes no spot.
+If you make no moves for a whole flight, your next cocoon drifts into the hole and returns you to the menu. Tap to rejoin, switch Worlds or choose **Moth** for solo play. Press **Escape** to leave early. Leaving frees your spot immediately. Your best completed flight stays on the board while it ranks in the top ten. Browsing takes no spot.
 
 Blazium uses separate [Scripted lobbies](blazium/LOBBIES.md) for up to four signed-in players with a game license. Those live flights are unranked. Guests can fly a World solo for verification when the score service is available, or practice offline.
 
@@ -65,7 +65,7 @@ Fly mounts the persistent `moth_data` volume at `/data`. Use a separate director
 
 ## Check a change
 
-Run these from the repository root. The last two commands use Lua 5.4.
+Run these from the repository root. The Blazium build goes to `dist/blazium/web/`. The last two commands use Lua 5.4.
 
 ```sh
 npm run check
@@ -74,21 +74,21 @@ lua5.4 blazium/check-routes.lua
 lua5.4 blazium/check-lobby.lua
 ```
 
-- [check.js](check.js) covers physics, replays, menus, Friends rooms and scores.
-- [check-seats.js](check-seats.js) checks public World entry, revival, idle departures, top tens and persistence.
+- [check.js](check.js) covers physics, replays, cocoon revivals, menus, Friends rooms, scores and the packaged Blazium page.
+- [check-seats.js](check-seats.js) tests public World entry, version mismatches, idle departures, top tens and persistence.
 - [blazium/check-live.js](blazium/check-live.js) tests the browser adapter with a simulated SDK and lobby service. The Lua checks exercise the hosted callbacks offline. Test live admission separately.
 
 ## How it works
 
-[index.html](index.html) contains the simulation, drawing, controls and sound. [server.js](server.js) serves the game and runs public Worlds. It verifies solo and Friends scores by replaying taps with the game’s own rules. Public Worlds run on the server and send a snapshot plus recent inputs to each new arrival.
+[index.html](index.html) contains the simulation, drawing, controls and sound. [server.js](server.js) serves the game, handles connections and stores scores. [replay.js](replay.js) runs the same game code in a worker thread to verify solo, hosted World and Friends scores from taps. Public Worlds run on the server and send a snapshot plus recent inputs to each new arrival.
 
-The browser and server must agree on the simulation versions. Change `SIM` for solo or Friends rule changes that invalidate old replays. This starts a fresh solo board. Change `WORLD_SIM` for public World rule changes. Keep both versions unchanged for visual or documentation edits.
+The server reads both simulation versions from `index.html`. Change `SIM` for solo or Friends rule changes that invalidate old replays. This starts a fresh solo board. Change `WORLD_SIM` for public World rule changes. Keep both versions unchanged for visual or documentation edits.
 
 ## Release
 
 1. Run the checks above from the commit you intend to ship. Deploy the server with `fly deploy` and check [health](https://moth-lanterns.fly.dev/healthz).
 2. For itch.io, package `index.html` and `songs/` at the root of a ZIP. Set the packaged page’s `moth:api` value to `https://moth-lanterns.fly.dev/api`. Select that upload for browser play and hide older downloads so they remain available for rollback.
-3. For Blazium, push a new `vX.Y.Z` tag. The [release workflow](.github/workflows/blazium.yml) checks the game, publishes the score routes, uploads the web build and publishes the lobby pack. Promote the version to Stable and select it as the browser player’s full game. Follow the [lobby guide](blazium/LOBBIES.md) to verify the settings and pack.
+3. For Blazium, push a new `vX.Y.Z` tag. The [release workflow](.github/workflows/blazium.yml) checks the game, publishes the score routes, uploads the web build and publishes the lobby pack. In the dashboard, enable the Scripted API and anonymous calls for scores. Enable lobbies and select Scripted mode for multiplayer. Promote the version to Stable and select it as the browser player’s full game. Follow the [lobby guide](blazium/LOBBIES.md) to verify the settings and pack.
 4. Launch each public build. Check a solo score and join the same World from two players. Confirm that leaving frees a spot and switching Worlds loads the other board.
 
 ## Licence

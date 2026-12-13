@@ -182,7 +182,7 @@ window.mothLive = (() => {
     async function start() {
       const identity = await session();
       if (!identity || !/^[a-z0-9-]{1,24}$/.test(name)) return finish("World unavailable");
-      const roomName = "moth:" + SIM + ":" + (typeof WORLD_SIM === "undefined" ? 0 : WORLD_SIM) + ":" + name;
+      const roomName = "moth:" + SIM + ":" + WORLD_SIM + ":" + name;
       await connect(identity, false);
       const { lobbies } = await ask("list_lobbies", {});
       ws.onclose = ws.onmessage = null;

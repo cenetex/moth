@@ -8,13 +8,14 @@ const vm = require("vm");
 process.env.MOTH_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "moth-"));
 process.env.MOTH_COUNT_MS = "300";
 const { server, replay, nameOf, rooms, worldReplay, levelOf, statsOf } = require("./server.js");
-const SIMV = replay(new Date().toISOString().slice(0, 10), [0]).sim;
+const { SIM, WORLD_SIM } = require("./replay");
+const { packedPage } = require("./blazium/build");
 
 const day = new Date().toISOString().slice(0, 10);
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 
 // The real game code in a box. search is the page address after "?".
-function game(search = "", api = "", extra = {}, board = "") {
+function game(search = "", api = "", extra = {}, board = "", page = html) {
   const noop = () => {};
   const canvas = {
     getContext: () => ({}),
@@ -42,11 +43,12 @@ function game(search = "", api = "", extra = {}, board = "") {
     clearTimeout,
     console: { log: noop },
     URL,
+    URLSearchParams,
   };
   Object.assign(box, extra);
   box.window = box;
   const ctx = vm.createContext(box);
-  vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], ctx);
+  vm.runInContext(page.match(/<script>([\s\S]*?)<\/script>/)[1], ctx);
   return ctx;
 }
 
@@ -485,7 +487,7 @@ function play(aim, roll = 0) {
 const post = (port, body) =>
   fetch(`http://127.0.0.1:${port}/api/score`, {
     method: "POST",
-    body: JSON.stringify({ v: SIMV, ...body }),
+    body: JSON.stringify({ v: SIM, ...body }),
   }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
 
 (async () => {
@@ -574,6 +576,40 @@ const post = (port, body) =>
       "only the five best personal flights and current rivals stay cached");
   }
 
+  // Run the actual packed page. A stalled board must not block Scripted admission.
+  {
+    const page = packedPage(), calls = [];
+    const host = page.match(/name="moth:board" content="([^"]+)"/)[1];
+    const uid = host.split("/").pop();
+    const Blazium = {
+      getInitDataJson: () => JSON.stringify({ game: { uid } }),
+      godotCall(method, params, reply) {
+        const data = {
+          "auth.getState": { signed_in: true, user_id: "test-user" },
+          "lobby.config": { enabled: true, type: "scripted" },
+          "lobby.token": { token: "sample-token" },
+        }[method];
+        reply({ ok: !!data, data });
+      },
+    };
+    async function fetch(url) {
+      calls.push(url);
+      if (url === host + "/board") return { json: async () => ({ day, top: [] }) };
+      if (url === host + "/seat") return new Promise(() => {});
+      return { ok: false, status: 409 };
+    }
+    const c = game("", "", { Blazium, fetch, AbortController }, host, page);
+    const run = (src) => vm.runInContext(src, c);
+    await new Promise(setImmediate);
+    run('w.p.state = "dead"; w.p.deadT = 1; selectBoard(true)');
+    assert(run("results.pending && results.scripted"));
+    run("playResults()");
+    await new Promise(setImmediate);
+    assert.deepStrictEqual(calls, [host + "/board", host + "/seat",
+      "https://api.blazium.online/api/v1/private/lobbies/" + uid + "/join"]);
+    assert(run('!WORLD && results.worlds && !results.pending && results.error === "World unavailable"'));
+  }
+
   // The hosted daily board works without a lobby. Post only a new best and recover from quota errors.
   {
     const calls = [], host = "https://sapi.blazium.online/v1/test";
@@ -586,7 +622,7 @@ const post = (port, body) =>
     await new Promise(setImmediate);
     assert.strictEqual(run("daily && !WORLD && !menuOn() && !board.local"), true);
     assert.strictEqual(calls[0][0], host + "/board");
-    assert.deepStrictEqual(JSON.parse(calls[0][1].body), { day, v: SIMV, id: run("pid") });
+    assert.deepStrictEqual(JSON.parse(calls[0][1].body), { day, v: SIM, id: run("pid") });
     run('w.p.taps = [0]; w.p.pot.score = w.p.pot.peak = 12; die("test")');
     await new Promise(setImmediate);
     assert.strictEqual(calls[1][0], host + "/score");
@@ -746,7 +782,7 @@ const post = (port, body) =>
         assert.strictEqual(url, host + "/seat");
         const body = JSON.parse(options.body);
         calls.push(body);
-        assert.strictEqual(body.worldSim, 1);
+        assert.strictEqual(body.worldSim, WORLD_SIM);
         return { ok: true, status: 200, json: async () => ({ ...seat, name: body.name || seat.name }) };
       },
     });
@@ -966,8 +1002,8 @@ const post = (port, body) =>
         const s = new WebSocket(`ws://127.0.0.1:${port}/api/world?${q}`);
         s.onclose = (e) => r(e.code + " " + e.reason);
       });
-    assert.strictEqual(await refused("name=old&tab=abcdefgh&v=" + (SIMV + 1)), "4009 new version", "another version is refused");
-    assert.strictEqual(await refused("name=Bad!&tab=abcdefgh&v=" + SIMV), "4000 bad name", "a bad name is refused with its reason");
+    assert.strictEqual(await refused("name=old&tab=abcdefgh&v=" + (SIM + 1)), "4009 new version", "another version is refused");
+    assert.strictEqual(await refused("name=Bad!&tab=abcdefgh&v=" + SIM), "4000 bad name", "a bad name is refused with its reason");
     const old = game("?world=old", api, { WebSocket: function (u) { return new WebSocket(String(u).replace(/&v=\d+/, "&v=1")); } });
     await until(() => run(old, "net.msg") === "NEW VERSION · RELOAD", 3000, "an old page is told to reload");
     await wait(50);
@@ -1037,7 +1073,7 @@ const post = (port, body) =>
   // A worse run never lowers a stored best.
   const again = await post(port, { day, id: idA, taps: good.taps.slice(0, 3) });
   const board = await fetch(
-    `http://127.0.0.1:${port}/api/board?day=${day}&v=${SIMV}`,
+    `http://127.0.0.1:${port}/api/board?day=${day}&v=${SIM}`,
   ).then((r) => r.json());
   assert.strictEqual(board.top[0].score, good.score);
   assert.strictEqual(again.rank, 1);
@@ -1048,7 +1084,7 @@ const post = (port, body) =>
     "top run comes back as a ghost",
   );
   assert.strictEqual(
-    (await post(port, { day, id: idA, taps: good.taps, v: SIMV + 1 })).status,
+    (await post(port, { day, id: idA, taps: good.taps, v: SIM + 1 })).status,
     409,
   );
 
