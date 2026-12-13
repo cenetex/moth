@@ -22,7 +22,7 @@ end
 
 local function full()
     -- Reserve enough room to record each remaining departure.
-    return #log >= LIMIT - SIZE or step() >= 72000
+    return #log >= LIMIT - SIZE
 end
 
 local function presence(lobby, i, kind)
@@ -31,7 +31,7 @@ local function presence(lobby, i, kind)
     last[i] = s
     log[#log + 1] = { s, i - 1, kind }
     lobby:broadcast("moth", {
-        seq = #log, t = "presence", s = s, i = i - 1, kind = kind, names = names(),
+        seq = #log, t = "presence", r = 1, s = s, i = i - 1, kind = kind, names = names(),
     })
 end
 
@@ -56,7 +56,8 @@ function _on_lobby_created(peer, lobby)
 end
 
 function _can_peer_join(peer, lobby)
-    if full() or find(peer:get_id()) then return false end
+    -- Limit how far a new browser has to replay. Active moths keep flying.
+    if full() or step() >= 72000 or find(peer:get_id()) then return false end
     for i = 1, SIZE do if not seats[i] then return true end end
     return false
 end
@@ -98,7 +99,7 @@ function on_action(peer, lobby, args)
     if not i or full() then return { error = "World ended", code = "ended" } end
     local seat, action, p = seats[i], args.action_id, args.params or {}
     seat.seen = clock()
-    if action == "ping" then return { now = seat.seen } end
+    if action == "ping" then return { now = seat.seen, count = #log } end
     if action == "sync" then
         return { seat = i - 1, t0 = t0, count = #log, names = names(), now = seat.seen }
     end
