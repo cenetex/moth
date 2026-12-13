@@ -8,13 +8,14 @@ const vm = require("vm");
 process.env.MOTH_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "moth-"));
 process.env.MOTH_COUNT_MS = "300";
 const { server, replay, nameOf, rooms, worldReplay, levelOf, statsOf } = require("./server.js");
-const SIMV = replay(new Date().toISOString().slice(0, 10), [0]).sim;
+const { SIM, WORLD_SIM } = require("./replay");
+const { packedPage } = require("./blazium/build");
 
 const day = new Date().toISOString().slice(0, 10);
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 
 // The real game code in a box. search is the page address after "?".
-function game(search = "", api = "", extra = {}, board = "") {
+function game(search = "", api = "", extra = {}, board = "", page = html) {
   const noop = () => {};
   const canvas = {
     getContext: () => ({}),
@@ -42,11 +43,12 @@ function game(search = "", api = "", extra = {}, board = "") {
     clearTimeout,
     console: { log: noop },
     URL,
+    URLSearchParams,
   };
   Object.assign(box, extra);
   box.window = box;
   const ctx = vm.createContext(box);
-  vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], ctx);
+  vm.runInContext(page.match(/<script>([\s\S]*?)<\/script>/)[1], ctx);
   return ctx;
 }
 
@@ -485,7 +487,7 @@ function play(aim, roll = 0) {
 const post = (port, body) =>
   fetch(`http://127.0.0.1:${port}/api/score`, {
     method: "POST",
-    body: JSON.stringify({ v: SIMV, ...body }),
+    body: JSON.stringify({ v: SIM, ...body }),
   }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
 
 (async () => {
@@ -574,7 +576,41 @@ const post = (port, body) =>
       "only the five best personal flights and current rivals stay cached");
   }
 
-  // The hosted daily board has no Worlds socket. Post only a new best and recover from quota errors.
+  // Run the actual packed page. A stalled board must not block Scripted admission.
+  {
+    const page = packedPage(), calls = [];
+    const host = page.match(/name="moth:board" content="([^"]+)"/)[1];
+    const uid = host.split("/").pop();
+    const Blazium = {
+      getInitDataJson: () => JSON.stringify({ game: { uid } }),
+      godotCall(method, params, reply) {
+        const data = {
+          "auth.getState": { signed_in: true, user_id: "test-user" },
+          "lobby.config": { enabled: true, type: "scripted" },
+          "lobby.token": { token: "sample-token" },
+        }[method];
+        reply({ ok: !!data, data });
+      },
+    };
+    async function fetch(url) {
+      calls.push(url);
+      if (url === host + "/board") return { json: async () => ({ day, top: [] }) };
+      if (url === host + "/seat") return new Promise(() => {});
+      return { ok: false, status: 409 };
+    }
+    const c = game("", "", { Blazium, fetch, AbortController }, host, page);
+    const run = (src) => vm.runInContext(src, c);
+    await new Promise(setImmediate);
+    run('w.p.state = "dead"; w.p.deadT = 1; selectBoard(true)');
+    assert(run("results.pending && results.scripted"));
+    run("playResults()");
+    await new Promise(setImmediate);
+    assert.deepStrictEqual(calls, [host + "/board", host + "/seat",
+      "https://api.blazium.online/api/v1/private/lobbies/" + uid + "/join"]);
+    assert(run('!WORLD && results.worlds && !results.pending && results.error === "World unavailable"'));
+  }
+
+  // The hosted daily board works without a lobby. Post only a new best and recover from quota errors.
   {
     const calls = [], host = "https://sapi.blazium.online/v1/test";
     const fetch = async (url, opts) => {
@@ -586,7 +622,7 @@ const post = (port, body) =>
     await new Promise(setImmediate);
     assert.strictEqual(run("daily && !WORLD && !menuOn() && !board.local"), true);
     assert.strictEqual(calls[0][0], host + "/board");
-    assert.deepStrictEqual(JSON.parse(calls[0][1].body), { day, v: SIMV, id: run("pid") });
+    assert.deepStrictEqual(JSON.parse(calls[0][1].body), { day, v: SIM, id: run("pid") });
     run('w.p.taps = [0]; w.p.pot.score = w.p.pot.peak = 12; die("test")');
     await new Promise(setImmediate);
     assert.strictEqual(calls[1][0], host + "/score");
@@ -746,7 +782,7 @@ const post = (port, body) =>
         assert.strictEqual(url, host + "/seat");
         const body = JSON.parse(options.body);
         calls.push(body);
-        assert.strictEqual(body.worldSim, 1);
+        assert.strictEqual(body.worldSim, WORLD_SIM);
         return { ok: true, status: 200, json: async () => ({ ...seat, name: body.name || seat.name }) };
       },
     });
@@ -774,14 +810,14 @@ const post = (port, body) =>
     render();
     assert(ink.includes("SKY-007"));
     run("press()");
-    assert(run('WORLD === "sky-007" && mine().state === "cocoon" && ranked()'));
+    assert(run('WORLD === "sky-007" && mine().state === "cocoon" && inPublicWorld'));
     run('for (let i=0; i<165; i++) step(); press(); while(!mine().departed && w.stepN<2400) step()');
     assert(run("mine().departed && mine().record > 0"));
     run("leaveSky()");
     await new Promise(setImmediate);
     assert.deepStrictEqual(calls[2].taps, [165]);
     assert.strictEqual(calls[2].name, "sky-007");
-    assert(run('!ranked() && !WORLD && results.worlds && w.p.state === "dead"'));
+    assert(run('!inPublicWorld && !WORLD && results.worlds && w.p.state === "dead"'));
     render();
     choose("Moth");
     run("press()");
@@ -793,7 +829,7 @@ const post = (port, body) =>
   {
     const c = worldGame();
     const run = (s) => vm.runInContext(s, c);
-    run(`WORLD = "sky-001"; daily = false; results.managed = true;
+    run(`WORLD = "sky-001"; daily = false; inPublicWorld = true;
       net.n = 8; net.r = 1; reset(); changePlayer(0,"join");
       while (mine().state === "cocoon" && w.stepN < 200) netStep();
       changePlayer(1,"join");`);
@@ -831,12 +867,10 @@ const post = (port, body) =>
 
   // The default title launches a global flight, even when live rooms are available.
   {
-    const web = worldGame();
-    assert(vm.runInContext('daily && !WORLD && !menuOn()', web));
-    assert(vm.runInContext('press(); w.p.state === "play" && daily && !WORLD', web));
-    const c = worldGame("", { Blazium: { godotCall() {} } });
+    const c = worldGame();
     const run = (src) => vm.runInContext(src, c);
-    assert(run("daily && !WORLD && !menuOn()"), "a hosted title also starts globally");
+    assert(run("daily && !WORLD && !menuOn()"));
+    assert(run('press(); w.p.state === "play" && daily && !WORLD'));
     assert.match(run("newWorldName()"), /^[a-z]+-[1-9][0-9]$/);
     run('enterWorld("Lan Terns!")');
     assert.strictEqual(run("WORLD + ',' + daily + ',' + net.phase"), "lanterns,false,open");
@@ -968,8 +1002,8 @@ const post = (port, body) =>
         const s = new WebSocket(`ws://127.0.0.1:${port}/api/world?${q}`);
         s.onclose = (e) => r(e.code + " " + e.reason);
       });
-    assert.strictEqual(await refused("name=old&tab=abcdefgh&v=" + (SIMV + 1)), "4009 new version", "another version is refused");
-    assert.strictEqual(await refused("name=Bad!&tab=abcdefgh&v=" + SIMV), "4000 bad name", "a bad name is refused with its reason");
+    assert.strictEqual(await refused("name=old&tab=abcdefgh&v=" + (SIM + 1)), "4009 new version", "another version is refused");
+    assert.strictEqual(await refused("name=Bad!&tab=abcdefgh&v=" + SIM), "4000 bad name", "a bad name is refused with its reason");
     const old = game("?world=old", api, { WebSocket: function (u) { return new WebSocket(String(u).replace(/&v=\d+/, "&v=1")); } });
     await until(() => run(old, "net.msg") === "NEW VERSION · RELOAD", 3000, "an old page is told to reload");
     await wait(50);
@@ -1006,125 +1040,12 @@ const post = (port, body) =>
     await until(() => !rooms.has("fall"), 3000, "all left");
   }
 
-  // Blazium lobbies: our server gets the ticket for the play frame, and a world is also a lobby.
-  {
-    const GAME = "8e4a77a7-0bad-4fef-934c-633a855d296d";
-    const jwt = (c) => ["e30", Buffer.from(JSON.stringify(c)).toString("base64url"), "c2ln"].join(".");
-    const good = jwt({ aud: "blazium.games/scoped/lobby", game_uid: GAME, sub: "u-me", exp: Date.now() / 1000 + 600 });
-    // A stand-in for api.blazium.online.
-    const asked = [];
-    const mock = require("http").createServer((req, res) => {
-      let raw = "";
-      req.on("data", (c) => (raw += c));
-      req.on("end", () => {
-        asked.push({ path: req.url, auth: req.headers.authorization, body: JSON.parse(raw) });
-        if (asked.length === 3) {
-          res.writeHead(409, { "content-type": "application/json" });
-          return res.end(JSON.stringify({ error: { message: "Lobby is full" } }));
-        }
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ data: { ticket: "T" + asked.length, ice_enabled: false } }));
-      });
-    });
-    await new Promise((r) => mock.listen(0, r));
-    process.env.BLAZIUM_API = `http://127.0.0.1:${mock.address().port}/api/v1`;
-    const admit = (auth, body) =>
-      fetch(`http://127.0.0.1:${port}/api/blazium/admit`, {
-        method: "POST",
-        headers: auth ? { authorization: auth, "content-type": "application/json" } : { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      }).then(async (r) => ({ status: r.status, text: await r.text() }));
-    const pre = await fetch(`http://127.0.0.1:${port}/api/blazium/admit`, { method: "OPTIONS" });
-    assert.match(pre.headers.get("access-control-allow-headers") || "", /authorization/, "the browser may send the token");
-    assert.strictEqual((await admit("", { op: "join" })).status, 401, "no token, no ticket");
-    const other = jwt({ aud: "blazium.games/scoped/lobby", game_uid: "00000000-0000-0000-0000-000000000000", exp: Date.now() / 1000 + 600 });
-    assert.strictEqual((await admit("Bearer " + other, { op: "join" })).status, 401, "another game's token is refused");
-    const login = jwt({ aud: "blazium.games", game_uid: GAME, exp: Date.now() / 1000 + 600 });
-    assert.strictEqual((await admit("Bearer " + login, { op: "join" })).status, 401, "only a lobby token is passed on");
-    assert.strictEqual(asked.length, 0, "refused tokens never reach Blazium");
-    const j = await admit("Bearer " + good, { op: "join" });
-    assert.strictEqual(j.text, JSON.stringify({ ticket: "T1" }), "only the ticket comes back");
-    assert.deepStrictEqual(asked[0], { path: `/api/v1/private/lobbies/${GAME}/join`, auth: "Bearer " + good, body: { game_uid: GAME } });
-    const c = await admit("Bearer " + good, { op: "create" });
-    assert.strictEqual(c.text, JSON.stringify({ ticket: "T2" }));
-    assert.deepStrictEqual(asked[1].body, { game_uid: GAME, lobby_type: "relay" });
-    assert.strictEqual(asked[1].path, "/api/v1/private/lobbies");
-    const full = await admit("Bearer " + good, { op: "join", lobby_id: "L9" });
-    assert.strictEqual(full.status, 409);
-    assert.ok(!full.text.includes(good) && JSON.parse(full.text).error === "Lobby is full");
-    assert.deepStrictEqual(asked[2].body, { game_uid: GAME, lobby_id: "L9" });
-    assert.strictEqual((await admit("Bearer " + good, { op: "join", lobby_id: "../x" })).status, 400);
+  // Blazium gets tickets directly. Fly never accepts lobby credentials.
+  const retired = `http://127.0.0.1:${port}/api/blazium/admit`;
+  assert.equal((await fetch(retired, { method: "POST" })).status, 404);
+  const preflight = await fetch(retired, { method: "OPTIONS" });
+  assert.doesNotMatch(preflight.headers.get("access-control-allow-headers") || "", /authorization/i);
 
-    // A stand-in for the lobby socket: it answers auth, lists one other Moth lobby, and seats us.
-    const sent = [];
-    class Lobby {
-      constructor(url) {
-        this.url = url;
-        this.readyState = 0;
-        setTimeout(() => {
-          this.readyState = 1;
-          this.onopen && this.onopen();
-        }, 1);
-      }
-      send(s) {
-        const m = JSON.parse(s);
-        sent.push(m);
-        const say = (o) => setTimeout(() => this.onmessage && this.onmessage({ data: JSON.stringify(o) }), 1);
-        if (m.op === "auth") say({ v: 1, id: m.id, ok: m.payload.ticket.startsWith("T"), payload: { op: "authorized", user_id: "u-me" } });
-        if (m.op === "list_lobbies")
-          say({ v: 1, id: m.id, ok: true, payload: { lobbies: [{ id: "L7", name: "moth:other", max_players: 4, current_players: 2 }, { id: "L8", name: "chess", max_players: 2, current_players: 1 }] } });
-        if (m.op === "create_lobby") say({ v: 1, id: m.id, ok: true, payload: { lobby_id: "L1", peers: [{ peer_id: "u-me", display_name: "Rati" }] } });
-      }
-      close() {
-        this.readyState = 3;
-      }
-    }
-    asked.length = 0;
-    const blazium = (tokenOk) => ({
-      Blazium: {
-        godotCall(m, p, cb) {
-          const out =
-            m === "lobby.config"
-              ? { ok: true, data: { enabled: true, max_players: 4, type: "relay", url: "mock://lobby" } }
-              : m === "lobby.token" && tokenOk
-                ? { ok: true, data: { token: good } }
-                : { ok: false, error: { code: "AUTH_REQUIRED" } };
-          setTimeout(() => cb(JSON.stringify(out)), 1);
-        },
-        getInitDataJson: () => JSON.stringify({ game: { uid: GAME } }),
-      },
-      WebSocket: function (url) {
-        return String(url).startsWith("mock:") ? new Lobby(url) : new WebSocket(url);
-      },
-      fetch,
-      atob,
-    });
-    const api = `http://127.0.0.1:${port}/api`;
-    const g = game("?world=lanterns", api, blazium(true));
-    const run = (src) => vm.runInContext(src, g);
-    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-    for (const t0 = Date.now(); run("bz.lobby") !== "L1"; await wait(5)) if (Date.now() - t0 > 3000) throw new Error("no lobby: " + JSON.stringify(sent.map((m) => m.op)));
-    const made = sent.find((m) => m.op === "create_lobby");
-    assert.deepStrictEqual(made.payload, { lobby_type: "relay", game_uid: GAME, name: "moth:lanterns", max_players: 4 }, "a world makes its lobby");
-    assert.strictEqual(sent.find((m) => m.op === "auth").payload.user_id, "u-me", "auth carries the token's player");
-    for (const t0 = Date.now(); !(rooms.get("lanterns") && [...rooms.get("lanterns").names.values()].includes("Rati")); await wait(5))
-      if (Date.now() - t0 > 3000) throw new Error("the Blazium name never reached the world");
-    assert.deepStrictEqual(JSON.parse(run("JSON.stringify(bzWorlds([{ name: 'lanterns', here: 1, run: false }]))")), [
-      { name: "lanterns", here: 1, run: false },
-      { name: "other", here: 2, run: false },
-    ], "the picker shows Moth lobbies beside the worlds");
-    run("bzClose()");
-    assert.strictEqual(sent[sent.length - 1].op, "leave_lobby", "leaving the page leaves the lobby");
-    run("net.ws.onclose = null; net.ws.close()");
-
-    // A guest gets no lobby token: no lobby, and the world goes on as before.
-    const guest = game("?world=lanterns", api, blazium(false));
-    await wait(100);
-    assert.strictEqual(vm.runInContext("bz.on + ',' + bz.lobby", guest), "true,");
-    for (const t0 = Date.now(); vm.runInContext("net.here", guest) < 1; await wait(5)) if (Date.now() - t0 > 3000) throw new Error("the guest never reached the world");
-    vm.runInContext("net.ws.onclose = null; net.ws.close()", guest);
-    mock.close();
-  }
   const idA = "A".repeat(24),
     idB = "B".repeat(24);
 
@@ -1152,7 +1073,7 @@ const post = (port, body) =>
   // A worse run never lowers a stored best.
   const again = await post(port, { day, id: idA, taps: good.taps.slice(0, 3) });
   const board = await fetch(
-    `http://127.0.0.1:${port}/api/board?day=${day}&v=${SIMV}`,
+    `http://127.0.0.1:${port}/api/board?day=${day}&v=${SIM}`,
   ).then((r) => r.json());
   assert.strictEqual(board.top[0].score, good.score);
   assert.strictEqual(again.rank, 1);
@@ -1163,7 +1084,7 @@ const post = (port, body) =>
     "top run comes back as a ghost",
   );
   assert.strictEqual(
-    (await post(port, { day, id: idA, taps: good.taps, v: SIMV + 1 })).status,
+    (await post(port, { day, id: idA, taps: good.taps, v: SIM + 1 })).status,
     409,
   );
 

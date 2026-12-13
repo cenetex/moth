@@ -1,92 +1,96 @@
 # Moth
 
-A moth, a black hole, and one button.
+A moth, a black hole, and one button. Leap between falling stars, light the twelve signs of the zodiac and see how long you can stay above the hole.
 
-[![Moth](docs/cover.jpg)](https://moth-lanterns.fly.dev/)
+[![Play Moth](docs/cover.jpg)](https://moth-lanterns.fly.dev/)
 
-Play free on [Fly](https://moth-lanterns.fly.dev/), [itch.io](https://ratimics.itch.io/moth) or [Blazium](https://ratimics.blazium.games/moth).
+**[Play on Fly](https://moth-lanterns.fly.dev/) · [Play on itch.io](https://ratimics.itch.io/moth) · [Play on Blazium](https://ratimics.blazium.games/moth)**
+
+Fly and itch.io share scores and live Worlds. For multiplayer and verified scores, use either of those while [Blazium issue #73](https://github.com/cenetex/moth/issues/73) is open. Blazium saves solo bests on your device when browser storage is available. Reloading retries today’s unverified best.
 
 ## How to play
 
-Tap, click or press space to launch straight into the global daily sky. Tap again to leap from star to star.
+Tap, click, or press **Space** or **Enter** to launch. Your moth circles the star it lands on. Time the next leap to catch another star.
 
-- Land dead centre to grow your combo.
-- Fly close to the black hole and stars are worth two or three times as much.
-- Fall in and you bounce out, but each bounce costs more points than the last.
-- Each new zone banks a free bounce, up to two. They light the rings round the hole.
-- Tap just before or after a bounce for a boost.
-- Each small black hole has one free bounce, shared by all moths. Its mint ring goes out when used. Later hits use banked bounces or points. You can boost on any hit.
-- An ember explodes when its fuse runs out or the big hole swallows it. The blast tosses off riders and lights nearby embers, which can set off a chain reaction.
-- Reach zone 2 to start the music. Each deeper zone adds a song. Press M to turn the music off.
-- Falling stars nudge each other apart. Watch for clear space around constellation lines and pairs of stars that orbit together.
-- Light the twelve signs of the zodiac, star by star.
-- Hit the centre of a new star in the sign. When a gold arrow points to the next star, tap to boost straight to it. Time another tap at each star to keep going.
-- Each sign you finish makes every star worth more, until you pay for a bounce.
+- Land dead centre to build a combo. Stars near the black hole are worth double or triple points.
+- Follow the gold arrow after a centred landing on a new constellation star. Tap at each star to chain boosts. Finishing a sign raises your multiplier until you pay for a bounce.
+- Bounce out of the hole for 1, 3, 5, … points. Tap just before or after impact for a boost. New zones bank up to two free bounces, shown by rings around the hole.
+- Each small black hole offers one free bounce shared by everyone. Its mint ring goes dark when used.
+- Watch an ember’s fuse. When it runs out or the big hole swallows the ember, the blast throws off riders and can ignite nearby embers.
+- Music starts in zone 2. Press **M** to toggle it.
 
-## Moth and Worlds
+![A flight in Moth](docs/play.jpg)
 
-After a flight, tap **Moth** or **Worlds**. You can also switch with the left and right arrow keys and press space to play.
+## Choose a flight
 
-**Moth** shows the four highest solo scores worldwide. Each player keeps one place for their best verified flight across all daily skies under the current rules. You can see your own best and rank below the four leaders. Everyone gets the same sky each day and races ghosts from that day.
+After a flight, select **Moth** or **Worlds** with a tap or the left and right arrow keys. Press **Space** to play again.
 
-**Worlds** lets you pick a sky with the chevrons or the up and down keys. Each has a top ten with one personal best per moth. A place on the board stays with your score. A place in the sky opens as soon as you leave. Browsing takes no place.
+| Mode | How to join | How scores work |
+| --- | --- | --- |
+| Moth | Start from the title or choose **Moth** | Everyone flies the same daily sky. Ghosts reset daily. The global board shows the top four and your rank. It keeps each moth’s best verified flight across days under the same rules. |
+| Worlds | Pick a sky with the chevrons or the up and down keys, then **Join World** | Each World has a top ten with one personal best per moth. Each moth earns its own points and pays for its own bounces. |
+| Friends | Open a [room link](https://moth-lanterns.fly.dev/?world=lanterns) with `?world=name` | The room shares a score, bounce costs and free bounces. Each moth keeps its own combo and sign multiplier. These rounds are unranked. |
 
-You enter in a glowing cocoon. Another moth can jump onto it to wake you, or the black hole wakes you when you reach it. After a flight you can wake the same way and try again. If you stay idle through a flight, your cocoon drifts back into the hole and you return to the menu. Tap to rejoin, pick another World or switch to Moth for solo play.
+### Public Worlds
 
-Each moth earns its own points and pays its own bounce costs. The server verifies the flight. World scores count only in that World.
+Up to eight moths can fly together on Fly and itch.io. Join mid-flight in a glowing cocoon. Another moth can land on your star to wake you, or the black hole wakes you when you reach it. The same rules apply after you die.
 
-- On Fly and itch.io, up to eight moths fly together. Join at any point.
-- On Blazium, signed-in players with a license can fly together in a separate [Scripted lobby](blazium/LOBBIES.md) for up to four moths. These live flights are unranked. Guests fly solo for the selected World’s board. When the score service is offline, guests can still practice.
+If you make no moves for a whole flight, your next cocoon drifts into the hole and returns you to the menu. Tap to rejoin, switch Worlds or choose **Moth** for solo play. Press **Escape** to leave early. Leaving frees your spot immediately. Your best completed flight stays on the board while it ranks in the top ten. Browsing takes no spot.
+
+Blazium uses separate [Scripted lobbies](blazium/LOBBIES.md) for up to four signed-in players with a game license. Those live flights are unranked. Guests can fly a World solo for verification when the score service is available, or practice offline.
 
 ### Friends rooms
 
-The sky follows the lowest moth still flying. Everyone shares the score, the rising bounce cost (1, 3, 5, …) and the bank of free bounces. Each moth keeps its own combo and sign multiplier. When a moth lands on an occupied star, it knocks the other moth off. Tap within 34 steps (just over half a second) of being knocked off for a boost.
+The camera follows the lowest moth still flying. Land on an occupied star to knock the other moth off. A knocked-off moth has 34 steps (just over half a second) to tap for a boost. If the group cannot pay for a bounce, catch the star marked with a cross in the fallen moth’s colour to revive it.
 
-When the shared score cannot cover the toll, the hole swallows that moth. Catch the star marked with a cross in its colour to revive it. If the revive star disappears or the moth falls in again, a new one appears.
+Open **Friends** inside a room to switch rooms. Live rooms appear first, then the rest by level. Coloured dots count the stars eaten by the hole. Select your room’s row to lock it and share the four-digit PIN or a link like `?world=lanterns&pin=1234`. Only the player who set the PIN can unlock it. The lock clears when they leave. Press **Escape** to return to solo play.
 
-Open [a room link](https://moth-lanterns.fly.dev/?world=lanterns) with `?world=name` to join or create an unranked room. The **Friends** list appears inside these rooms. Press Escape to return to global play. Live rooms appear first, followed by the others in level order. The coloured dots count stars eaten by the hole. The server saves those counts and levels in `worlds.json` and returns the counts in `/api/worlds` as `stats`.
+## Run locally
 
-Tap your room’s row to lock it. Share the four-digit PIN with friends. They can use the number pad or open `?world=name&pin=1234`. Only the player who set the PIN can unlock the room. The lock clears when that player leaves.
+Use [Node.js](https://nodejs.org/) 24. The game and server use built-in modules, so you can start immediately.
 
-![Playing Moth](docs/play.jpg)
-
-## Run it
-
-You need [Node.js](https://nodejs.org) 24. There is nothing to install.
-
-```bash
+```sh
 npm start
 ```
 
-Then open <http://localhost:8080>.
+Open <http://localhost:8080/>. To try multiplayer, use two separate browser profiles so each moth has its own player ID. Finish a solo flight in both, then join the same World.
 
-| Command | What it does |
-| --- | --- |
-| `npm start` | Runs the game and the leaderboard |
-| `npm run check` | Checks physics, replays, leaderboard controls, World entry, cocoons and personal records |
-| `npm run blazium` | Builds the Blazium version in `dist/blazium/web` |
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `8080` | HTTP and WebSocket port |
+| `MOTH_DATA` | `data/` | Daily replays, solo records, World standings and Friends room history |
+| `MOTH_COUNT_MS` | `3000` | Friends round countdown in milliseconds |
+
+Fly mounts the persistent `moth_data` volume at `/data`. Use a separate directory for local experiments. The automated checks use temporary data.
+
+## Check a change
+
+Run these from the repository root. The Blazium build goes to `dist/blazium/web/`. The last two commands use Lua 5.4.
+
+```sh
+npm run check
+npm run blazium
+lua5.4 blazium/check-routes.lua
+lua5.4 blazium/check-lobby.lua
+```
+
+- [check.js](check.js) covers physics, replays, cocoon revivals, menus, Friends rooms, scores and the packaged Blazium page.
+- [check-seats.js](check-seats.js) tests public World entry, version mismatches, idle departures, top tens and persistence.
+- [blazium/check-live.js](blazium/check-live.js) tests the browser adapter with a simulated SDK and lobby service. The Lua checks exercise the hosted callbacks offline. Test live admission separately.
 
 ## How it works
 
-- [index.html](index.html) is the whole game: rules, drawing and sound, with no libraries.
-- [server.js](server.js) serves the game, verifies scores, tracks active moths and runs live rooms.
-- [songs](songs) holds the music, made with Suno.
-- [blazium](blazium) builds the plain page for Blazium.
+[index.html](index.html) contains the simulation, drawing, controls and sound. [server.js](server.js) serves the game, handles connections and stores scores. [replay.js](replay.js) runs the same game code in a worker thread to verify solo, hosted World and Friends scores from taps. Public Worlds run on the server and send a snapshot plus recent inputs to each new arrival.
 
-The server does not trust scores. The game sends a list of taps, and the server plays the run again with the same code to work out the score. So the game must give the same result on every device.
-
-If you change only public World rules, raise `WORLD_SIM` and the matching server check. For changes to solo or Friends rules, raise `SIM` in `index.html`. That starts a new leaderboard, because old taps no longer fit the new rules.
+The server reads both simulation versions from `index.html`. Change `SIM` for solo or Friends rule changes that invalidate old replays. This starts a fresh solo board. Change `WORLD_SIM` for public World rule changes. Keep both versions unchanged for visual or documentation edits.
 
 ## Release
 
-Keep the server and both browser packs on the same simulation version. Run `npm run check` and `npm run blazium` first. Run `lua blazium/check-routes.lua` and `lua blazium/check-lobby.lua` to check the hosted routes and lobby callbacks offline.
-
-1. Run `fly deploy` for the game and score server.
-2. Update the itch.io browser pack with the same game and the Fly API address.
-3. Push a version tag such as `v1.0.20`. GitHub checks the game, publishes the Blazium routes `/board`, `/score` and `/seat` from `blazium/sapi`, uploads the browser pack, then publishes the Scripted lobby pack. In the owner dashboard, enable Scripted API with anonymous calls and set the [lobby mode](blazium/LOBBIES.md) to Scripted. Promote the pack to Stable and select it in the browser player.
-
-Blazium submits daily personal bests and completed single-player World flights for verification. If the score service is unavailable, the Moth tab shows local flights. With browser storage available, reloading retries today’s unverified solo best.
+1. Run the checks above from the commit you intend to ship. Deploy the server with `fly deploy` and check [health](https://moth-lanterns.fly.dev/healthz).
+2. For itch.io, package `index.html` and `songs/` at the root of a ZIP. Set the packaged page’s `moth:api` value to `https://moth-lanterns.fly.dev/api`. Select that upload for browser play and hide older downloads so they remain available for rollback.
+3. For Blazium, push a new `vX.Y.Z` tag. The [release workflow](.github/workflows/blazium.yml) checks the game, publishes the score routes, uploads the web build and publishes the lobby pack. In the dashboard, enable the Scripted API and anonymous calls for scores. Enable lobbies and select Scripted mode for multiplayer. Promote the version to Stable and select it as the browser player’s full game. Follow the [lobby guide](blazium/LOBBIES.md) to verify the settings and pack.
+4. Launch each public build. Check a solo score and join the same World from two players. Confirm that leaving frees a spot and switching Worlds loads the other board.
 
 ## Licence
 
-The code is [MIT](LICENSE). The [songs](songs) were made with Suno and are covered by [Suno's terms](https://suno.com/terms) instead.
+The code uses the [MIT licence](LICENSE). The [songs](songs/README.md) were made with Suno and are covered by [Suno’s terms](https://suno.com/terms).

@@ -1,6 +1,8 @@
 # Live Worlds on Blazium
 
-Signed-in players with a game license can fly together in a Scripted lobby. Each room fits four moths. Guests and games configured for Relay keep the single-player path. The [Blazium Web SDK](https://docs.blazium.games/docs/web-sdk) requires sign-in for lobby credentials. The [browser player](https://docs.blazium.games/docs/web-player) limits the HTML pack to Blazium services.
+See [issue #73](https://github.com/cenetex/moth/issues/73) for the open admission and score service problems.
+
+Scripted lobbies are for signed-in players with a game license. Each room fits four moths. Guests and games configured for Relay keep the single-player path. The [Blazium Web SDK](https://docs.blazium.games/docs/web-sdk) requires sign-in for lobby credentials. The [browser player](https://docs.blazium.games/docs/web-player) limits the HTML pack to Blazium services.
 
 These rooms are separate from Fly and itch.io. Live Blazium flights are **unranked**. The lobby orders inputs but does not replay the physics to verify scores. It never calls the score service or accepts a client score. A Scripted API outage can affect the leaderboard while the lobby still works.
 

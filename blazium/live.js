@@ -6,6 +6,28 @@ window.mothLive = (() => {
   let current = null, subscribed = false;
   addEventListener("pagehide", () => current?.close());
 
+  // The SDK can reply with an object or JSON text. Missing or invalid replies
+  // leave the player on the solo path.
+  function sdkCall(method) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve({}), 8000);
+      function finish(reply) {
+        clearTimeout(timer);
+        try {
+          const data = typeof reply === "string" ? JSON.parse(reply) : reply;
+          resolve(data || {});
+        } catch {
+          resolve({});
+        }
+      }
+      try {
+        window.Blazium.godotCall(method, "", finish);
+      } catch {
+        finish();
+      }
+    });
+  }
+
   async function session() {
     if (!window.Blazium || typeof WebSocket === "undefined") return null;
     if (!subscribed && window.Blazium.godotOnEvent) {
@@ -15,7 +37,7 @@ window.mothLive = (() => {
         if (name === "auth.changed") available().then((ok) => window.mothLive.onchange?.(ok));
       });
     }
-    const [config, auth] = await Promise.all([bzCall("lobby.config"), bzCall("auth.getState")]);
+    const [config, auth] = await Promise.all([sdkCall("lobby.config"), sdkCall("auth.getState")]);
     if (!config.ok || !config.data?.enabled || config.data.type !== "scripted" ||
         !auth.ok || !auth.data?.signed_in || auth.data.guest) return null;
     const game = JSON.parse(window.Blazium.getInitDataJson()).game?.uid;
@@ -125,7 +147,7 @@ window.mothLive = (() => {
     async function connect({ game, user }, create, id) {
       // A separate short-lived admission ticket is required for listing and
       // joining. Credentials go only to the two fixed Blazium origins.
-      const scoped = await bzCall("lobby.token");
+      const scoped = await sdkCall("lobby.token");
       if (abort.signal.aborted || !scoped.ok || scoped.data?.guest || !scoped.data?.token)
         throw new Error("Sign in");
       const token = scoped.data.token;
@@ -160,7 +182,7 @@ window.mothLive = (() => {
     async function start() {
       const identity = await session();
       if (!identity || !/^[a-z0-9-]{1,24}$/.test(name)) return finish("World unavailable");
-      const roomName = "moth:" + SIM + ":" + (typeof WORLD_SIM === "undefined" ? 0 : WORLD_SIM) + ":" + name;
+      const roomName = "moth:" + SIM + ":" + WORLD_SIM + ":" + name;
       await connect(identity, false);
       const { lobbies } = await ask("list_lobbies", {});
       ws.onclose = ws.onmessage = null;

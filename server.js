@@ -1,142 +1,26 @@
-// Moth score server. No dependencies. Serves the game and a daily board.
-// A score is never trusted: the client sends its taps, and the server re-plays
-// the run with the game's own code to compute the score.
+// Serve Moth, run live Worlds and verify submitted flights against the game's own rules.
 "use strict";
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 const crypto = require("crypto");
-const { Worker } = require("worker_threads");
+const { Worker } = require("node:worker_threads");
+const { HTML, SIM, WORLD_SIM, SEATS, MAX_STEPS, gameContext, replay, worldReplay } = require("./replay");
 
 const PORT = +process.env.PORT || 8080;
 const DATA = process.env.MOTH_DATA || path.join(__dirname, "data");
-const HTML = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
-const GAME_CODE = HTML.match(/<script>([\s\S]*?)<\/script>/)[1];
-const GAME = new vm.Script(GAME_CODE, {
-  filename: "moth.js",
-});
-const MAX_STEPS = 60 * 60 * 20,
-  MAX_TAPS = 6000,
+const MAX_TAPS = 6000,
   MAX_BODY = 64 * 1024,
   TOP = 20;
 
-// Score the same fixed steps as a ghost. Skip sound, drawing effects and flight recording.
-const SOLO_RUN = `(function (day, list) {
-  DAY = day; daily = true; ghosting = true; reset();
-  let i = 0;
-  for (let s = 0; s < ${MAX_STEPS} && w.p.state !== 'dead'; s++) {
-    while (i < list.length && list[i] === s) { act(); i++; }
-    update(STEP);
-    w.stepN++;
-  }
-  return { dead: w.p.state === 'dead', score: w.p.pot.score, lights: w.p.hops, used: i, sim: SIM };
-})`;
-const REPLAY = new vm.Script(SOLO_RUN);
-
-// A world round played again from its taps, the way every screen played it. Its score is the
-// pot: the score all the moths of the round shared.
-const WORLD_RUN = `(function (name, n, taps, max) {
-  WORLD = name; daily = false; ghosting = true;
-  net.n = n; net.r = 1; net.me = 0;
-  reset();
-  taps = taps.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  let i = 0;
-  const gone = () => w.moths.every((m) => m.state === 'dead');
-  // The stars the hole ate, by kind. A star's kind is read before each step, since eating it
-  // clears its sign.
-  const stats = { plain: 0, drift: 0, twin: 0, pulsar: 0, fade: 0, sign: 0, revive: 0 };
-  const kinds = [];
-  while (w.stepN < max && !gone()) {
-    while (i < taps.length && taps[i][0] < w.stepN) i++;
-    while (i < taps.length && taps[i][0] === w.stepN) {
-      const m = w.moths[taps[i][1]];
-      if (m && m.state !== 'dead') { w.p = m; act(); w.p = lead(); }
-      i++;
-    }
-    // The horizon filters into a new array. Keep the original order and count,
-    // since the step can also append new stars and break up a sign.
-    const before = w.nodes, count = before.length;
-    for (let j = 0; j < count; j++) {
-      const n = before[j];
-      kinds[j] = n.rev ? 'revive' : n.con ? 'sign' : n.type;
-    }
-    update(STEP);
-    w.stepN++;
-    for (let j = 0; j < count; j++) if (before[j].eaten) stats[kinds[j]]++;
-  }
-  return { done: gone(), pot: Math.max(...w.moths.map((m) => m.pot.peak)), hash: worldHash(), steps: w.stepN, sim: SIM, stats };
-})`;
-function gameBox() {
-  const noop = () => {};
-  const canvas = {
-    getContext: () => ({}),
-    addEventListener: noop,
-    focus: noop,
-    width: 0,
-    height: 0,
-  };
-  const box = {
-    document: { getElementById: () => canvas, querySelector: () => null },
-    addEventListener: noop,
-    requestAnimationFrame: noop,
-    innerWidth: 400,
-    innerHeight: 640,
-    devicePixelRatio: 1,
-  };
-  box.window = box;
-  return box;
-}
-function replay(day, taps) {
-  const ctx = vm.createContext(gameBox());
-  GAME.runInContext(ctx, { timeout: 1000 });
-  return REPLAY.runInContext(ctx, { timeout: 3000 })(day, taps);
-}
-// A hosted single-player flight uses exactly the public World's slot zero and cocoon rules.
-const HOSTED_RUN = `(function (name, taps) {
-  WORLD = name; daily = false; ghosting = true; results.managed = true;
-  net.n = 1; net.r = 1; reset(); changePlayer(0, "join");
-  let i = 0;
-  while (!mine().departed && w.stepN < ${MAX_STEPS}) {
-    while (i < taps.length && taps[i] === w.stepN) {
-      if (mine().state !== "play") return null;
-      act(); i++;
-    }
-    update(STEP); w.stepN++;
-  }
-  return mine().departed && i === taps.length ? { score: mine().record } : null;
-})`;
-const WORLD_SCRIPT = new vm.Script(WORLD_RUN);
-function worldReplay(name, n, taps, max) {
-  const ctx = vm.createContext(gameBox());
-  GAME.runInContext(ctx, { timeout: 1000 });
-  return WORLD_SCRIPT.runInContext(ctx, { timeout: 60000 })(name, n, taps, max);
-}
 // A long round takes seconds to play again, so it is played off the main thread, one at a time.
 let worker = null;
 const asks = new Map();
 let askN = 0;
 function replayLater(kind, ...args) {
   if (!worker) {
-    worker = new Worker(
-      `const { parentPort, workerData } = require("worker_threads");
-      const vm = require("vm");
-      const GAME = new vm.Script(workerData.code, { filename: "moth.js" });
-      const runs = { solo: new vm.Script(workerData.solo), world: new vm.Script(workerData.world), hosted: new vm.Script(workerData.hosted) };
-      const box = eval("(" + workerData.box + ")");
-      parentPort.on("message", (m) => {
-        let out;
-        try {
-          const ctx = vm.createContext(box());
-          GAME.runInContext(ctx, { timeout: 1000 });
-          out = runs[m.kind].runInContext(ctx, { timeout: 60000 })(...m.args);
-        } catch (e) {
-          out = { error: String(e && e.message) };
-        }
-        parentPort.postMessage({ id: m.id, out });
-      });`,
-      { eval: true, workerData: { code: GAME_CODE, solo: SOLO_RUN, world: WORLD_RUN, hosted: HOSTED_RUN, box: gameBox.toString() } },
-    );
+    worker = new Worker(require.resolve("./replay"), { workerData: { html: HTML } });
     worker.unref();
     worker.on("message", ({ id, out }) => {
       const a = asks.get(id);
@@ -207,7 +91,7 @@ const dayOk = (day) => {
     Number.isFinite(t) && Math.abs(Date.now() - t - 12 * 3600e3) <= 36 * 3600e3
   );
 };
-const fileOf = (day) => path.join(DATA, `${day}.v${SIMV}.json`);
+const fileOf = (day) => path.join(DATA, `${day}.v${SIM}.json`);
 const boards = new Map();
 function load(day) {
   if (!boards.has(day)) {
@@ -220,19 +104,16 @@ function load(day) {
   }
   return boards.get(day);
 }
-function save(day) {
+function saveJSON(file, value) {
   fs.mkdirSync(DATA, { recursive: true });
-  const tmp = fileOf(day) + ".tmp";
-  fs.writeFileSync(tmp, JSON.stringify(boards.get(day)));
-  fs.renameSync(tmp, fileOf(day));
+  const tmp = file + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(value));
+  fs.renameSync(tmp, file);
 }
-// The game's simulation version. Boards are kept per version, because taps
-// recorded under one set of rules do not re-play under another.
-const SIMV = replay(new Date().toISOString().slice(0, 10), [0]).sim;
 
 // Keep one verified personal record per player across daily skies under the same rules.
 // Daily taps stay separate so ghosts always fly on the sky that produced them.
-const recordsFile = path.join(DATA, "moths.v" + SIMV + ".json");
+const recordsFile = path.join(DATA, "moths.v" + SIM + ".json");
 const records = fs.existsSync(recordsFile) ? JSON.parse(fs.readFileSync(recordsFile, "utf8")) : {};
 const recordKey = (id) => crypto.createHash("sha256").update("moth-record:" + id).digest("hex");
 let leaders;
@@ -241,8 +122,7 @@ function recordFlight(id, score) {
   if (score <= (records[key]?.score || 0)) return;
   records[key] = { name: nameOf(id), score, t: Date.now() };
   leaders = null;
-  fs.writeFileSync(recordsFile + ".tmp", JSON.stringify(records));
-  fs.renameSync(recordsFile + ".tmp", recordsFile);
+  saveJSON(recordsFile, records);
 }
 function globalMoths(id) {
   if (!leaders) {
@@ -287,23 +167,21 @@ function statsOf(name) {
   return Object.fromEntries(KINDS.map((k) => [k, s[k] || 0]));
 }
 function saveLevels() {
-  const names = Object.keys(levels).filter((name) => !ranked(name));
+  const names = Object.keys(levels).filter((name) => !isPublicWorld(name));
   if (names.length > 5000)
     for (const k of names.sort((a, b) => levels[a].level - levels[b].level).slice(0, names.length - 5000)) delete levels[k];
-  fs.mkdirSync(DATA, { recursive: true });
-  fs.writeFileSync(LEVELS + ".tmp", JSON.stringify(levels));
-  fs.renameSync(LEVELS + ".tmp", LEVELS);
+  saveJSON(LEVELS, levels);
 }
 // Public skies persist their own ten best moths. Live membership only exists on sockets.
 // Old reservations have no authority. Keep historical levels, statistics and private rooms.
-const ranked = (name) => levels[name]?.public === true;
+const isPublicWorld = (name) => levels[name]?.public === true;
 for (const row of Object.values(levels)) {
   if (!Array.isArray(row.seats)) continue;
   row.public = true;
   delete row.seats;
 }
 function publicSkies() {
-  const names = Object.keys(levels).filter(ranked).sort();
+  const names = Object.keys(levels).filter(isPublicWorld);
   // Always offer a choice, including a quiet sky when every existing one is busy.
   let vacant = names.some((name) => !rooms.get(name)?.peers.size);
   for (let i = 1; (names.length < 3 || !vacant) && names.length < MAX_ROOMS; i++) {
@@ -344,16 +222,13 @@ function worldBest(name, id, score) {
 function scoreRound(name, n, taps, steps) {
   if (!n) return Promise.resolve(null);
   return replayLater("world", name, n, taps, steps).then((run) => {
-    if (!run || run.error || run.sim !== SIMV) return null;
+    if (!run || run.error || run.sim !== SIM) return null;
     const stats = statsOf(name);
     for (const k of KINDS) stats[k] += run.stats[k] || 0;
     levels[name] = { ...levels[name], level: Math.max(run.pot, levelOf(name)), t: Date.now(), stats };
     saveLevels();
     const room = rooms.get(name);
-    if (room) {
-      cast(room, { t: "lv", n: levelOf(name) });
-      for (const peer of room.peers) sendStandings(peer);
-    }
+    if (room) cast(room, { t: "lv", n: levelOf(name) });
     return run;
   });
 }
@@ -436,12 +311,12 @@ function submit(req, res, route) {
     if (!dayOk(day)) return send(res, 400, { error: "bad day" });
     if (typeof id !== "string" || !/^[A-Za-z0-9_-]{16,64}$/.test(id))
       return send(res, 400, { error: "bad id" });
-    if (m.v !== SIMV) return send(res, 409, { error: "version", sim: SIMV });
+    if (m.v !== SIM) return send(res, 409, { error: "version", sim: SIM });
     if (route === "/api/board") return send(res, 200, view(day, id));
     if (forSeat) {
-      if (m.worldSim !== 1) return send(res, 409, { error: "version", worldSim: 1 });
+      if (m.worldSim !== WORLD_SIM) return send(res, 409, { error: "version", worldSim: WORLD_SIM });
       publicSkies();
-      if (m.name !== undefined && (typeof m.name !== "string" || !ranked(m.name)))
+      if (m.name !== undefined && (typeof m.name !== "string" || !isPublicWorld(m.name)))
         return send(res, 400, { error: "unknown world" });
       if (taps === undefined) return send(res, 200, standings(m.name, id));
       if (!m.name) return send(res, 400, { error: "missing world" });
@@ -457,15 +332,14 @@ function submit(req, res, route) {
       )
         return send(res, 400, { error: "bad taps" });
     }
+    if (asks.size >= 8) return send(res, 503, { error: "busy" });
     // Hosted games can only enter the board through a verified solo replay.
     if (forSeat) {
-      if (asks.size >= 8) return send(res, 503, { error: "busy" });
       const result = await replayLater("hosted", m.name, taps);
       if (!result || result.error) return send(res, 400, { error: "invalid flight" });
       worldBest(m.name, id, result.score);
       return send(res, 200, standings(m.name, id));
     }
-    if (asks.size >= 8) return send(res, 503, { error: "busy" });
     const run = await replayLater("solo", day, taps);
     if (!run || run.error) return send(res, 500, { error: "replay failed" });
     if (!run.dead) return send(res, 400, { error: "run not finished" });
@@ -473,7 +347,7 @@ function submit(req, res, route) {
       old = b[id];
     if (run.score > 0 && (!old || run.score > old.score)) {
       b[id] = { score: run.score, lights: run.lights, t: Date.now(), taps };
-      save(day);
+      saveJSON(fileOf(day), b);
     }
     recordFlight(id, run.score);
     send(res, 200, {
@@ -485,75 +359,8 @@ function submit(req, res, route) {
   });
 }
 
-// ---- Blazium lobby admit (remove when api.blazium.online lets the play frame in itself) ----
-// Blazium's lobby API only answers blazium.games, not the game's play frame. So the frame asks here,
-// with the player's own short "lobby" token, and gets back only the ticket. The token is checked to be
-// a lobby token for Moth, passed on once, and never logged, kept or sent back.
-const bzApi = () => process.env.BLAZIUM_API || "https://api.blazium.online/api/v1",
-  BZ_GAME = process.env.BLAZIUM_GAME_UID || "8e4a77a7-0bad-4fef-934c-633a855d296d",
-  BZ_LOBBY = /^[A-Za-z0-9_-]{1,64}$/;
-function bzClaims(auth) {
-  const m = /^Bearer ([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(auth || "");
-  if (!m || auth.length > 4096) return null;
-  try {
-    const c = JSON.parse(Buffer.from(m[2], "base64url").toString("utf8"));
-    if (c.aud !== "blazium.games/scoped/lobby" || c.game_uid !== BZ_GAME) return null;
-    if (typeof c.exp !== "number" || c.exp * 1000 < Date.now()) return null;
-    return c;
-  } catch (e) {
-    return null;
-  }
-}
-function bzAdmit(req, res) {
-  const ip = req.headers["fly-client-ip"] || req.socket.remoteAddress || "";
-  if (limited("bz:" + ip)) return send(res, 429, { error: "slow down" });
-  const auth = req.headers.authorization || "";
-  if (!bzClaims(auth)) return send(res, 401, { error: "not a Moth lobby token" });
-  let raw = "";
-  req.on("data", (c) => {
-    raw += c;
-    if (raw.length > 1024) req.destroy();
-  });
-  req.on("end", async () => {
-    let m;
-    try {
-      m = JSON.parse(raw || "{}");
-    } catch (e) {
-      return send(res, 400, { error: "bad json" });
-    }
-    const lobby = typeof m.lobby_id === "string" ? m.lobby_id : "";
-    if (lobby && !BZ_LOBBY.test(lobby)) return send(res, 400, { error: "bad lobby" });
-    const create = m.op === "create",
-      body = create ? { game_uid: BZ_GAME, lobby_type: "relay" } : { game_uid: BZ_GAME, ...(lobby ? { lobby_id: lobby } : {}) },
-      url = bzApi() + (create ? "/private/lobbies" : "/private/lobbies/" + BZ_GAME + "/join");
-    try {
-      const r = await fetch(url, {
-        method: "POST",
-        headers: { authorization: auth, "content-type": "application/json" },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(8000),
-      });
-      const b = await r.json().catch(() => null),
-        d = (b && typeof b.data === "object" && b.data) || b || {};
-      if (!r.ok || typeof d.ticket !== "string")
-        return send(res, r.ok ? 502 : r.status, { error: String((b && b.error && b.error.message) || "admit refused").slice(0, 120) });
-      send(res, 200, { ticket: d.ticket });
-    } catch (e) {
-      send(res, 502, { error: "blazium unreachable" });
-    }
-  });
-}
-
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
-  if (req.method === "OPTIONS" && url.pathname === "/api/blazium/admit") {
-    res.writeHead(204, {
-      "access-control-allow-origin": "*",
-      "access-control-allow-headers": "content-type, authorization",
-      "access-control-allow-methods": "POST",
-    });
-    return res.end();
-  }
   if (req.method === "OPTIONS") return send(res, 204, "");
   if (req.method === "GET" && url.pathname === "/") {
     return send(
@@ -571,7 +378,7 @@ const server = http.createServer((req, res) => {
   if (req.method === "GET" && url.pathname === "/api/board") {
     const day = url.searchParams.get("day");
     if (!dayOk(day)) return send(res, 400, { error: "bad day" });
-    if (+url.searchParams.get("v") !== SIMV)
+    if (+url.searchParams.get("v") !== SIM)
       return send(res, 200, {
         day,
         total: 0,
@@ -590,7 +397,7 @@ const server = http.createServer((req, res) => {
     const names = [...new Set([...rooms.keys(), ...Object.keys(levels)])];
     return send(res, 200, {
       worlds: names
-        .filter((name) => !ranked(name))
+        .filter((name) => !isPublicWorld(name))
         .map((name) => {
           const r = rooms.get(name);
           return { name, here: r ? r.peers.size : 0, run: !!r && r.state !== "open", level: levelOf(name), locked: !!(r && r.pin), stats: statsOf(name) };
@@ -600,20 +407,15 @@ const server = http.createServer((req, res) => {
       seats: SEATS,
     });
   }
-  if (req.method === "POST" && url.pathname === "/api/blazium/admit") return bzAdmit(req, res);
   if (req.method === "GET" && url.pathname === "/healthz")
     return send(res, 200, "ok", "text/plain");
   send(res, 404, { error: "not found" });
 });
 
-
-// ---- worlds: a shared sky per name, over a WebSocket ----
-// The server keeps the clock and the taps of each round, and sends every tap to every moth.
-// It does not play the rules: each screen does, from the same seed and the same taps.
+// Public Worlds advance on the server. Friends rooms relay taps and replay the round when it ends.
 const STEP_MS = 1000 / 60,
   WINDOW = 30, // a tap may be this many steps late; older ones are moved up to it
   COUNT_MS = +process.env.MOTH_COUNT_MS || 3000,
-  SEATS = 8,
   ROUND_MS = 30 * 60e3,
   MAX_ROOMS = 1000,
   MAX_LIVE_SKIES = 48, // Active public skies each run a game VM on the 256 MiB machine.
@@ -786,13 +588,6 @@ function onWorldMsg(room, peer, m) {
     room.taps.push([s, i]);
     return cast(room, { t: "tap", r: room.r, s, i, q: Number.isInteger(m.q) ? m.q : 0 });
   }
-  // A Blazium player names its moth with its Blazium name, once it is in the lobby.
-  if (m.t === "name" && typeof m.n === "string") {
-    const n = m.n.replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 24);
-    if (!n || room.names.size >= 64) return;
-    room.names.set(peer.tab, n);
-    return cast(room, { t: "names", r: room.r, names: room.seats.map((t) => room.names.get(t) || "") });
-  }
   // Any moth here may lock the world. It gets a PIN to share; only it may unlock. The lock goes
   // when that moth leaves.
   if (m.t === "lock" && !room.pin) {
@@ -817,7 +612,7 @@ function onWorldMsg(room, peer, m) {
 const liveIds = new Set();
 let liveSkies = 0;
 const SKY = new vm.Script(`(function (name, count) {
-  WORLD = name; daily = false; ghosting = true; results.managed = true;
+  WORLD = name; daily = false; ghosting = true; inPublicWorld = true;
   net.n = count; net.r = 1; reset();
   const owners = [];
   return {
@@ -852,10 +647,8 @@ const SKY = new vm.Script(`(function (name, count) {
   };
 })`);
 function createSky(name) {
-  const context = vm.createContext(gameBox());
-  GAME.runInContext(context, { timeout: 1000 });
   const room = { name, peers: new Set(), names: Array(SEATS).fill(""), last: Array(SEATS).fill(-1), t0: Date.now(), taps: [],
-    sim: SKY.runInContext(context)(name, SEATS) };
+    sim: SKY.runInContext(gameContext())(name, SEATS) };
   rooms.set(name, room);
   liveSkies++;
   room.timer = setInterval(() => advanceSky(room), 100);
@@ -927,7 +720,7 @@ function joinWorld(req, sock, head) {
     id = url.searchParams.get("id") || "",
     key = req.headers["sec-websocket-key"],
     ip = req.headers["fly-client-ip"] || req.socket.remoteAddress || "";
-  let tab = url.searchParams.get("tab") || "";
+  const tab = url.searchParams.get("tab") || "";
   if (url.pathname !== "/api/world" || typeof key !== "string" || !/websocket/i.test(req.headers.upgrade || "")) {
     sock.end("HTTP/1.1 400 Bad Request\r\n\r\n");
     return;
@@ -946,13 +739,13 @@ function joinWorld(req, sock, head) {
     p.writeUInt16BE(code, 0);
     sock.end(Buffer.concat([Buffer.from([0x88, p.length]), p]));
   };
-  if (+url.searchParams.get("v") !== SIMV) return refuse(4009, "new version");
+  if (+url.searchParams.get("v") !== SIM) return refuse(4009, "new version");
   if (!/^[a-z0-9-]{1,24}$/.test(name) || !/^[A-Za-z0-9_-]{6,40}$/.test(tab)) return refuse(4000, "bad name");
   if ((perIp.get(ip) || 0) >= MAX_PER_IP) return refuse(4029, "slow down");
   if (!rooms.has(name) && rooms.size >= MAX_ROOMS) return refuse(4013, "too many worlds");
   let room = rooms.get(name);
-  if (ranked(name)) {
-    if (url.searchParams.get("worldSim") !== "1") return refuse(4009, "new version");
+  if (isPublicWorld(name)) {
+    if (url.searchParams.get("worldSim") !== String(WORLD_SIM)) return refuse(4009, "new version");
     if (!/^[A-Za-z0-9_-]{16,64}$/.test(id)) return refuse(4000, "bad id");
     if (!room && liveSkies >= MAX_LIVE_SKIES) return refuse(4013, "Try a busy World");
     if (liveIds.has(id)) return refuse(4000, "Already flying");
@@ -1003,7 +796,6 @@ function joinWorld(req, sock, head) {
   else peer.send({ t: "open", r: room.r });
   cast(room, { t: "here", n: room.peers.size });
   peer.send({ t: "lv", n: levelOf(name) });
-  sendStandings(peer);
   peer.send(room.pin && room.locker === tab ? { t: "pin", pin: room.pin } : { t: "lock", on: !!room.pin });
   if (head && head.length) peer.data(head);
 }
