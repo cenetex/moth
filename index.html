@@ -341,49 +341,67 @@
         const top = ownGhosts().map((run, i) => ({ name: i ? "Run " + (i + 1) : "Your best", score: run.score }));
         board = { local: true, top, total: top.length, rank: 0 };
       }
+      // Blazium may hide Retry-After on a cross-origin gateway error.
+      function retryDelay(response) {
+        const header = response?.headers?.get("Retry-After");
+        if (header) {
+          const ms = /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header) - Date.now();
+          if (Number.isFinite(ms)) return Math.max(0, ms);
+        }
+        return response?.status === 429 ? 60000 : API ? 1500 : 30000;
+      }
+      let boardRequest = 0;
       function loadBoard() {
         board = null;
         boardMsg = "";
         if (!daily) return;
         if (!BOARD) return localBoard();
         // Include the player in the body so a returning moth sees its rank even after a zero.
-        fetch(BOARD + "/board", {
-          method: "POST",
-          headers: { "content-type": API ? "text/plain" : "application/json" },
-          body: JSON.stringify({ day: DAY, id: pid, v: SIM }),
-        })
-          .then((r) => r.json())
-          .then((b) => { if (daily && !board) gotBoard(b); })
-          .catch(() => { if (daily && !board) localBoard(); });
+        return requestBoard("board", { day: DAY, id: pid, v: SIM });
       }
-      async function submitRun() {
+      function submitRun() {
         if (!BOARD || !daily || !w.p.pot.score) return;
-        // A full replay queue can return 503. Retry once with the original flight
-        // even if the player has already started another run.
-        const request = {
-          method: "POST",
-          headers: { "content-type": API ? "text/plain" : "application/json" },
-          body: JSON.stringify({ day: DAY, id: pid, taps: w.p.taps, v: SIM }),
-        };
-        try {
-          let response = await fetch(BOARD + "/score", request);
-          if (response.status === 503) {
-            await new Promise((done) => setTimeout(done, 1500));
-            response = await fetch(BOARD + "/score", request);
-          }
-          const b = await response.json();
-          if (!daily) return;
-          if (b.error === "version") {
-            boardMsg = "New version out: reload to post scores";
+        return requestBoard("score", { day: DAY, id: pid, taps: w.p.taps, v: SIM });
+      }
+      async function requestBoard(route, payload) {
+        const request = ++boardRequest, body = JSON.stringify(payload);
+        const current = () => request === boardRequest && daily && payload.day === DAY;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          let response;
+          try {
+            response = await fetch(BOARD + "/" + route, {
+              method: "POST",
+              headers: { "content-type": API ? "text/plain" : "application/json" },
+              body,
+              signal: AbortSignal.timeout(route === "board" ? 12000 : 30000),
+            });
+            if (!current()) return;
+            if (response.status === 429 || response.status >= 500) throw new Error("Busy");
+            const b = await response.json();
+            if (!current()) return;
+            if (b.error === "version" || b.stale) {
+              localBoard();
+              boardMsg = "New version · reload";
+              return;
+            }
+            if (response.ok === false || b.error) throw new Error("Rejected");
+            gotBoard(b);
+            boardMsg = "";
             return;
+          } catch {
+            if (!current()) return;
+            localBoard();
+            const retry = API ? response?.status === 503 :
+              !response || response.status === 429 || response.status >= 500;
+            const wait = retryDelay(response);
+            if (attempt || !retry || wait > 120000) {
+              boardMsg = "Board unavailable · local flights";
+              return;
+            }
+            boardMsg = "Local flights · retrying…";
+            await new Promise((done) => setTimeout(done, wait));
+            if (!current()) return;
           }
-          if (b.error) throw new Error(b.error);
-          gotBoard(b);
-          boardMsg = "";
-        } catch {
-          if (!daily) return;
-          localBoard();
-          boardMsg = "Board not reachable";
         }
       }
       const rr = (a, b) => a + rnd() * (b - a);
