@@ -6,7 +6,7 @@ These rooms are separate from Fly and itch.io. Live Blazium flights are **unrank
 
 ## Enable live play
 
-A version tag publishes the score routes, uploads the browser build and publishes the Scripted lobby pack. The project owner must switch the lobby to Scripted in the dashboard. Deploy keys cannot enable it (Blazium error 4033). Running the Blazium workflow manually on main reads settings and aggregate counters without publishing. These manual commands also work for a lobby-only rollout.
+A version tag publishes the score routes, uploads the browser build and publishes the Scripted lobby pack. The project owner must switch the lobby to Scripted in the dashboard. Deploy keys cannot enable it (Blazium error 4033). A manual run on main defaults to a read-only status check. If the pack appears in Recent packs but Next load checksum is empty, first save both Enable lobbies and Scripted mode. Then run `gh workflow run blazium.yml --ref main -f publish_lobby=true` to test and republish only the lobby. Compare the next load checksum to the published checksum and check lobby activity after a player joins. The following commands also work with a local deploy key.
 
 1. Include the Worlds client with `window.mothLive` support and build the web pack with `npm run blazium`. The build inlines `live.js` and leaves the SDK to the browser host.
 2. Use the [Blazium CLI](https://docs.blazium.games/docs/cli/reference/lobby) with the game's deploy key. From the repository root, check the current settings and publish only the lobby directory.
