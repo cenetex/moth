@@ -94,7 +94,7 @@ function replay(day, taps) {
 }
 // A hosted single-player flight uses exactly the public World's slot zero and cocoon rules.
 const HOSTED_RUN = `(function (name, taps) {
-  WORLD = name; daily = false; ghosting = true; results.managed = true;
+  WORLD = name; daily = false; ghosting = true; inPublicWorld = true;
   net.n = 1; net.r = 1; reset(); changePlayer(0, "join");
   let i = 0;
   while (!mine().departed && w.stepN < ${MAX_STEPS}) {
@@ -287,7 +287,7 @@ function statsOf(name) {
   return Object.fromEntries(KINDS.map((k) => [k, s[k] || 0]));
 }
 function saveLevels() {
-  const names = Object.keys(levels).filter((name) => !ranked(name));
+  const names = Object.keys(levels).filter((name) => !isPublicWorld(name));
   if (names.length > 5000)
     for (const k of names.sort((a, b) => levels[a].level - levels[b].level).slice(0, names.length - 5000)) delete levels[k];
   fs.mkdirSync(DATA, { recursive: true });
@@ -296,14 +296,14 @@ function saveLevels() {
 }
 // Public skies persist their own ten best moths. Live membership only exists on sockets.
 // Old reservations have no authority. Keep historical levels, statistics and private rooms.
-const ranked = (name) => levels[name]?.public === true;
+const isPublicWorld = (name) => levels[name]?.public === true;
 for (const row of Object.values(levels)) {
   if (!Array.isArray(row.seats)) continue;
   row.public = true;
   delete row.seats;
 }
 function publicSkies() {
-  const names = Object.keys(levels).filter(ranked).sort();
+  const names = Object.keys(levels).filter(isPublicWorld).sort();
   // Always offer a choice, including a quiet sky when every existing one is busy.
   let vacant = names.some((name) => !rooms.get(name)?.peers.size);
   for (let i = 1; (names.length < 3 || !vacant) && names.length < MAX_ROOMS; i++) {
@@ -441,7 +441,7 @@ function submit(req, res, route) {
     if (forSeat) {
       if (m.worldSim !== 1) return send(res, 409, { error: "version", worldSim: 1 });
       publicSkies();
-      if (m.name !== undefined && (typeof m.name !== "string" || !ranked(m.name)))
+      if (m.name !== undefined && (typeof m.name !== "string" || !isPublicWorld(m.name)))
         return send(res, 400, { error: "unknown world" });
       if (taps === undefined) return send(res, 200, standings(m.name, id));
       if (!m.name) return send(res, 400, { error: "missing world" });
@@ -485,75 +485,8 @@ function submit(req, res, route) {
   });
 }
 
-// ---- Blazium lobby admit (remove when api.blazium.online lets the play frame in itself) ----
-// Blazium's lobby API only answers blazium.games, not the game's play frame. So the frame asks here,
-// with the player's own short "lobby" token, and gets back only the ticket. The token is checked to be
-// a lobby token for Moth, passed on once, and never logged, kept or sent back.
-const bzApi = () => process.env.BLAZIUM_API || "https://api.blazium.online/api/v1",
-  BZ_GAME = process.env.BLAZIUM_GAME_UID || "8e4a77a7-0bad-4fef-934c-633a855d296d",
-  BZ_LOBBY = /^[A-Za-z0-9_-]{1,64}$/;
-function bzClaims(auth) {
-  const m = /^Bearer ([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(auth || "");
-  if (!m || auth.length > 4096) return null;
-  try {
-    const c = JSON.parse(Buffer.from(m[2], "base64url").toString("utf8"));
-    if (c.aud !== "blazium.games/scoped/lobby" || c.game_uid !== BZ_GAME) return null;
-    if (typeof c.exp !== "number" || c.exp * 1000 < Date.now()) return null;
-    return c;
-  } catch (e) {
-    return null;
-  }
-}
-function bzAdmit(req, res) {
-  const ip = req.headers["fly-client-ip"] || req.socket.remoteAddress || "";
-  if (limited("bz:" + ip)) return send(res, 429, { error: "slow down" });
-  const auth = req.headers.authorization || "";
-  if (!bzClaims(auth)) return send(res, 401, { error: "not a Moth lobby token" });
-  let raw = "";
-  req.on("data", (c) => {
-    raw += c;
-    if (raw.length > 1024) req.destroy();
-  });
-  req.on("end", async () => {
-    let m;
-    try {
-      m = JSON.parse(raw || "{}");
-    } catch (e) {
-      return send(res, 400, { error: "bad json" });
-    }
-    const lobby = typeof m.lobby_id === "string" ? m.lobby_id : "";
-    if (lobby && !BZ_LOBBY.test(lobby)) return send(res, 400, { error: "bad lobby" });
-    const create = m.op === "create",
-      body = create ? { game_uid: BZ_GAME, lobby_type: "relay" } : { game_uid: BZ_GAME, ...(lobby ? { lobby_id: lobby } : {}) },
-      url = bzApi() + (create ? "/private/lobbies" : "/private/lobbies/" + BZ_GAME + "/join");
-    try {
-      const r = await fetch(url, {
-        method: "POST",
-        headers: { authorization: auth, "content-type": "application/json" },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(8000),
-      });
-      const b = await r.json().catch(() => null),
-        d = (b && typeof b.data === "object" && b.data) || b || {};
-      if (!r.ok || typeof d.ticket !== "string")
-        return send(res, r.ok ? 502 : r.status, { error: String((b && b.error && b.error.message) || "admit refused").slice(0, 120) });
-      send(res, 200, { ticket: d.ticket });
-    } catch (e) {
-      send(res, 502, { error: "blazium unreachable" });
-    }
-  });
-}
-
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
-  if (req.method === "OPTIONS" && url.pathname === "/api/blazium/admit") {
-    res.writeHead(204, {
-      "access-control-allow-origin": "*",
-      "access-control-allow-headers": "content-type, authorization",
-      "access-control-allow-methods": "POST",
-    });
-    return res.end();
-  }
   if (req.method === "OPTIONS") return send(res, 204, "");
   if (req.method === "GET" && url.pathname === "/") {
     return send(
@@ -590,7 +523,7 @@ const server = http.createServer((req, res) => {
     const names = [...new Set([...rooms.keys(), ...Object.keys(levels)])];
     return send(res, 200, {
       worlds: names
-        .filter((name) => !ranked(name))
+        .filter((name) => !isPublicWorld(name))
         .map((name) => {
           const r = rooms.get(name);
           return { name, here: r ? r.peers.size : 0, run: !!r && r.state !== "open", level: levelOf(name), locked: !!(r && r.pin), stats: statsOf(name) };
@@ -600,16 +533,12 @@ const server = http.createServer((req, res) => {
       seats: SEATS,
     });
   }
-  if (req.method === "POST" && url.pathname === "/api/blazium/admit") return bzAdmit(req, res);
   if (req.method === "GET" && url.pathname === "/healthz")
     return send(res, 200, "ok", "text/plain");
   send(res, 404, { error: "not found" });
 });
 
-
-// ---- worlds: a shared sky per name, over a WebSocket ----
-// The server keeps the clock and the taps of each round, and sends every tap to every moth.
-// It does not play the rules: each screen does, from the same seed and the same taps.
+// Public Worlds advance on the server. Friends rooms relay taps and replay the round when it ends.
 const STEP_MS = 1000 / 60,
   WINDOW = 30, // a tap may be this many steps late; older ones are moved up to it
   COUNT_MS = +process.env.MOTH_COUNT_MS || 3000,
@@ -786,13 +715,6 @@ function onWorldMsg(room, peer, m) {
     room.taps.push([s, i]);
     return cast(room, { t: "tap", r: room.r, s, i, q: Number.isInteger(m.q) ? m.q : 0 });
   }
-  // A Blazium player names its moth with its Blazium name, once it is in the lobby.
-  if (m.t === "name" && typeof m.n === "string") {
-    const n = m.n.replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 24);
-    if (!n || room.names.size >= 64) return;
-    room.names.set(peer.tab, n);
-    return cast(room, { t: "names", r: room.r, names: room.seats.map((t) => room.names.get(t) || "") });
-  }
   // Any moth here may lock the world. It gets a PIN to share; only it may unlock. The lock goes
   // when that moth leaves.
   if (m.t === "lock" && !room.pin) {
@@ -817,7 +739,7 @@ function onWorldMsg(room, peer, m) {
 const liveIds = new Set();
 let liveSkies = 0;
 const SKY = new vm.Script(`(function (name, count) {
-  WORLD = name; daily = false; ghosting = true; results.managed = true;
+  WORLD = name; daily = false; ghosting = true; inPublicWorld = true;
   net.n = count; net.r = 1; reset();
   const owners = [];
   return {
@@ -927,7 +849,7 @@ function joinWorld(req, sock, head) {
     id = url.searchParams.get("id") || "",
     key = req.headers["sec-websocket-key"],
     ip = req.headers["fly-client-ip"] || req.socket.remoteAddress || "";
-  let tab = url.searchParams.get("tab") || "";
+  const tab = url.searchParams.get("tab") || "";
   if (url.pathname !== "/api/world" || typeof key !== "string" || !/websocket/i.test(req.headers.upgrade || "")) {
     sock.end("HTTP/1.1 400 Bad Request\r\n\r\n");
     return;
@@ -951,7 +873,7 @@ function joinWorld(req, sock, head) {
   if ((perIp.get(ip) || 0) >= MAX_PER_IP) return refuse(4029, "slow down");
   if (!rooms.has(name) && rooms.size >= MAX_ROOMS) return refuse(4013, "too many worlds");
   let room = rooms.get(name);
-  if (ranked(name)) {
+  if (isPublicWorld(name)) {
     if (url.searchParams.get("worldSim") !== "1") return refuse(4009, "new version");
     if (!/^[A-Za-z0-9_-]{16,64}$/.test(id)) return refuse(4000, "bad id");
     if (!room && liveSkies >= MAX_LIVE_SKIES) return refuse(4013, "Try a busy World");

@@ -110,8 +110,7 @@
         (document.querySelector('meta[name="moth:api"]') || {}).content || ""
       ).replace(/\/$/, "");
       const BOARD = API || (document.querySelector('meta[name="moth:board"]') || {}).content || "";
-      // ?world=name: a shared sky. Every moth in that world at the same time flies in it.
-      // World runs are not scored on the board.
+      // Direct links open unranked Friends rooms. Public Worlds use the results menu.
       let WORLD = (() => {
         if (!API) return "";
         const m = typeof location !== "undefined" && /[?&]world=([^&#]*)/.exec(location.search);
@@ -267,11 +266,15 @@
         boardMsg = "",
         myName = store("moth.name") || "";
       // Browsing is free. A place is occupied only while the socket is in the sky.
-      const results = { worlds: false, seat: null, pending: false, error: "", notice: "", managed: false,
-        refreshed: 0, relay: false, request: 0, lastWorld: 0 };
-      const ranked = () => results.managed;
-      let relayAvailable = false;
-      const onlineSky = () => !!API || results.relay;
+      const results = {
+        worlds: false, seat: null, pending: false, error: "", refreshed: 0, request: 0,
+        scripted: false,
+      };
+      // Public World rules also apply to solo practice and unranked Scripted lobbies.
+      let inPublicWorld = false;
+      // Keep the current flight on the same transport if sign-in changes mid-flight.
+      let scriptedAvailable = false;
+      const onlineSky = () => !!API || results.scripted;
       const selectedWorld = () => results.seat?.worlds.find((x) => x.name === results.seat.name);
       const fullWorld = () => !!API && selectedWorld()?.here >= results.seat?.capacity;
       function standings(b) {
@@ -328,13 +331,13 @@
           seatRequest();
       }
       function leaveSky(reason = "") {
-        if (!ranked()) return;
+        if (!inPublicWorld) return;
         const m = mine(), name = WORLD, hosted = !onlineSky();
         const taps = hosted && m?.record > 0 ? m.taps.slice(0, m.recordLength) : undefined;
-        results.lastWorld = m?.record || 0;
+        const score = m?.record || 0;
         netDrop();
-        results.managed = false;
-        results.relay = relayAvailable;
+        inPublicWorld = false;
+        results.scripted = scriptedAvailable;
         results.worlds = true;
         WORLD = "";
         daily = true;
@@ -347,7 +350,7 @@
         reset();
         w.p.state = "dead";
         w.p.deadT = 1;
-        w.p.pot.score = results.lastWorld;
+        w.p.pot.score = score;
         menu.hits = [];
         if (reason) results.error = reason;
         else if (API || taps) seatRequest(name, taps);
@@ -359,7 +362,7 @@
           return tap();
         }
         if (results.pending) {
-          if (!results.relay) return;
+          if (!results.scripted) return;
           // Joining a Scripted lobby is independent of the score service.
           results.request++;
           results.pending = false;
@@ -367,7 +370,7 @@
         if (!results.seat || fullWorld()) return seatRequest();
         sound();
         if (!onlineSky()) {
-          results.managed = true;
+          inPublicWorld = true;
           WORLD = results.seat.name;
           daily = false;
           Object.assign(net, { me: 0, n: 1, r: 1, phase: "run", lv: results.seat.level || 0 });
@@ -1199,7 +1202,7 @@
           for (const v of novas)
             for (const p of v.gas) carry(p);
         // Carry a flying moth with its targets without steering its launch velocity.
-        for (const m of w.moths) if (!m.node && (!ranked() || m.state === "play")) carry(m);
+        for (const m of w.moths) if (!m.node && (!inPublicWorld || m.state === "play")) carry(m);
       }
       // Move the anchor too, so the next drift or orbit step keeps the nudge.
       function shiftStar(n, x, y) {
@@ -1519,7 +1522,7 @@
           w.moths.push(m);
         }
         // Public World slots start empty. Joins and departures replay alongside the taps.
-        if (ranked() && net.r) {
+        if (inPublicWorld && net.r) {
           w.startStep = 0;
           for (const m of w.moths) Object.assign(m, { node: null, state: "dead" });
         } else if (WORLD && net.r)
@@ -1731,7 +1734,7 @@
       }
       // The score, counting from what it was to what it is. Only the newest one shows.
       function popScore(was, at) {
-        if (ranked() && w.p !== mine()) return;
+        if (inPublicWorld && w.p !== mine()) return;
         pops = pops.filter((q) => q.was === undefined);
         pops.push({ was, n: w.p.pot.bounceN, text: w.p.pot.score, t: 0, life: 1.4, ...at });
       }
@@ -1779,7 +1782,7 @@
           if (!perfect && w.p.combo >= 3) beep(150, 0.22, "triangle", 0.08);
           w.p.combo = perfect ? w.p.combo + 1 : 0;
           w.p.maxCombo = Math.max(w.p.maxCombo, w.p.combo);
-          if (!ranked()) w.p.log.push(deep ? "D" : perfect ? "C" : ".");
+          if (!inPublicWorld) w.p.log.push(deep ? "D" : perfect ? "C" : ".");
           // A long leap past nearer stars counts as a skip.
           const skip = w.p.fly <= FLY && w.p.fly * speed() * 2.5 > 330 ? 1 : 0;
           if (n.power) {
@@ -1899,7 +1902,7 @@
         const i = n.rev - 1,
           m = w.moths[i];
         n.rev = 0;
-        if (ranked()) {
+        if (inPublicWorld) {
           if (m?.state === "cocoon") wakeMoth(m, n, true);
           return;
         }
@@ -1979,7 +1982,7 @@
             });
           }
           w.p.pot.zoneTop = z;
-          if (!ranked() || w.p === mine()) banner = 2.6;
+          if (!inPublicWorld || w.p === mine()) banner = 2.6;
           beep(523, 0.5, "triangle", 0.08);
           beep(784, 0.6, "sine", 0.06);
         } else if (z < w.zone) beep(196, 0.6, "sine", 0.08);
@@ -2068,7 +2071,7 @@
       }
 
       function die(reason) {
-        if (ranked()) {
+        if (inPublicWorld) {
           const m = w.p;
           if (m.active && m.pot.peak > m.record) {
             m.record = m.pot.peak;
@@ -2090,7 +2093,7 @@
         burst(w.p.x, w.p.y, 40, "#ff3ca0", 320);
         beep(110, 0.5, "sawtooth", 0.12);
         if (ghosting) return;
-        results.worlds = ranked();
+        results.worlds = false;
         if (WORLD) return;
         if (w.p.pot.score > bestEver) store("moth.bestEver", (bestEver = w.p.pot.score));
         const improved = w.p.pot.score > best;
@@ -2118,8 +2121,7 @@
       // A tap from the player: alone it acts at once; in a world it goes to everyone.
       function press() {
         redraw = true;
-        results.notice = "";
-        if (ranked() && mine()?.state !== "play") return;
+        if (inPublicWorld && mine()?.state !== "play") return;
         if (w.p.state === "dead" && !WORLD) return playResults();
         if (!WORLD || !onlineSky()) return tap();
         sound();
@@ -2140,8 +2142,8 @@
       }
       // One tap as the simulation sees it. Replays call this directly.
       function act() {
-        if (ranked()) w.p.active = true;
-        if (!ranked() || !onlineSky()) w.p.taps.push(w.stepN);
+        if (inPublicWorld) w.p.active = true;
+        if (!inPublicWorld || !onlineSky()) w.p.taps.push(w.stepN);
         if (w.p.state === "ready") {
           w.p.state = "play";
           w.startStep = w.stepN;
@@ -2222,7 +2224,7 @@
         if (v && menuOn() && e.clientX >= v[0] && e.clientX < v[2] && e.clientY >= v[1] && e.clientY < v[3])
           return void (menu.drag = { y: e.clientY, s: menu.scroll, moved: false });
         if (menuAt(e.clientX, e.clientY)) return;
-        if (!ranked() && inCorner(e)) return toggleMusic();
+        if (!inPublicWorld && inCorner(e)) return toggleMusic();
         press();
       });
       addEventListener("keydown", (e) => {
@@ -2241,7 +2243,7 @@
           e.preventDefault();
           return switchSky(e.code === "ArrowUp" ? -1 : 1);
         }
-        if (e.code === "Escape" && WORLD) return ranked() ? leaveSky() : enterWorld("");
+        if (e.code === "Escape" && WORLD) return inPublicWorld ? leaveSky() : enterWorld("");
         if (e.code === "Space" || e.code === "Enter") {
           e.preventDefault();
           press();
@@ -2259,7 +2261,7 @@
       // Your moth while it flies, then whichever moth the sky follows.
       function viewMoth() {
         const m = mine();
-        if (m && (ranked() || m.state !== "dead")) return m;
+        if (m && (inPublicWorld || m.state !== "dead")) return m;
         const l = lead();
         return l.state === "play" || !m ? l : m;
       }
@@ -2333,7 +2335,7 @@
           net.snaps.set(w.stepN, copyWorld(w));
           net.snaps.delete(w.stepN - NET_KEEP);
         }
-        if (ranked()) {
+        if (inPublicWorld) {
           const discard = authority ? w.stepN - 1 : w.stepN - NET_KEEP - 1;
           net.changes.delete(discard);
           net.ins.delete(discard);
@@ -2360,7 +2362,7 @@
           was = ghosting;
         ghosting = true;
         if (snap) w = copyWorld(snap);
-        else if (ranked()) {
+        else if (inPublicWorld) {
           ghosting = was;
           // Rejoin from the authoritative snapshot if the browser was suspended.
           net.ws?.close();
@@ -2415,9 +2417,9 @@
         }
         else if (o.t === "round") {
           // A round is about to start, or is under way and you watch it.
-          if (o.sky) results.managed = true;
+          if (o.sky) inPublicWorld = true;
           net.joinStep = o.joinStep || 0;
-          results.worlds = ranked();
+          results.worlds = inPublicWorld;
           net.r = o.r;
           net.n = o.n;
           net.me = o.seat;
@@ -2436,7 +2438,7 @@
           if (o.snapshot) restoreSky(o.snapshot);
           if (o.now && net.rtt === 1e9) net.off = o.now - performance.now();
           w.p = viewMoth();
-        } else if (o.t === "presence" && ranked() && o.r === net.r) {
+        } else if (o.t === "presence" && inPublicWorld && o.r === net.r) {
           if (Array.isArray(o.names)) net.names = o.names;
           addChange(o.s, o.i, o.kind);
           rewind(o.s);
@@ -2449,8 +2451,6 @@
           net.snaps.clear();
           reset();
           w.p = viewMoth();
-        } else if (o.t === "names" && o.r === net.r && Array.isArray(o.names)) {
-          net.names = o.names.map((x) => String(x).slice(0, 32));
         } else if (o.t === "tap" && o.r === net.r) {
           let from = o.s;
           if (o.i === net.me && net.pend.has(o.q)) {
@@ -2492,14 +2492,13 @@
       ];
       // In a round the list shows only while you watch or your moth is down, so you can leave.
       const menuOn = () => {
-        if (!WORLD || ranked() || pad) return false;
+        if (!WORLD || inPublicWorld || pad) return false;
         if (net.phase !== "open") return (!mine() || mine().state === "dead") && (w.p.state !== "dead" || w.p.deadT > 0.45);
         return w.p.state === "ready" || (w.p.state === "dead" && w.p.deadT > 0.45);
       };
       function menuLoad() {
         menu.at = performance.now();
         if (!API) return (menu.rows = []);
-        bzList();
         fetch(API + "/worlds")
           .then((r) => r.json())
           .then((b) => (menu.rows = Array.isArray(b.worlds) ? b.worlds.filter((x) => x && typeof x.name === "string") : []))
@@ -2558,7 +2557,7 @@
         let top = menu.big ? Math.max(8, H * 0.08) : H * 0.6;
         if (w.p.state === "dead" && !menu.big) top = Math.max(top, H * 0.22 + 110 * u + w.moths.length * 22 * u);
         // On a short screen there are fewer rows, but the buttons stay so a player can always leave.
-        const all = bzWorlds(menu.rows || []),
+        const all = menu.rows || [],
           seen = all.find((x) => x.name === WORLD) || {},
           here = WORLD ? { ...seen, name: WORLD, here: net.here, level: Math.max(net.lv || 0, seen.level || 0), locked: net.locked } : null,
           others = all.filter((x) => x.name !== WORLD),
@@ -2767,9 +2766,9 @@
         if (hit) padKey(hit[4]);
       }
       // Moves this page into another world, or back to the daily sky, without a reload.
-      function enterWorld(name, pin = "", start = false) {
-        results.managed = start;
-        results.worlds = start;
+      function enterWorld(name, pin = "", publicWorld = false) {
+        inPublicWorld = publicWorld;
+        results.worlds = publicWorld;
         pad = null;
         menu.hits = [];
         menu.view = menu.drag = null;
@@ -2792,187 +2791,10 @@
           window.mothNet = net;
           netConnect();
         } else loadBoard();
-        bzSync();
       }
 
-      // Optional Friends presence on hosts with direct Fly access. The Blazium
-      // browser pack uses the separate Scripted lobby adapter for public Worlds.
-      const bz = { on: false, game: "", url: "", max: 4, ws: null, me: "", sub: "", lobby: "", name: "", lobbies: [], peers: [], want: null, id: 1, wait: new Map() };
-      const bzLobbyName = (world) => "moth:" + world;
-      const bzPeerId = (p) => String((p && (p.peer_id || p.user_id || p.id)) || "");
-      const bzPeerName = (p) => String((p && (p.display_name || p.displayName || p.username || p.name)) || "").slice(0, 24);
-      function bzCall(m) {
-        return new Promise((r) => {
-          setTimeout(() => r({}), 8000);
-          try {
-            window.Blazium.godotCall(m, "", (x) => {
-              try {
-                r(typeof x === "string" ? JSON.parse(x) : x || {});
-              } catch (e) {
-                r({});
-              }
-            });
-          } catch (e) {
-            r({});
-          }
-        });
-      }
-      // A fresh lobby token goes to our server once, for a ticket. It is not kept here.
-      async function bzTicket(op, lobbyId) {
-        const t = await bzCall("lobby.token");
-        const tok = t && t.ok && t.data && t.data.token;
-        if (typeof tok !== "string") return "";
-        try {
-          bz.sub = String(JSON.parse(atob(tok.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).sub || "");
-        } catch (e) {}
-        const r = await fetch(API + "/blazium/admit", {
-          method: "POST",
-          headers: { authorization: "Bearer " + tok, "content-type": "application/json" },
-          body: JSON.stringify(lobbyId ? { op, lobby_id: lobbyId } : { op }),
-        });
-        const b = await r.json().catch(() => ({}));
-        return r.ok && typeof b.ticket === "string" ? b.ticket : "";
-      }
-      function bzSend(op, payload, lobby = "") {
-        const ws = bz.ws;
-        if (!ws || ws.readyState !== 1) return Promise.resolve(null);
-        const id = String(bz.id++),
-          layer = op === "chat_lobby" ? "chat" : "data";
-        ws.send(JSON.stringify({ v: 1, id, ts: Date.now(), layer, op, lobby, payload }));
-        return new Promise((r) => {
-          bz.wait.set(id, r);
-          setTimeout(() => bz.wait.delete(id) && r(null), 8000);
-        });
-      }
-      // Opens a lobby socket with a ticket; resolves true once the server accepts it.
-      function bzOpen(ticket) {
-        bzClose();
-        return new Promise((done) => {
-          let ws;
-          try {
-            ws = bz.ws = new WebSocket(bz.url);
-          } catch (e) {
-            return done(false);
-          }
-          setTimeout(() => done(false), 8000);
-          ws.onopen = () => ws.send(JSON.stringify({ v: 1, id: "auth", ts: Date.now(), layer: "data", op: "auth", lobby: "", payload: { ticket, user_id: bz.sub, game_uid: bz.game } }));
-          ws.onclose = () => {
-            if (bz.ws === ws) bzClose();
-            done(false);
-          };
-          ws.onmessage = (e) => {
-            let m;
-            try {
-              m = JSON.parse(e.data);
-            } catch (x) {
-              return;
-            }
-            if (!m || typeof m !== "object") return;
-            const p = m.payload && typeof m.payload === "object" ? m.payload : {};
-            if (m.op === "authorized" || p.op === "authorized" || (m.id === "auth" && m.ok)) {
-              bz.me = String(p.user_id || bz.sub);
-              return done(true);
-            }
-            if (m.id === "auth" && m.ok === false) return done(false);
-            if (m.id && bz.wait.has(String(m.id))) {
-              const r = bz.wait.get(String(m.id));
-              bz.wait.delete(String(m.id));
-              return r(m);
-            }
-            if (Array.isArray(p.peers)) bz.peers = p.peers;
-            else if (m.op === "peer_joined" && !bz.peers.some((x) => bzPeerId(x) === String(p.peer_id))) bz.peers.push(p);
-            else if (m.op === "peer_left") bz.peers = bz.peers.filter((x) => bzPeerId(x) !== String(p.peer_id));
-            bzNames();
-          };
-        });
-      }
-      function bzClose() {
-        const ws = bz.ws;
-        bz.ws = null;
-        bz.lobby = "";
-        bz.peers = [];
-        if (!ws) return;
-        ws.onclose = ws.onmessage = null;
-        try {
-          if (ws.readyState === 1) ws.send(JSON.stringify({ v: 1, id: "bye", ts: Date.now(), layer: "data", op: "leave_lobby", lobby: "", payload: {} }));
-          ws.close();
-        } catch (e) {}
-      }
-      // Your Blazium name, once the lobby shows it, names your moth in the Fly room too.
-      function bzNames() {
-        const me = bz.peers.find((p) => bzPeerId(p) && (bzPeerId(p) === bz.me || bzPeerId(p) === bz.sub));
-        const n = bzPeerName(me);
-        if (n && n !== bz.name) {
-          bz.name = n;
-          netSend({ t: "name", n });
-        }
-      }
-      async function bzList() {
-        if (!bz.ws) return;
-        const l = await bzSend("list_lobbies", {});
-        const rows = l && l.ok && l.payload && l.payload.lobbies;
-        if (Array.isArray(rows)) bz.lobbies = rows.filter((x) => x && typeof x.name === "string");
-      }
-      // The picker shows Fly worlds and Moth lobbies together.
-      function bzWorlds(rows) {
-        const out = rows.slice();
-        for (const l of bz.lobbies) {
-          if (!l.name.startsWith("moth:")) continue;
-          const name = l.name.slice(5).toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 24);
-          if (name && !out.some((x) => x.name === name)) out.push({ name, here: +l.current_players || 0, run: false });
-        }
-        return out;
-      }
-      // Lists the lobbies, then sits in this world's lobby: joins it, or makes it. Full is fine.
-      async function bzSync() {
-        if (!bz.on) return;
-        const world = WORLD;
-        bz.want = world;
-        try {
-          bzClose();
-          if (!world) return;
-          const t = await bzTicket("join");
-          if (bz.want !== world || !t || !(await bzOpen(t))) return;
-          await bzList();
-          if (bz.want !== world) return;
-          const row = bz.lobbies.find((x) => x.name === bzLobbyName(world));
-          if (row && +row.current_players >= +row.max_players) return;
-          const t2 = await bzTicket(row ? "join" : "create", row ? String(row.id) : "");
-          if (bz.want !== world || !t2 || !(await bzOpen(t2))) return;
-          const r = row
-            ? await bzSend("join_lobby", { lobby_id: String(row.id), game_uid: bz.game })
-            : await bzSend("create_lobby", { lobby_type: "relay", game_uid: bz.game, name: bzLobbyName(world), max_players: bz.max });
-          if (!r || !r.ok || bz.want !== world) return;
-          const p = r.payload || {};
-          bz.lobby = String(p.lobby_id || (row && row.id) || "");
-          if (Array.isArray(p.peers)) bz.peers = p.peers;
-          bzNames();
-          window.mothLobby = bz;
-        } catch (e) {}
-      }
-      async function bzStart() {
-        if (typeof window === "undefined" || !window.Blazium || !API || typeof WebSocket === "undefined") return;
-        try {
-          const c = await bzCall("lobby.config");
-          if (!c || !c.ok || !c.data || !c.data.enabled) return;
-          bz.game = String(JSON.parse(window.Blazium.getInitDataJson()).game.uid || "");
-          bz.url = String(c.data.url || "wss://lobby.blazium.online/");
-          bz.max = Math.min(+c.data.max_players || 4, 4);
-          if (!bz.game) return;
-          bz.on = true;
-          addEventListener("pagehide", bzClose);
-          bzSync();
-        } catch (e) {}
-      }
-      // ---- end of the Blazium lobby block ----
-      // Only one socket and one retry at a time; each retry waits twice as long, up to 30 s.
-      let netRetry = 0,
-        netWait = 2000;
-      function netConnect() {
-        if (!WORLD || !onlineSky() || typeof WebSocket === "undefined") {
-          net.msg = WORLD ? "no server" : "";
-          return;
-        }
+      function openWorldSocket() {
+        if (results.scripted && inPublicWorld) return window.mothLive.open(WORLD);
         let tab = "";
         try {
           tab = sessionStorage.getItem("moth.tab") || "";
@@ -2986,9 +2808,19 @@
         const u = new URL(API + "/world", location.href);
         u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
         u.search = "worldSim=" + WORLD_SIM + "&name=" + encodeURIComponent(WORLD) + "&tab=" + encodeURIComponent(tab) + "&id=" + encodeURIComponent(pid) + "&v=" + SIM + (net.pin ? "&pin=" + net.pin : "");
+        return new WebSocket(u);
+      }
+      // Only one socket and one retry at a time; each retry waits twice as long, up to 30 s.
+      let netRetry = 0,
+        netWait = 2000;
+      function netConnect() {
+        if (!WORLD || !onlineSky() || typeof WebSocket === "undefined") {
+          net.msg = WORLD ? "no server" : "";
+          return;
+        }
         netDrop();
         net.rtt = 1e9;
-        const ws = (net.ws = results.relay && ranked() ? window.mothLive.open(WORLD) : new WebSocket(u));
+        const ws = (net.ws = openWorldSocket());
         let pings = 0,
           timer = 0;
         ws.onopen = () => {
@@ -2996,7 +2828,6 @@
           net.msg = "";
           // The server says again whether the world is locked, and gives the PIN only to its locker.
           net.locked = net.lockMine = false;
-          if (bz.name) netSend({ t: "name", n: bz.name });
           const ping = () => {
             if (net.ws !== ws) return;
             netSend({ t: "ping", c: performance.now() });
@@ -3020,7 +2851,7 @@
           // A locked world said no: ask for its PIN instead of trying again.
           if (code === 4003) return openPad(WORLD, (net.msg = why || "locked"));
           // An old page, or a name the server will never take: trying again cannot help.
-          if (ranked()) return leaveSky(code === 4009 ? "New version · reload" :
+          if (inPublicWorld) return leaveSky(code === 4009 ? "New version · reload" :
             why === "idle" ? "" : why || "Disconnected · tap to rejoin");
           if (code === 4009) return (net.msg = "NEW VERSION · RELOAD");
           if (code === 4000) return (net.msg = why || "refused");
@@ -3064,7 +2895,7 @@
             rewind(s);
           }
         w.p = viewMoth();
-        if (ranked()) {
+        if (inPublicWorld) {
           if (w.stepN > net.joinStep && mine()?.departed && mine().deadT > 0.55) leaveSky();
           return;
         }
@@ -3102,9 +2933,9 @@
       function drawWorld(u) {
         const left = 16 * u;
         text(WORLD.toUpperCase() + (net.lockMine ? "  ·  PIN " + net.pin : net.locked ? "  ·  locked" : ""), left, H - 18 * u, 11 * u, worldCol(net.lv), 700, "left");
-        if (ranked()) {
+        if (inPublicWorld) {
           const count = net.here;
-          const status = !onlineSky() ? "Solo World" : results.relay ? "Unranked · " + count + " here" : count + " here";
+          const status = !onlineSky() ? "Solo World" : results.scripted ? "Unranked · " + count + " here" : count + " here";
           text(status, W - left, H - 18 * u, 12 * u, "#b5afcd", 600, "right");
           let y = 72 * u;
           for (const [i, m] of w.moths.entries()) {
@@ -3285,7 +3116,7 @@
         if (w.p.state === "play") {
           const hd = far(w.p.x, w.p.y);
           if (hd < w.hz + 6) {
-            if ((ranked() && !w.p.active) || (!w.p.pot.free && w.p.pot.score < toll())) return die("The black hole took you");
+            if ((inPublicWorld && !w.p.active) || (!w.p.pot.free && w.p.pot.score < toll())) return die("The black hole took you");
             const ux = w.p.x / hd,
               uy = w.p.y / hd;
             if (w.p.node) {
@@ -3428,7 +3259,7 @@
           w.p = m;
           flyMoth(dt, real, m === first);
         }
-        if (ranked()) w.nodes = w.nodes.filter((n) => !n.gone || n.type === "fade");
+        if (inPublicWorld) w.nodes = w.nodes.filter((n) => !n.gone || n.type === "fade");
         // A moth that has just caught a star knocks off any moth that was on it first.
         if (w.moths.length > 1)
           for (const m of w.moths) {
@@ -3482,7 +3313,7 @@
             w.signAt = w.p.hops + 4;
           }
         } else if (w.p.hops >= w.signAt && w.p.node) addSign();
-        if (!ranked() && w.moths.length > 1) revives();
+        if (!inPublicWorld && w.moths.length > 1) revives();
       }
 
       // Scores are shown in Roman numerals. Nothing is N, for nulla.
@@ -4244,7 +4075,7 @@ void main(){
             g.stroke();
           }
           if (n.power && !lit) icon(n.power, n.x, n.y, 0, (n.r * 0.45) / 13);
-          if (n.rev && !ranked()) {
+          if (n.rev && !inPublicWorld) {
             // A revive: a cross in the swallowed moth's colour, and a ring that turns.
             const k = n.r * 0.32,
               sp = RM ? 0 : time * 1.2;
@@ -4520,7 +4351,7 @@ void main(){
             y = H * 0.3;
           g.globalAlpha = a;
           spaced("0.3em");
-          const currentZone = ranked() ? zoneOf(climb()) : w.zone;
+          const currentZone = inPublicWorld ? zoneOf(climb()) : w.zone;
           text("ZONE " + (currentZone + 1), cx, y - 34 * u, 11 * u, "#ffd23f", 700);
           spaced("0.2em");
           text(ZONES[currentZone][0], cx, y, 30 * u, "#fff", 800);
@@ -4538,14 +4369,11 @@ void main(){
           g.globalAlpha = 1;
         }
         menu.hits = [];
-        if (w.p.state === "ready" && !ranked()) {
-          drawTitle(cx, u);
-          if (results.notice) text(results.notice, cx, H * 0.3, 14 * u, "#ffe680", 700);
-        }
-        if (w.p.state === "dead" && !ranked()) drawResults(cx, u);
-        if (!ranked() && w.p.state !== "play") drawNote();
-        if (WORLD && (!ranked() || w.p.state !== "dead")) drawWorld(u);
-        if (ranked()) {
+        if (w.p.state === "ready" && !inPublicWorld) drawTitle(cx, u);
+        if (w.p.state === "dead" && !inPublicWorld) drawResults(cx, u);
+        if (!inPublicWorld && w.p.state !== "play") drawNote();
+        if (WORLD && (!inPublicWorld || w.p.state !== "dead")) drawWorld(u);
+        if (inPublicWorld) {
           if (w.p.state === "cocoon" || w.p.state === "ready") {
             const caption = w.p.state === "ready" ? "Joining…" : w.p.idle ? "Returning to Worlds" :
               "The hole will wake you";
@@ -5032,7 +4860,7 @@ void main(){
         let primary, secondary;
         if (world) {
           const summary = API ? (selectedWorld()?.here || 0) + " / " + (seat?.capacity || SEATS) + " flying" :
-            results.relay ? "Live · unranked" : seat?.local ? "Solo practice" : "Verified solo flights";
+            results.scripted ? "Live · unranked" : seat?.local ? "Solo practice" : "Verified solo flights";
           primary = results.pending ? "Checking standings…" :
             [summary, seat?.rank ? "You #" + seat.rank : "Top ten", results.error].filter(Boolean).join("   ·   ");
         } else {
@@ -5045,7 +4873,7 @@ void main(){
           fit(secondary, cx, bottom - foot * 0.18, 12, width - edge * 2, muted, "center", 600);
         }
         menu.hits.push([left, top, right, bottom, null]);
-        const waiting = world && results.pending && !results.relay;
+        const waiting = world && results.pending && !results.scripted;
         const label = !world ? "TAP TO LEAP" : waiting ? "CHECKING…" : !seat ? "RETRY" :
           fullWorld() ? "WORLD FULL · REFRESH" : onlineSky() ? "JOIN WORLD" : seat.local ? "PRACTICE SOLO" : "FLY SOLO IN WORLD";
         const by = (bottom + H) / 2, bh = Math.min(44 * u, (H - bottom) * 0.76);
@@ -5097,7 +4925,7 @@ void main(){
         }
       }
       function drawResults(cx, u) {
-        if (!WORLD || ranked()) return drawRankings(cx);
+        if (!WORLD || inPublicWorld) return drawRankings(cx);
         const t = scrT,
           top = H * 0.22;
         g.fillStyle = `rgba(5,2,12,${0.72 * (RM ? 1 : clamp01(t / 0.3))})`;
@@ -5153,7 +4981,7 @@ void main(){
         const on = w.p.state !== "dead";
         update(STEP);
         w.stepN++;
-        if (on && w.startStep >= 0 && !ranked()) {
+        if (on && w.startStep >= 0 && !inPublicWorld) {
           flown.xy.push(w.p.x, w.p.y);
           flown.sc.push(w.p.pot.score);
         }
@@ -5212,7 +5040,7 @@ void main(){
             acc -= STEP;
           }
         }
-        if (ranked() && !onlineSky() && mine()?.departed) leaveSky();
+        if (inPublicWorld && !onlineSky() && mine()?.departed) leaveSky();
         music();
         if (paint) {
           draw();
@@ -5224,11 +5052,10 @@ void main(){
       reset();
       loadBoard();
       netConnect();
-      bzStart();
       if (!API && window.mothLive) {
         const refresh = window.mothLive.onchange = (ok) => {
-          relayAvailable = !!ok;
-          if (!WORLD) results.relay = relayAvailable;
+          scriptedAvailable = !!ok;
+          if (!WORLD) results.scripted = scriptedAvailable;
         };
         window.mothLive.available().then(refresh).catch(() => {});
       }

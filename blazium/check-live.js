@@ -7,7 +7,7 @@ const code = fs.readFileSync(__dirname + "/live.js", "utf8");
 const game = "8e4a77a7-0bad-4fef-934c-633a855d296d";
 const wait = () => new Promise((resolve) => setImmediate(resolve));
 
-function browser({ type = "scripted", guest = false, existing = false, full = false, refused = false } = {}) {
+function browser({ type = "scripted", guest = false, invalidSDK = false, existing = false, full = false, refused = false } = {}) {
   const sent = [], requests = [], sockets = [], sdk = [], names = ["Moth 1", "", "", ""];
   const room = "moth:119:1:sky-001";
   const taps = [[0, 0, "join"]];
@@ -20,16 +20,18 @@ function browser({ type = "scripted", guest = false, existing = false, full = fa
   const window = { Blazium: {
     getInitDataJson: () => JSON.stringify({ game: { uid: game } }),
     godotOnEvent: (cb) => { change = cb; },
+    godotCall(method, params, reply) {
+      sdk.push(method);
+      if (invalidSDK) return reply("malformed");
+      const data = {
+        "auth.getState": { signed_in: !guest, guest, user_id: "private-id" },
+        "lobby.config": { enabled: true, type, url: "wss://lobby.blazium.online/" },
+        "lobby.token": { token: "sample-token" },
+      }[method];
+      const result = { ok: true, data };
+      queueMicrotask(() => reply(method === "auth.getState" ? result : JSON.stringify(result)));
+    },
   } };
-  async function bzCall(method) {
-    sdk.push(method);
-    const data = {
-      "auth.getState": { signed_in: !guest, guest, user_id: "private-id" },
-      "lobby.config": { enabled: true, type, url: "wss://lobby.blazium.online/" },
-      "lobby.token": { token: "sample-token" },
-    }[method];
-    return { ok: true, data };
-  }
   async function fetch(url, options) {
     requests.push({ url, body: JSON.parse(options.body), auth: options.headers.authorization });
     return { ok: !refused, json: async () => ({ data: { ticket: "private-ticket" } }) };
@@ -77,7 +79,7 @@ function browser({ type = "scripted", guest = false, existing = false, full = fa
       if (action === "ping") reply({ now: 20010, count: taps.length });
     }
   }
-  vm.runInNewContext(code, { window, bzCall, fetch, WebSocket: Socket, SIM: 119, WORLD_SIM: 1, AbortController,
+  vm.runInNewContext(code, { window, fetch, WebSocket: Socket, SIM: 119, WORLD_SIM: 1, AbortController,
     setTimeout, clearTimeout, addEventListener() {} });
   const live = window.mothLive;
   async function open() {
@@ -94,7 +96,7 @@ function browser({ type = "scripted", guest = false, existing = false, full = fa
 }
 
 async function main() {
-  for (const options of [{ guest: true }, { type: "relay" }]) {
+  for (const options of [{ guest: true }, { type: "relay" }, { invalidSDK: true }]) {
     const f = browser(options);
     assert.equal(await f.live.available(), false);
     const { ws, received } = await f.open();
