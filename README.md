@@ -29,14 +29,14 @@ After a flight, tap **Moth** or **Worlds**. You can also switch with the left an
 
 **Moth** shows the four highest solo scores worldwide. Each player keeps one place for their best verified flight across all daily skies under the current rules. You can see your own best and rank below the four leaders. Everyone gets the same sky each day and races ghosts from that day.
 
-**Worlds** lets you pick a sky. Each has a top ten with one personal best per moth. A place on the board stays with your score. A place in the sky opens as soon as you leave. Browsing takes no place.
+**Worlds** lets you pick a sky with the chevrons or the up and down keys. Each has a top ten with one personal best per moth. A place on the board stays with your score. A place in the sky opens as soon as you leave. Browsing takes no place.
 
 You enter in a glowing cocoon. Another moth can jump onto it to wake you, or the black hole wakes you when you reach it. After a flight you can wake the same way and try again. If you stay idle through a flight, your cocoon drifts back into the hole and you return to the menu. Tap to rejoin, pick another World or switch to Moth for solo play.
 
 Each moth earns its own points and pays its own bounce costs. The server verifies the flight. World scores count only in that World.
 
 - On Fly and itch.io, up to eight moths fly together. Join at any point.
-- On Blazium you fly a one-moth round for your assigned World. The server verifies that flight against the same World leaderboard.
+- On Blazium, signed-in players with a license can fly together in a separate [Scripted lobby](blazium/LOBBIES.md) for up to four moths. These live flights are unranked. Guests fly solo for the selected World’s board. When the score service is offline, guests can still practice.
 
 ### Friends rooms
 
@@ -69,23 +69,23 @@ Then open <http://localhost:8080>.
 ## How it works
 
 - [index.html](index.html) is the whole game: rules, drawing and sound, with no libraries.
-- [server.js](server.js) serves the game, verifies scores, manages seats and runs live rooms.
+- [server.js](server.js) serves the game, verifies scores, tracks active moths and runs live rooms.
 - [songs](songs) holds the music, made with Suno.
 - [blazium](blazium) builds the plain page for Blazium.
 
 The server does not trust scores. The game sends a list of taps, and the server plays the run again with the same code to work out the score. So the game must give the same result on every device.
 
-If you change the rules, raise `SIM` in `index.html`. That starts a new leaderboard, because old taps no longer fit the new rules.
+If you change only public World rules, raise `WORLD_SIM` and the matching server check. For changes to solo or Friends rules, raise `SIM` in `index.html`. That starts a new leaderboard, because old taps no longer fit the new rules.
 
 ## Release
 
-Keep the server and both browser packs on the same simulation version. Run `npm run check` and `npm run blazium` first. Run `lua blazium/check-routes.lua` to test the hosted routes with a local HTTP stub.
+Keep the server and both browser packs on the same simulation version. Run `npm run check` and `npm run blazium` first. Run `lua blazium/check-routes.lua` and `lua blazium/check-lobby.lua` to check the hosted routes and lobby callbacks offline.
 
 1. Run `fly deploy` for the game and score server.
 2. Update the itch.io browser pack with the same game and the Fly API address.
-3. Push a version tag such as `v1.0.20`. GitHub checks the game, publishes the Blazium routes `/board`, `/score` and `/seat` from `blazium/sapi`, then uploads the browser pack. Enable Scripted API with anonymous calls. Promote the pack to Stable and select it in the browser player.
+3. Push a version tag such as `v1.0.20`. GitHub checks the game, publishes the Blazium routes `/board`, `/score` and `/seat` from `blazium/sapi`, uploads the browser pack, then publishes and enables the Scripted lobby. Enable Scripted API with anonymous calls. Promote the pack to Stable and select it in the browser player.
 
-Blazium submits new daily personal bests and completed World rounds for verification. If the score service is unavailable, the Moth tab can show local flights.
+Blazium submits daily personal bests and completed single-player World flights for verification. If the score service is unavailable, the Moth tab shows local flights. With browser storage available, reloading retries today’s unverified solo best.
 
 ## Licence
 

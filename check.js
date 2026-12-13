@@ -788,6 +788,31 @@ const post = (port, body) =>
     assert(run('daily && !WORLD && w.p.state === "ready"'));
   }
 
+  // A landing can hatch the cocoon early. An active death uses the same
+  // catchable star, keeps its record and resets only that moth's score.
+  {
+    const c = worldGame();
+    const run = (s) => vm.runInContext(s, c);
+    run(`WORLD = "sky-001"; daily = false; results.managed = true;
+      net.n = 8; net.r = 1; reset(); changePlayer(0,"join");
+      while (mine().state === "cocoon" && w.stepN < 200) netStep();
+      changePlayer(1,"join");`);
+    assert(run('mine().state === "play" && w.moths[1].state === "cocoon"'));
+    run(`w.p = mine(); w.p.pot.score = w.p.pot.peak = 42;
+      land(w.moths[1].node, false, 24, 24, 0);`);
+    assert(run('w.moths[1].state === "play" && w.moths[1].node === mine().node'));
+    assert(run("mine().pot.score === 42 && w.moths[1].pot.score === 0"));
+    run(`w.p = w.moths[1]; act(); w.p.pot.score = w.p.pot.peak = 7;
+      die("test"); w.p = mine();`);
+    assert(run('w.moths[1].state === "cocoon" && !w.moths[1].idle && w.moths[1].record === 7'));
+    run('land(w.moths[1].node, false, 24, 24, 0)');
+    assert(run('w.moths[1].state === "play" && w.moths[1].pot.peak === 0 && mine().pot.score === 42'));
+    run('addSign(); const saved = JSON.stringify(skySnapshot()); for(let i=0;i<60;i++)netStep()');
+    const state = run("worldHash()");
+    run('restoreSky(JSON.parse(saved)); for(let i=0;i<60;i++)netStep()');
+    assert.equal(run("worldHash()"), state, "late arrival preserves shared star and sign references");
+  }
+
   // On a hosted World, only taps through the best completed death belong in a submission.
   {
     const sends = [], host = "https://sapi.blazium.online/v1/test";

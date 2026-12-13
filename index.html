@@ -4992,7 +4992,7 @@ void main(){
           spaced("0px");
           if (BOARD && t >= 0.18) menu.hits.push([x, top, x + width / 2, top + tabs, () => selectBoard(!!i), i ? "Worlds" : "Moth"]);
         }
-        const rows = (world ? seat : solo)?.top || [];
+        const rows = (world ? seat : solo)?.top?.slice(0, 10) || [];
         if (world) {
           const y = top + tabs, mid = y + picker * 0.5;
           fit(seat ? seat.name.toUpperCase() : results.error || "Finding Worlds…", cx, mid + 5 * u, 16, width * 0.56, cyan);
@@ -5003,7 +5003,15 @@ void main(){
             menu.hits.push([x - 30 * u, y, x + 30 * u, y + picker, () => switchSky(dir), dir < 0 ? "Previous" : "Next"]);
           }
         }
-        for (let i = 0; i < (world ? 10 : 4); i++) {
+        if (world && !rows.length) {
+          const y = top + tabs + picker + row * count / 2;
+          drawMoth(cx, y - row * 1.1, -HPI, wingBeat(time * 4, 0.78, 0.19), cyan, Math.min(1.45 * u, row / 18), "#42bcff");
+          const offline = seat?.local || results.error;
+          fit(results.pending ? "Checking this sky…" : offline ? "Standings unavailable" : "Be the first on this board",
+            cx, y + row * 0.6, 16, width - edge * 2, ink);
+          fit("Land on a cocoon to wake a moth", cx, y + row * 1.55, 13, width - edge * 2, muted);
+        }
+        for (let i = 0; i < (world ? rows.length : 4); i++) {
           const r = rows[i], y = top + tabs + picker + row * (i % count), mid = y + row / 2,
             mine = r && (world ? seat.rank === i + 1 : local ? i === 0 : solo.rank === i + 1),
             col = wide ? width / 2 : width, x = left + Math.floor(i / count) * col,

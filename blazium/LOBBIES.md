@@ -6,7 +6,7 @@ These rooms are separate from Fly and itch.io. Live Blazium flights are **unrank
 
 ## Enable live play
 
-The browser pack and the lobby pack ship separately. The existing release workflow uploads the browser build and the Scripted API routes. It leaves lobby settings alone.
+A version tag publishes the score routes, uploads the browser build and enables the Scripted lobby. These manual commands also work for a lobby-only rollout.
 
 1. Include the Worlds client with `window.mothLive` support and build the web pack with `npm run blazium`. The build inlines `live.js` and leaves the SDK to the browser host.
 2. Use the [Blazium CLI](https://docs.blazium.games/docs/cli/reference/lobby) with the game's deploy key. From the repository root, check the current settings and publish only the lobby directory.
