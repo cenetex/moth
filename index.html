@@ -134,6 +134,7 @@
         q: 0,
         here: 0,
         ws: null,
+        changes: new Map(),
         pend: new Map(),
         ins: new Map(),
         snaps: new Map(),
@@ -213,6 +214,8 @@
       // A new simulation gets a fresh daily best as well as fresh ghosts.
       // Bump SIM whenever the rules change. Old taps no longer fit.
       const SIM = 119;
+      // Public Worlds have their own rules. Solo ghosts and Friends keep their original simulation.
+      const WORLD_SIM = 1;
       const keys = () =>
         daily
           ? ["moth.open.daily." + DAY + ".v" + SIM, "moth.open.dailyHops." + DAY + ".v" + SIM]
@@ -1092,7 +1095,7 @@
           for (const v of novas)
             for (const p of v.gas) carry(p);
         // Carry a flying moth with its targets without steering its launch velocity.
-        for (const m of w.moths) if (!m.node) carry(m);
+        for (const m of w.moths) if (!m.node && (!ranked() || m.state === "play")) carry(m);
       }
       // Move the anchor too, so the next drift or orbit step keeps the nudge.
       function shiftStar(n, x, y) {
@@ -1411,8 +1414,11 @@
           m.y = s0.y + 46 * dsin(m.ang);
           w.moths.push(m);
         }
-        // In a world everyone starts together, so the sky falls from the start.
-        if (WORLD && net.r)
+        // Public World slots start empty. Joins and departures replay alongside the taps.
+        if (ranked() && net.r) {
+          w.startStep = 0;
+          for (const m of w.moths) Object.assign(m, { node: null, state: "dead" });
+        } else if (WORLD && net.r)
           for (const m of w.moths) {
             m.state = "play";
             w.startStep = 0;
@@ -1451,6 +1457,8 @@
           comet: 0,
           charged: 0,
           state: "ready",
+          active: false,
+          record: 0,
           deadT: 0,
           // The score and the hole's terms: the score, the most it held, bounces paid and banked,
           // and the highest zone. Alone they are the moth's; in a world they are the hole's,
@@ -1726,12 +1734,70 @@
         if (n.rev) revive(n);
       }
 
+      // Cocoons are real catchable stars. A moth enters here, and folds up here again
+      // after each flight. Nothing in the simulation depends on a wall clock or a lease.
+      function cocoon(i, idle = false) {
+        const m = w.moths[i], l = lead(), a = datan2(l.y, l.x) + (i % 2 ? 1 : -1) * (0.22 + 0.18 * (i >> 1));
+        const d = w.hz + (idle ? 140 : 215);
+        const n = mkNode(dcos(a) * d, dsin(a) * d, 25, { rev: i + 1, seen: true });
+        Object.assign(m, { state: "cocoon", idle, node: n, from: null, boostTo: null, x: n.x, y: n.y,
+          vx: 0, vy: 0, signReady: false, combo: 0, comet: 0, landAt: w.stepN });
+      }
+      function wakeMoth(m, n, rescued) {
+        n.rev = 0;
+        const a = datan2(n.y, n.x);
+        const pos = rescued ? w.p.ang + Math.PI : a;
+        // Keep this flight's input history for the hosted replay, but start a fresh score.
+        Object.assign(m, mkMoth(n), { record: m.record, taps: m.taps, state: "play",
+          rad: n.r, ang: pos, landAt: w.stepN, x: n.x + n.r * dcos(pos), y: n.y + n.r * dsin(pos) });
+        if (!rescued) {
+          n.gone = true;
+          Object.assign(m, { node: null, vx: 370 * dcos(a), vy: 370 * dsin(a), left: true });
+        }
+        if (!ghosting) {
+          const col = mothCol(w.moths.indexOf(m));
+          burst(m.x, m.y, 26, col, 180);
+          if (m === mine()) {
+            trail = [];
+            w.high = 0;
+            beep(784, 0.3, "triangle", 0.08);
+          }
+        }
+      }
+      function moveCocoon(m, dt) {
+        const n = m.node, d = far(n.x, n.y) || 1;
+        const pull = Math.min(1, 94 * dt / d);
+        shiftStar(n, -n.x * pull, -n.y * pull);
+        m.x = n.x;
+        m.y = n.y;
+        if (far(n.x, n.y) > w.hz + 5) return;
+        if (!m.idle) return wakeMoth(m, n, false);
+        n.gone = true;
+        n.rev = 0;
+        Object.assign(m, { state: "dead", node: null, departed: true, deadT: 0 });
+      }
+      function changePlayer(i, kind) {
+        const old = w.moths[i];
+        if (old.state === "cocoon") {
+          old.node.rev = 0;
+          old.node.gone = true;
+        }
+        const m = w.moths[i] = mkMoth({ x: 0, y: -w.hz - 250 });
+        m.state = "dead";
+        m.node = null;
+        if (kind === "join") cocoon(i);
+        w.p = lead();
+      }
       // A swallowed moth comes back on the star where another moth caught its revive. It keeps
       // its score and loses its combo.
       function revive(n) {
         const i = n.rev - 1,
           m = w.moths[i];
         n.rev = 0;
+        if (ranked()) {
+          if (m?.state === "cocoon") wakeMoth(m, n, true);
+          return;
+        }
         if (!m || m.state !== "dead") return;
         w.revN++;
         Object.assign(m, {
@@ -1897,6 +1963,12 @@
       }
 
       function die(reason) {
+        if (ranked()) {
+          const m = w.p;
+          if (m.active) m.record = Math.max(m.record, m.pot.peak);
+          cocoon(w.moths.indexOf(m), !m.active);
+          return;
+        }
         w.p.state = "dead";
         w.p.deadT = 0;
         if (!WORLD || w.p === mine()) {
@@ -1911,13 +1983,7 @@
         beep(110, 0.5, "sawtooth", 0.12);
         if (ghosting) return;
         results.worlds = ranked();
-        if (WORLD) {
-          if (!API && ranked()) {
-            net.phase = "open";
-            seatRequest({ name: WORLD, taps: w.p.taps });
-          }
-          return;
-        }
+        if (WORLD) return;
         if (w.p.pot.score > bestEver) store("moth.bestEver", (bestEver = w.p.pot.score));
         const improved = w.p.pot.score > best;
         if (improved) {
@@ -1945,7 +2011,8 @@
       function press() {
         redraw = true;
         results.notice = "";
-        if (w.p.state === "dead" && (!WORLD || ranked())) return playResults();
+        if (ranked() && mine()?.state !== "play") return;
+        if (w.p.state === "dead" && !WORLD) return playResults();
         if (!WORLD || !API) return tap();
         sound();
         netPress();
@@ -1954,6 +2021,7 @@
         sound();
         const m = w.moths[i];
         if (!m) return;
+        if (m.state === "cocoon") return;
         if (m.state === "dead") {
           if (w.moths.every((k) => k.state === "dead") && w.p.deadT > 0.45) reset();
           return;
@@ -1964,6 +2032,7 @@
       }
       // One tap as the simulation sees it. Replays call this directly.
       function act() {
+        if (ranked()) w.p.active = true;
         w.p.taps.push(w.stepN);
         if (w.p.state === "ready") {
           w.p.state = "play";
@@ -2078,7 +2147,7 @@
       // Your moth while it flies, then whichever moth the sky follows.
       function viewMoth() {
         const m = mine();
-        if (m && m.state !== "dead") return m;
+        if (m && (ranked() || m.state !== "dead")) return m;
         const l = lead();
         return l.state === "play" || !m ? l : m;
       }
@@ -2101,15 +2170,69 @@
         if (k >= 0) a.splice(k, 1);
         if (!a.length) net.ins.delete(s);
       }
+      // Send the current sky to a new arrival, including references to the same star
+      // from the constellation and its riders. No need to replay a long-running World.
+      function skySnapshot() {
+        const stars = new Map(), signs = new Map();
+        function star(n) {
+          if (!n) return null;
+          if (!stars.has(n.i)) {
+            stars.set(n.i, { ...n, con: null });
+            if (n.con) stars.get(n.i).con = sign(n.con);
+          }
+          return n.i;
+        }
+        function sign(c) {
+          if (!c) return null;
+          if (!signs.has(c)) {
+            const copy = { ...c, id: signs.size };
+            signs.set(c, copy);
+            copy.pts = c.pts.map(star);
+          }
+          return signs.get(c).id;
+        }
+        const nodes = w.nodes.map(star), signId = sign(w.sign);
+        const moths = w.moths.map((m) => ({ ...m, node: star(m.node), from: star(m.from),
+          boostTo: star(m.boostTo), taps: [], log: [] }));
+        return { ...w, nodes, moths, p: null, sign: signId, stars: [...stars.values()], signs: [...signs.values()] };
+      }
+      function restoreSky({ stars, signs, ...state }) {
+        const byId = new Map(stars.map((n) => [n.i, n]));
+        const star = (id) => byId.get(id) || null;
+        for (const n of stars) n.con = signs[n.con] || null;
+        for (const c of signs) c.pts = c.pts.map(star);
+        w = state;
+        w.nodes = w.nodes.map(star);
+        w.sign = signs[w.sign] || null;
+        for (const m of w.moths) {
+          m.node = star(m.node);
+          m.from = star(m.from);
+          m.boostTo = star(m.boostTo);
+        }
+        w.p = lead();
+      }
+      function addChange(s, i, kind) {
+        if (!net.changes.has(s)) net.changes.set(s, []);
+        net.changes.get(s).push([i, kind]);
+      }
       // One step of the shared sky: this step's taps, lowest moth number first, then the step.
-      function netStep() {
-        net.snaps.set(w.stepN, copyWorld(w));
-        net.snaps.delete(w.stepN - NET_KEEP);
+      function netStep(authority = false) {
+        if (!authority) {
+          net.snaps.set(w.stepN, copyWorld(w));
+          net.snaps.delete(w.stepN - NET_KEEP);
+        }
+        if (ranked()) {
+          const discard = authority ? w.stepN - 1 : w.stepN - NET_KEEP - 1;
+          net.changes.delete(discard);
+          net.ins.delete(discard);
+          const changes = net.changes.get(w.stepN);
+          if (changes) for (const [i, kind] of changes) changePlayer(i, kind);
+        }
         const a = net.ins.get(w.stepN);
         if (a)
           for (const i of a) {
             const m = w.moths[i];
-            if (!m || m.state === "dead") continue;
+            if (!m || m.state !== "play") continue;
             w.p = m;
             act();
             w.p = lead();
@@ -2125,7 +2248,12 @@
           was = ghosting;
         ghosting = true;
         if (snap) w = copyWorld(snap);
-        else reset();
+        else if (ranked()) {
+          ghosting = was;
+          // Rejoin from the authoritative snapshot if the browser was suspended.
+          net.ws?.close();
+          return;
+        } else reset();
         while (w.stepN < to) netStep();
         ghosting = was;
         w.p = viewMoth();
@@ -2149,7 +2277,7 @@
           return;
         }
         const m = mine();
-        if (net.phase !== "run" || !m || m.state === "dead" || serverNow() < net.t0) return;
+        if (net.phase !== "run" || m?.state !== "play" || serverNow() < net.t0) return;
         const q = ++net.q,
           s = w.stepN;
         net.pend.set(q, s);
@@ -2189,9 +2317,16 @@
           net.deadAt = -1;
           net.sent = false;
           net.agree = null;
-          for (const [s, i] of o.taps) addIn(s, i);
+          net.changes.clear();
+          for (const [s, i, kind] of o.taps) kind ? addChange(s, i, kind) : addIn(s, i);
           reset();
+          if (o.snapshot) restoreSky(o.snapshot);
+          if (o.now && net.rtt === 1e9) net.off = o.now - performance.now();
           w.p = viewMoth();
+        } else if (o.t === "presence" && ranked() && o.r === net.r) {
+          if (Array.isArray(o.names)) net.names = o.names;
+          addChange(o.s, o.i, o.kind);
+          rewind(o.s);
         } else if (o.t === "open") {
           // No round is running. One that ran while you were away is gone.
           if (results.start) {
@@ -2826,6 +2961,10 @@
             rewind(s);
           }
         w.p = viewMoth();
+        if (ranked()) {
+          if (mine()?.departed && mine().deadT > 0.55) leaveSky();
+          return;
+        }
         // Once every moth is down and no late tap can change that, say how it ended.
         if (w.moths.every((m) => m.state === "dead")) {
           if (net.deadAt < 0) net.deadAt = w.stepN;
@@ -2906,6 +3045,16 @@
       // One moth for one step: circling, flying, catching stars and bouncing off holes.
       function flyMoth(dt, real, lead) {
         CATCH = Math.max(10, 20 - climb() * 0.25);
+        if (w.p.state === "cocoon") {
+          moveCocoon(w.p, real);
+          if (lead && !ghosting) {
+            const k = Math.min(1, real * 6);
+            camX += (w.p.x - camX) * k;
+            camY += (w.p.y - camY) * k;
+            danger = 0;
+          }
+          return;
+        }
         if (w.p.state === "dead") {
           w.p.deadT += dt;
           return;
@@ -3020,7 +3169,7 @@
         if (w.p.state === "play") {
           const hd = far(w.p.x, w.p.y);
           if (hd < w.hz + 6) {
-            if (!w.p.pot.free && w.p.pot.score < toll()) return die("The black hole took you");
+            if ((ranked() && !w.p.active) || (!w.p.pot.free && w.p.pot.score < toll())) return die("The black hole took you");
             const ux = w.p.x / hd,
               uy = w.p.y / hd;
             if (w.p.node) {
@@ -3163,13 +3312,14 @@
           w.p = m;
           flyMoth(dt, real, m === first);
         }
+        if (ranked()) w.nodes = w.nodes.filter((n) => !n.gone || n.type === "fade");
         // A moth that has just caught a star knocks off any moth that was on it first.
         if (w.moths.length > 1)
           for (const m of w.moths) {
             const n = m.node;
-            if (!n || m.state === "dead") continue;
+            if (!n || m.state !== "play") continue;
             for (const k of w.moths)
-              if (k.node === n && k.state !== "dead" && k.landAt < m.landAt) {
+              if (k.node === n && k.state === "play" && k.landAt < m.landAt) {
                 w.p = k;
                 bump();
               }
@@ -3216,7 +3366,7 @@
             w.signAt = w.p.hops + 4;
           }
         } else if (w.p.hops >= w.signAt && w.p.node) addSign();
-        if (w.moths.length > 1) revives();
+        if (!ranked() && w.moths.length > 1) revives();
       }
 
       // Scores are shown in Roman numerals. Nothing is N, for nulla.
@@ -3978,7 +4128,7 @@ void main(){
             g.stroke();
           }
           if (n.power && !lit) icon(n.power, n.x, n.y, 0, (n.r * 0.45) / 13);
-          if (n.rev) {
+          if (n.rev && !ranked()) {
             // A revive: a cross in the swallowed moth's colour, and a ring that turns.
             const k = n.r * 0.32,
               sp = RM ? 0 : time * 1.2;
@@ -4051,7 +4201,7 @@ void main(){
         }
 
         const target = w.p.state !== "dead" && signTarget();
-        if (w.p.state !== "dead") {
+        if (w.p.state !== "dead" && w.p.state !== "cocoon") {
           if (!target && w.p.node) {
             const path = aimPath(),
               m = path.length / 2;
@@ -4347,6 +4497,27 @@ void main(){
       // A more saturated halo keeps the light colourful around a white core.
       const HALOS = ["#83d8ff", "#1dbfff", "#9a43ff", "#ff911a", "#ffdf22", "#ff46bf"];
       function drawPlayer(m, gather = 0) {
+        if (m.state === "cocoon") {
+          const col = m === mine() ? "#9ffff0" : mothCol(w.moths.indexOf(m));
+          g.save();
+          g.translate(m.x, m.y);
+          g.rotate(Math.atan2(m.y, m.x));
+          g.strokeStyle = col;
+          g.shadowColor = col;
+          g.shadowBlur = 9 * S;
+          g.lineWidth = 1.6;
+          for (let i = -1; i <= 1; i++) {
+            g.beginPath();
+            g.ellipse(0, 0, 14, 6, i * 0.32, 0, TAU);
+            g.stroke();
+          }
+          g.fillStyle = "#fff";
+          g.beginPath();
+          g.ellipse(0, 0, 6, 3, 0, 0, TAU);
+          g.fill();
+          g.restore();
+          return;
+        }
         const head = m.node ? m.ang + m.dir * HPI : Math.atan2(m.vy, m.vx),
           tier = tierAt(m.pot.score, m.pot.bounceN),
           local = m === mine(),

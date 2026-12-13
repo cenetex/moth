@@ -23,6 +23,8 @@ run.body.taps = nil
 assert(seat.handler(run).body == reply.body)
 assert(sent.url == "https://moth-lanterns.fly.dev/api/seat" and sent.method == "POST")
 run.body.name = "sky-1"
+assert(seat.handler(run).status == 200)
+run.body.taps = "invalid"
 assert(seat.handler(run).status == 400)
 run.body.taps = {}
 reply = {ok=false, status=403, body='{"error":"expired"}'}
