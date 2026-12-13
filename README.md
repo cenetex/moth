@@ -29,20 +29,20 @@ After a flight, tap **Moth** or **Worlds**. You can also switch with the left an
 
 **Moth** shows the four highest solo scores worldwide. Each player keeps one place for their best verified flight across all daily skies under the current rules. You can see your own best and rank below the four leaders. Everyone gets the same sky each day and races ghosts from that day.
 
-**Worlds** shows the four leading Worlds and your World’s rank. The global solo high score stays visible on both tabs. Your first visit to Worlds reserves one of eight seats for 24 hours. The server fills the busiest World with a free seat first, breaking ties by rank. It opens another World when needed. Your seat follows your player ID in this browser. Leaving, reloading or playing again keeps the original expiry. Once it expires, tap Worlds for a new assignment.
+**Worlds** lets you pick a sky. Each has a top ten with one personal best per moth. A place on the board stays with your score. A place in the sky opens as soon as you leave. Browsing takes no place.
 
-A World’s level is the highest shared score its players reached in a completed round. The server replays the taps to verify the score. World rounds count only towards the World leaderboard.
+You enter in a glowing cocoon. Another moth can jump onto it to wake you, or the black hole wakes you when you reach it. After a flight you can wake the same way and try again. If you stay idle through a flight, your cocoon drifts back into the hole and you return to the menu. Tap to rejoin, pick another World or switch to Moth for solo play.
 
-- On Fly and itch.io you fly together. Join during the countdown to play or watch a round already in progress.
+Each moth earns its own points and pays its own bounce costs. The server verifies the flight. World scores count only in that World.
+
+- On Fly and itch.io, up to eight moths fly together. Join at any point.
 - On Blazium you fly a one-moth round for your assigned World. The server verifies that flight against the same World leaderboard.
 
-### Flying together
+### Friends rooms
 
 The sky follows the lowest moth still flying. Everyone shares the score, the rising bounce cost (1, 3, 5, …) and the bank of free bounces. Each moth keeps its own combo and sign multiplier. When a moth lands on an occupied star, it knocks the other moth off. Tap within 34 steps (just over half a second) of being knocked off for a boost.
 
 When the shared score cannot cover the toll, the hole swallows that moth. Catch the star marked with a cross in its colour to revive it. If the revive star disappears or the moth falls in again, a new one appears.
-
-### Friends
 
 Open [a room link](https://moth-lanterns.fly.dev/?world=lanterns) with `?world=name` to join or create an unranked room. The **Friends** list appears inside these rooms. Press Escape to return to global play. Live rooms appear first, followed by the others in level order. The coloured dots count stars eaten by the hole. The server saves those counts and levels in `worlds.json` and returns the counts in `/api/worlds` as `stats`.
 
@@ -63,7 +63,7 @@ Then open <http://localhost:8080>.
 | Command | What it does |
 | --- | --- |
 | `npm start` | Runs the game and the leaderboard |
-| `npm run check` | Checks physics, replays, leaderboard controls, World seats and expiry |
+| `npm run check` | Checks physics, replays, leaderboard controls, World entry, cocoons and personal records |
 | `npm run blazium` | Builds the Blazium version in `dist/blazium/web` |
 
 ## How it works
