@@ -266,49 +266,88 @@
       let board = null,
         boardMsg = "",
         myName = store("moth.name") || "";
-      // The server holds the slot across games and reloads. A tab switch never releases it.
-      const results = { worlds: false, seat: null, pending: false, error: "", notice: "", start: false, managed: false, refreshed: 0 };
+      // Browsing is free. A place is occupied only while the socket is in the sky.
+      const results = { worlds: false, seat: null, pending: false, error: "", notice: "", managed: false,
+        refreshed: 0, relay: false, request: 0, lastWorld: 0 };
       const ranked = () => results.managed;
-      const ownsSeat = () => results.seat && results.seat.until > Date.now();
+      const onlineSky = () => !!API || results.relay;
+      const selectedWorld = () => results.seat?.worlds.find((x) => x.name === results.seat.name);
+      const fullWorld = () => !!API && selectedWorld()?.here >= results.seat?.capacity;
       function standings(b) {
-        if (!/^sky-[a-z0-9-]+$/.test(b?.name) || !Array.isArray(b.top) || !Number.isFinite(b.until))
-          throw new Error("Invalid standings");
+        if (!/^sky-[a-z0-9-]+$/.test(b?.name) || !Array.isArray(b.top) || !Array.isArray(b.worlds)
+            || !b.worlds.some((x) => x.name === b.name)) throw new Error("Invalid standings");
         results.seat = b;
         results.refreshed = Date.now();
         results.error = "";
-        if (WORLD === b.name) results.managed = true;
       }
-      async function seatRequest(round) {
-        if (results.pending || !BOARD) return;
+      function localSky(name) {
+        const worlds = results.seat?.worlds || ["sky-001", "sky-002", "sky-003"].map((name) => ({ name }));
+        name ||= worlds[0].name;
+        return { name, worlds, top: [], rank: 0, local: true, capacity: SEATS };
+      }
+      async function seatRequest(name = results.seat?.name, taps) {
+        if (!BOARD || results.pending) return;
+        const request = ++results.request;
         results.pending = true;
         results.error = "";
         try {
+          if (!API && +store("moth.retry.seat") > Date.now()) throw new Error("Offline");
           const r = await fetch(BOARD + "/seat", {
             method: "POST",
             headers: { "content-type": API ? "text/plain" : "application/json" },
-            body: JSON.stringify({ id: pid, day: new Date().toISOString().slice(0, 10), v: SIM, ...round }),
+            body: JSON.stringify({ id: pid, day: new Date().toISOString().slice(0, 10), v: SIM, worldSim: WORLD_SIM, name, taps }),
             signal: AbortSignal.timeout(12000),
           });
+          if (request !== results.request) return;
+          if (!API && (r.status === 429 || r.status >= 500))
+            store("moth.retry.seat", Date.now() + retryDelay(r));
           const b = await r.json();
+          if (request !== results.request) return;
           if (b.error === "version") return void (results.error = "New version · reload");
-          if (r.status === 403) {
-            results.seat = null;
-            results.error = "Seat expired · Tap Worlds";
-            return;
-          }
           if (!r.ok) throw new Error("Worlds unavailable");
           standings(b);
         } catch {
-          results.error = round ? "Flight not verified" : "Tap Worlds to retry";
+          if (request !== results.request) return;
+          if (!API) results.seat = localSky(name);
+          results.error = taps ? "Flight not verified" : API ? "Tap Worlds to retry" : "Board offline";
         } finally {
-          results.pending = false;
+          if (request === results.request) results.pending = false;
         }
+      }
+      function switchSky(delta) {
+        if (!results.seat || results.pending) return;
+        const { worlds, name } = results.seat;
+        const index = worlds.findIndex((x) => x.name === name);
+        seatRequest(worlds[(index + delta + worlds.length) % worlds.length].name);
       }
       function selectBoard(worlds) {
         results.worlds = worlds;
-        // Switching tabs should not burn a hosted request on every tap.
-        if (worlds && BOARD && (!ownsSeat() || Date.now() - results.refreshed > 30000 || results.error))
+        if (worlds && BOARD && (!results.seat || Date.now() - results.refreshed > 30000 || results.error))
           seatRequest();
+      }
+      function leaveSky(reason = "") {
+        if (!ranked()) return;
+        const m = mine(), name = WORLD, hosted = !onlineSky();
+        const taps = hosted && m?.record > 0 ? m.taps.slice() : undefined;
+        results.lastWorld = m?.record || 0;
+        netDrop();
+        results.managed = false;
+        results.worlds = true;
+        WORLD = "";
+        daily = true;
+        loadBest();
+        Object.assign(net, { n: 1, r: 0, me: 0, phase: "", here: 0, msg: "", names: [] });
+        net.changes.clear();
+        net.ins.clear();
+        net.snaps.clear();
+        net.pend.clear();
+        reset();
+        w.p.state = "dead";
+        w.p.deadT = 1;
+        w.p.pot.score = results.lastWorld;
+        menu.hits = [];
+        if (reason) results.error = reason;
+        else if (API || taps) seatRequest(name, taps);
       }
       function playResults() {
         if (w.p.deadT <= 0.45) return;
@@ -316,18 +355,17 @@
           if (WORLD) return enterWorld("");
           return tap();
         }
-        if (results.pending || (ranked() && net.phase !== "open")) return;
-        if (!ownsSeat()) return seatRequest();
+        if (results.pending) return;
+        if (!results.seat || fullWorld()) return seatRequest();
         sound();
-        if (!API) {
-          // The hosted game plays this world's seed from step zero. The server replays the taps.
+        if (!onlineSky()) {
           results.managed = true;
           WORLD = results.seat.name;
           daily = false;
-          Object.assign(net, { me: 0, n: 1, r: 1, phase: "run", lv: results.seat.level });
+          Object.assign(net, { me: 0, n: 1, r: 1, phase: "run", lv: results.seat.level || 0 });
           reset();
-        } else if (WORLD === results.seat.name && net.ws?.readyState === 1) netPress();
-        else enterWorld(results.seat.name, "", true);
+          changePlayer(0, "join");
+        } else enterWorld(results.seat.name, "", true);
       }
       function gotBoard(b) {
         if (!b || !Array.isArray(b.top) || b.day !== DAY) throw new Error("Invalid board");
@@ -2013,7 +2051,7 @@
         results.notice = "";
         if (ranked() && mine()?.state !== "play") return;
         if (w.p.state === "dead" && !WORLD) return playResults();
-        if (!WORLD || !API) return tap();
+        if (!WORLD || !onlineSky()) return tap();
         sound();
         netPress();
       }
@@ -2129,7 +2167,11 @@
           e.preventDefault();
           return selectBoard(e.code === "ArrowRight");
         }
-        if (e.code === "Escape" && WORLD) return enterWorld("");
+        if (!WORLD && w.p.state === "dead" && results.worlds && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
+          e.preventDefault();
+          return switchSky(e.code === "ArrowUp" ? -1 : 1);
+        }
+        if (e.code === "Escape" && WORLD) return ranked() ? leaveSky() : enterWorld("");
         if (e.code === "Space" || e.code === "Enter") {
           e.preventDefault();
           press();
@@ -2303,7 +2345,8 @@
         }
         else if (o.t === "round") {
           // A round is about to start, or is under way and you watch it.
-          results.start = false;
+          if (o.sky) results.managed = true;
+          net.joinStep = o.joinStep || 0;
           results.worlds = ranked();
           net.r = o.r;
           net.n = o.n;
@@ -2329,10 +2372,6 @@
           rewind(o.s);
         } else if (o.t === "open") {
           // No round is running. One that ran while you were away is gone.
-          if (results.start) {
-            results.start = false;
-            netSend({ t: "go" });
-          }
           if (net.phase === "open") return;
           Object.assign(net, { n: 1, me: 0, r: o.r, phase: "open", t0: 0, deadAt: -1, sent: false, agree: null, names: [] });
           net.ins.clear();
@@ -2659,7 +2698,6 @@
       }
       // Moves this page into another world, or back to the daily sky, without a reload.
       function enterWorld(name, pin = "", start = false) {
-        results.start = start;
         results.managed = start;
         results.worlds = start;
         pad = null;
@@ -2863,7 +2901,7 @@
       let netRetry = 0,
         netWait = 2000;
       function netConnect() {
-        if (!WORLD || !API || typeof WebSocket === "undefined") {
+        if (!WORLD || !onlineSky() || typeof WebSocket === "undefined") {
           net.msg = WORLD ? "no server" : "";
           return;
         }
@@ -2879,9 +2917,10 @@
         }
         const u = new URL(API + "/world", location.href);
         u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
-        u.search = "name=" + encodeURIComponent(WORLD) + "&tab=" + encodeURIComponent(tab) + "&id=" + encodeURIComponent(pid) + "&v=" + SIM + (net.pin ? "&pin=" + net.pin : "");
+        u.search = "worldSim=" + WORLD_SIM + "&name=" + encodeURIComponent(WORLD) + "&tab=" + encodeURIComponent(tab) + "&id=" + encodeURIComponent(pid) + "&v=" + SIM + (net.pin ? "&pin=" + net.pin : "");
         netDrop();
-        const ws = (net.ws = new WebSocket(u));
+        net.rtt = 1e9;
+        const ws = (net.ws = results.relay && ranked() ? window.mothLive.open(WORLD) : new WebSocket(u));
         let pings = 0,
           timer = 0;
         ws.onopen = () => {
@@ -2913,13 +2952,9 @@
           // A locked world said no: ask for its PIN instead of trying again.
           if (code === 4003) return openPad(WORLD, (net.msg = why || "locked"));
           // An old page, or a name the server will never take: trying again cannot help.
+          if (ranked()) return leaveSky(code === 4009 ? "New version · reload" :
+            why === "idle" ? "" : why || "Disconnected · tap to rejoin");
           if (code === 4009) return (net.msg = "NEW VERSION · RELOAD");
-          if (code === 4000 && ranked()) {
-            if (why === "seat expired") results.seat = null;
-            enterWorld("");
-            results.notice = why || "Seat unavailable";
-            return;
-          }
           if (code === 4000) return (net.msg = why || "refused");
           net.msg = why || "reconnecting";
           netRetry = setTimeout(netConnect, netWait);
@@ -2962,7 +2997,7 @@
           }
         w.p = viewMoth();
         if (ranked()) {
-          if (mine()?.departed && mine().deadT > 0.55) leaveSky();
+          if (w.stepN > net.joinStep && mine()?.departed && mine().deadT > 0.55) leaveSky();
           return;
         }
         // Once every moth is down and no late tap can change that, say how it ended.
@@ -2999,6 +3034,19 @@
       function drawWorld(u) {
         const left = 16 * u;
         text(WORLD.toUpperCase() + (net.lockMine ? "  ·  PIN " + net.pin : net.locked ? "  ·  locked" : ""), left, H - 18 * u, 11 * u, worldCol(net.lv), 700, "left");
+        if (ranked()) {
+          const count = net.here;
+          const status = !onlineSky() ? "Solo World" : results.relay ? "Unranked · " + count + " here" : count + " here";
+          text(status, W - left, H - 18 * u, 12 * u, "#b5afcd", 600, "right");
+          let y = 72 * u;
+          for (const [i, m] of w.moths.entries()) {
+            if (m === mine() || m.state === "dead" || !net.names[i]) continue;
+            text(net.names[i] + "  " + (m.state === "cocoon" ? "◇" : roman(m.pot.score)),
+              left, y, 12 * u, mothCol(i), 700, "left");
+            y += 18 * u;
+          }
+          return;
+        }
         const status =
           net.msg ||
           (net.phase === "open"
@@ -4421,17 +4469,22 @@ void main(){
           g.globalAlpha = 1;
         }
         menu.hits = [];
-        if (w.p.state === "ready") {
+        if (w.p.state === "ready" && !ranked()) {
           drawTitle(cx, u);
           if (results.notice) text(results.notice, cx, H * 0.3, 14 * u, "#ffe680", 700);
         }
-        if (w.p.state === "dead") drawResults(cx, u);
+        if (w.p.state === "dead" && !ranked()) drawResults(cx, u);
         if (w.p.state !== "play") drawNote();
         if (WORLD && (!ranked() || w.p.state !== "dead")) drawWorld(u);
-        if (ranked() && (net.phase === "watch" || w.p.state === "ready" || (mine()?.state === "dead" && w.p.state === "play"))) {
-          panel(cx - 55 * u, 12 * u, 110 * u, 32 * u, 12 * u, "#130e26", "#8cdcff");
-          text("Leave World", cx, 32 * u, 12 * u, "#8cdcff", 700);
-          menu.hits.push([cx - 55 * u, 10 * u, cx + 55 * u, 46 * u, () => enterWorld("")]);
+        if (ranked()) {
+          if (w.p.state === "cocoon" || w.p.state === "ready") {
+            const caption = w.p.state === "ready" ? "Joining…" : w.p.idle ? "Returning to Worlds" :
+              "The hole will wake you";
+            text(caption, cx, H * 0.72, 14 * u, "#bffff4", 700);
+          }
+          panel(cx - 52 * u, 10 * u, 104 * u, 31 * u, 11 * u, "#130e26", "#8cdcff");
+          text("Leave World", cx, 30 * u, 12 * u, "#8cdcff", 700);
+          menu.hits.push([cx - 55 * u, 7 * u, cx + 55 * u, 45 * u, () => leaveSky(), "Leave"]);
         }
         if (menuOn()) drawMenu(u);
         if (pad) drawPad(u);
@@ -5051,7 +5104,7 @@ void main(){
         // Between 60 Hz steps the solo sky is unchanged on fast displays.
         // Always paint new input, resizes, menus, camera turns and network frames.
         let paint = redraw || !!WORLD || w.p.state !== "play" || w.freeze > 0;
-        if (WORLD && API) netFrame(d);
+        if (WORLD && onlineSky()) netFrame(d);
         else if (w.freeze > 0) {
           w.freeze -= d;
           // A deep hit stops the moth, but the turn glides on.
@@ -5066,6 +5119,7 @@ void main(){
             acc -= STEP;
           }
         }
+        if (ranked() && !onlineSky() && mine()?.departed) leaveSky();
         music();
         if (paint) {
           draw();
@@ -5078,6 +5132,9 @@ void main(){
       loadBoard();
       netConnect();
       bzStart();
+      if (!API && window.mothLive) window.mothLive.available().then((ok) => {
+        if (!WORLD) results.relay = ok;
+      }).catch(() => {});
       if (WORLD) window.mothNet = net;
       try {
         cv.focus({ preventScroll: true });
