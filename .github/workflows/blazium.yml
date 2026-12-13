@@ -1,6 +1,11 @@
 name: Blazium
 on:
   workflow_dispatch:
+    inputs:
+      publish_lobby:
+        description: Publish only the Scripted lobby pack from main before checking status
+        type: boolean
+        default: false
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
 permissions:
@@ -46,7 +51,7 @@ jobs:
           npx --yes @blazium-games/cli@0.1.36 lobby publish --dir blazium/lobby --type scripted
           echo "Confirm Scripted mode and pin this browser build in the owner dashboard." >> "$GITHUB_STEP_SUMMARY"
 
-  # A manual run only reads platform status. It never republishes a build.
+  # A manual run defaults to read-only. It never uploads the web build or API routes.
   status:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -55,6 +60,30 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test the lobby callbacks
+        if: inputs.publish_lobby
+        run: |
+          node blazium/check-live.js
+          sudo apt-get update -qq && sudo apt-get install -y lua5.4
+          lua5.4 blazium/check-lobby.lua
+      - name: Publish only the Scripted lobby
+        if: inputs.publish_lobby
+        env:
+          BLAZIUM_ACCESS_TOKEN: ${{ secrets.BLAZIUM_ACCESS_TOKEN }}
+          BLAZIUM_SECRET_KEY: ${{ secrets.BLAZIUM_SECRET_KEY }}
+        run: npx --yes @blazium-games/cli@0.1.36 lobby publish --dir blazium/lobby --type scripted
+      - name: Compare public board responses without logging player data
+        run: |
+          sim=$(sed -nE 's/^[[:space:]]*const SIM = ([0-9]+);.*/\1/p' index.html)
+          [[ "$sim" =~ ^[0-9]+$ ]]
+          query="day=$(date -u +%F)&v=$sim"
+          for base in https://moth-lanterns.fly.dev/api https://sapi.blazium.online/v1/8e4a77a7-0bad-4fef-934c-633a855d296d; do
+            echo "$base"
+            curl -sS --max-time 15 --output /dev/null -w 'HTTP %{http_code} %{content_type} %{time_total}s\n' "$base/board?$query" || echo "Board unreachable"
+          done
       - name: Check lobby settings and aggregate score service counters
         shell: bash
         env:
@@ -66,15 +95,18 @@ jobs:
             echo "Checking $1 $2"
             npx --yes @blazium-games/cli@0.1.36 "$1" "$2" --json |
               jq '[.. | objects | with_entries(select(
-                (.key | test("^(total_)?(enabled|anonymous|anonymous_enabled|allow_anonymous|active|calls|requests|errors|refusals|outbound_calls|timeouts|failures|rate_limited|successes|outbound_per_hour|outbound_used|over_plan_limit|used|limit|status_code|count|error_code|p95_ms|max_players)$")) and
+                (.key | test("^(total_)?(enabled|anonymous|anonymous_enabled|allow_anonymous|active|calls|requests|errors|refusals|outbound_calls|timeouts|failures|rate_limited|successes|outbound_per_hour|outbound_used|over_plan_limit|used|limit|status_code|count|error_code|p95_ms|max_players|lobbies_opened|peak_open|peak_players|script_errors|joins)$")) and
                 (.value | type == "number" or type == "boolean")
                 or (.key | test("^(lobby_type|type|mode|channel|plan)$")) and
                    (.value | tostring | test("^(scripted|relay|stable|free|premium|business)$"))
-                or (.key | test("^(checksum|pack_hash|pack_sha256|sha256)$")) and
+                or (.key | test("^(load_status|pack_status|status)$")) and
+                   (.value | tostring | test("^(loaded|ok|pending|failed|error|unknown|ready|loading)$"))
+                or (.key | test("^((lobby_|pack_|next_|next_load_|active_|loaded_|current_|last_load_)?checksum|pack_hash|pack_sha256|sha256)$")) and
                    (.value | tostring | test("^[a-f0-9]{64}$"))
               )) | select(length > 0)] | .[:12]' || failed=1
           }
           inspect lobby status
+          inspect lobby analytics
           inspect sapi status
           inspect sapi usage
           inspect sapi analytics
