@@ -4915,7 +4915,7 @@ void main(){
           const x = side ? cx - width * 0.335 : cx;
           const span = side ? width * 0.25 : width * 0.86;
           const size = Math.min((side ? 0.43 : 0.29) * top, span / (signs.length * 1.35), 96 * u);
-          signs.forEach((id, i) => drawFigure(id, x + (i - (signs.length - 1) / 2) * size * 1.35, top * (side ? 0.42 : 0.27), size, true));
+          signs.forEach((id, i) => drawFigure(id, x + (i - (signs.length - 1) / 2) * size * 1.35, top * (side ? 0.42 : 0.27), size));
           const names = signs.length > 2 ? signs.length + " new signs" : signs.map(i => ZODIAC[i].name).join("  ·  ");
           fit(names, x, top * (side ? 0.79 : 0.47), compact ? 13 : 17, span, gold);
         }
@@ -4928,8 +4928,9 @@ void main(){
         if (flight) {
           const n = w.p.hops, goal = quest.target;
           const summary = n >= goal ? n + " stars   ·   Next " + questTarget(quest.best) : n + " / " + goal + " stars";
-          fit(summary, scoreX, top * (stacked ? 0.86 : 0.54) + (stacked ? 0 : Math.min(top * 0.28, 38 * u)),
-            compact ? 14 : 17, limit, gold);
+          const y = stacked ? top * 0.86 : top * 0.54 + Math.min(top * 0.28, 38 * u);
+          fit(summary, scoreX, y, compact ? 14 : 17, limit, gold);
+          if (onlyBest) fit("Your best", scoreX, y + 22 * u, 12, limit, muted, "center", 600);
         } else {
           const high = Math.max(seat?.moths?.top[0]?.score || 0, local ? 0 : solo?.top[0]?.score || 0);
           const global = local && !high ? "ON THIS DEVICE" : "GLOBAL HIGH  " + (high ? roman(high) : "—");
@@ -4966,13 +4967,14 @@ void main(){
         }
         for (let i = 0; i < rows.length; i++) {
           const r = rows[i], y = top + tabs + picker + row * (i % count), mid = y + row / 2,
-            mine = (world ? seat.rank === i + 1 : local ? i === 0 : solo.rank === i + 1),
+            mine = (world ? seat.rank === i + 1 : local ? i === 0 : rank === i + 1),
             col = wide ? width / 2 : width, x = left + Math.floor(i / count) * col,
             size = Math.min(world ? 14 : 15, row * 0.65 / u), base = mid + size * u * 0.33;
           g.globalAlpha = seg(t, 0.2 + i * 0.032, 0.22);
           const color = mine ? accent : ink;
           text(i + 1, x + edge, base, size * 0.9 * u, muted, 600, "left");
-          fit(r.name, x + 42 * u, base, size, col * 0.57, color, "left", mine ? 800 : 600);
+          const name = mine && !local && !world ? "You · " + r.name : r.name;
+          fit(name, x + 42 * u, base, size, col * 0.57, color, "left", mine ? 800 : 600);
           fit(roman(r.score), x + col - edge, base, size, col * 0.2, color, "right");
         }
         g.globalAlpha = seg(t, 0.3, 0.2);
@@ -4982,7 +4984,7 @@ void main(){
           const primary = results.pending ? "Checking standings…" :
             [summary, seat?.rank ? "You #" + seat.rank : "Top ten", results.error].filter(Boolean).join("   ·   ");
           fit(primary, cx, bottom - foot / 2 + 4 * u, 13, width - edge * 2, accent);
-        } else {
+        } else if (!onlyBest || !flight || boardMsg) {
           if (showRank) {
             const record = Math.max(solo?.best || 0, seat?.moths?.best || 0, best);
             fit("You   #" + rank + "    ·    Best   " + roman(record), cx, bottom - foot * 0.57, 15, width - edge * 2, accent);
