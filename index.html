@@ -220,11 +220,12 @@
           : ["moth.best", "moth.bestHops"];
       const specialKinds = ["sign", "fade", "drift", "twin", "pulsar"];
       const starKind = n => n.con ? "sign" : n.type;
-      const kindCounts = () => Object.fromEntries(specialKinds.map(k => [k, 0]));
-      const kindBest = kindCounts(), questKinds = "moth.quest.kinds";
-      const quest = { best: 0, target: 4, signs: 0, added: 0, kind: "", kinds: [], counts: { plain: 0, ...kindCounts() } };
+      const kindBest = Object.fromEntries(specialKinds.map(k => [k, 0]));
+      const questKinds = "moth.quest.kinds", questLevel = "moth.quest.level";
+      const quest = { best: 0, signs: 0, added: 0, done: 0, earned: 0, last: null,
+        slots: Array(4).fill("any"), lit: Array(4).fill("") };
+      let levelSave;
       const questBest = "moth.quest.best", questSigns = "moth.quest.signs";
-      const questTarget = (best) => [4, 8, 12, 20, 32, 48].find(n => n > best) ?? best + 1;
       const soloFlight = () => daily && !WORLD && !inPublicWorld && !ghosting;
       function savedCount(key, max = Number.MAX_SAFE_INTEGER - 1) {
         const n = +store(key);
@@ -239,18 +240,43 @@
           }
         } catch (e) {}
       }
-      function questNextKind() {
-        if (quest.best < 8) return "";
-        return specialKinds.find(k => kindBest[k] === 1) || "";
+      function loadQuest() {
+        const raw = store(questLevel);
+        if (!raw || raw === levelSave) return;
+        levelSave = raw;
+        try {
+          const { done, slots, lit } = JSON.parse(raw);
+          if (!Number.isSafeInteger(done) || done < quest.done || done >= Number.MAX_SAFE_INTEGER ||
+              !Array.isArray(slots) || slots.length < 3 || slots.length > 7 ||
+              !Array.isArray(lit) || lit.length !== slots.length || !lit.includes("")) return;
+          const colors = ["plain", ...specialKinds];
+          if (!done && (slots.length !== 4 || slots.some(k => k !== "any"))) return;
+          if (slots.some((k, i) => (k !== "any" && !colors.includes(k)) ||
+              (lit[i] !== "" && (!colors.includes(lit[i]) || (k !== "any" && k !== lit[i]))))) return;
+          if (done === quest.done && lit.filter(Boolean).length < quest.lit.filter(Boolean).length) return;
+          Object.assign(quest, { done, slots, lit });
+        } catch (e) {}
+      }
+      function nextSlots() {
+        const pick = a => a[Math.floor(Math.random() * a.length)];
+        const size = pick([3, 4, 5, 6, 7].filter(n => n !== quest.slots.length));
+        const seen = specialKinds.filter(k => kindBest[k]);
+        const fresh = seen.filter(k => !quest.slots.includes(k));
+        if (!seen.length || (fresh.length < seen.length && Math.random() < 0.25)) {
+          const plain = 1 + Math.floor(Math.random() * (size - 1));
+          return Array(plain).fill("plain").concat(Array(size - plain).fill("any"));
+        }
+        const special = pick(fresh.length ? fresh : seen);
+        const count = quest.done >= 4 && kindBest[special] >= 2 && Math.random() < 0.4 ? 2 : 1;
+        const base = Math.random() < 0.8 ? "plain" : "any";
+        return Array(size - count).fill(base).concat(Array(count).fill(special));
       }
       function recordLight(n) {
         const k = starKind(n);
-        quest.kinds.push(k);
-        const count = ++quest.counts[k];
-        if (k !== "plain" && count <= 2 && count > kindBest[k]) {
+        if (k !== "plain" && kindBest[k] < 2) {
           loadKinds();
-          if (count > kindBest[k]) {
-            kindBest[k] = count;
+          if (kindBest[k] < 2) {
+            kindBest[k]++;
             store(questKinds, JSON.stringify(kindBest));
           }
         }
@@ -258,6 +284,21 @@
           quest.best = Math.max(w.p.hops, savedCount(questBest));
           store(questBest, quest.best);
         }
+        loadQuest();
+        const open = type => quest.slots.findIndex((slot, i) => slot === type && !quest.lit[i]);
+        let index = open(k);
+        if (index < 0) index = open("any");
+        if (index < 0) return;
+        quest.lit[index] = k;
+        if (!quest.lit.includes("")) {
+          quest.last = { slots: quest.slots, lit: quest.lit, time: scrT };
+          quest.earned++;
+          quest.done++;
+          quest.slots = nextSlots();
+          quest.lit = Array(quest.slots.length).fill("");
+        }
+        levelSave = JSON.stringify({ done: quest.done, slots: quest.slots, lit: quest.lit });
+        store(questLevel, levelSave);
       }
       function beginQuest() {
         const previous = savedCount(questBest);
@@ -265,12 +306,9 @@
         else quest.best = previous;
         quest.signs |= savedCount(questSigns, 4095);
         loadKinds();
-        quest.kinds.length = 0;
-        quest.counts = { plain: 0, ...kindCounts() };
-        quest.kind = questNextKind();
-        quest.target = questTarget(quest.best);
-        dotGoal = quest.target;
-        dotTime = null;
+        loadQuest();
+        quest.last = null;
+        quest.earned = 0;
         quest.added = 0;
       }
       function keepSign(z) {
