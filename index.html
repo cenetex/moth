@@ -4808,7 +4808,7 @@ void main(){
         const top = H * 0.89 - cell * 12 / cols;
         const fade = g.createLinearGradient(0, top - 52 * u, 0, H);
         fade.addColorStop(0, "rgba(5,2,18,0)");
-        fade.addColorStop(0.52, "rgba(5,2,18,.84)");
+        fade.addColorStop(40 * u / (H - top + 52 * u), "rgba(5,2,18,.77)");
         fade.addColorStop(1, "rgba(5,2,18,.94)");
         g.fillStyle = fade;
         g.fillRect(0, top - 52 * u, W, H);
@@ -4830,33 +4830,46 @@ void main(){
           g.lineTo(cx + cell * cols * 0.46 * side, top - 4 * u - size * 0.36);
         }
         g.stroke();
-        signFigures.forEach(({ e, stars }, i) => {
-          const lit = quest.signs & (1 << i);
-          const s = cell * 0.68, r = Math.max(1.1, s * 0.044);
-          g.save();
-          g.translate(cx + (i % cols - (cols - 1) / 2) * cell, top + (Math.floor(i / cols) + 0.5) * cell);
-          g.strokeStyle = lit ? "#ffbd54" : "rgba(173,157,226,.55)";
-          g.lineWidth = lit ? r * 0.95 : r * 0.7;
-          g.beginPath();
-          for (const [a, b] of e) {
-            g.moveTo(stars[a][0] * s, stars[a][1] * s);
-            g.lineTo(stars[b][0] * s, stars[b][1] * s);
-          }
-          if (lit) {
-            g.shadowColor = "#ff9300";
-            g.shadowBlur = r * 5;
-          }
-          g.stroke();
-          g.fillStyle = lit ? "#ffefbb" : "#ada3d0";
-          g.beginPath();
-          for (const [x, y] of stars) {
-            const radius = lit ? 1.42 * r : r;
-            g.moveTo(x * s + radius, y * s);
-            g.arc(x * s, y * s, radius, 0, TAU);
-          }
-          g.fill();
-          g.restore();
-        });
+        for (let i = 0; i < signFigures.length; i++)
+          drawFigure(i, cx + (i % cols - (cols - 1) / 2) * cell, top + (Math.floor(i / cols) + 0.5) * cell,
+            cell * 0.68, quest.signs & (1 << i));
+      }
+      function drawFigure(i, x, y, s, lit) {
+        const { e, stars } = signFigures[i], r = Math.max(1.1, s * 0.044);
+        g.save();
+        g.translate(x, y);
+        g.strokeStyle = lit ? "#ffbd54" : "rgba(173,157,226,.55)";
+        g.lineWidth = lit ? r * 0.95 : r * 0.7;
+        g.beginPath();
+        for (const [a, b] of e) {
+          g.moveTo(stars[a][0] * s, stars[a][1] * s);
+          g.lineTo(stars[b][0] * s, stars[b][1] * s);
+        }
+        if (lit) {
+          g.shadowColor = "#ff9300";
+          g.shadowBlur = r * 5;
+        }
+        g.stroke();
+        g.fillStyle = lit ? "#ffefbb" : "#ada3d0";
+        g.beginPath();
+        for (const [x, y] of stars) {
+          const radius = lit ? 1.42 * r : r;
+          g.moveTo(x * s + radius, y * s);
+          g.arc(x * s, y * s, radius, 0, TAU);
+        }
+        g.fill();
+        g.restore();
+      }
+      function shadeText(x, y, w, h) {
+        g.save();
+        g.translate(x, y);
+        g.scale(w, h);
+        const shade = g.createRadialGradient(0, 0, 0.46, 0, 0, 1);
+        shade.addColorStop(0, "rgba(6,3,22,.78)");
+        shade.addColorStop(1, "rgba(6,3,22,0)");
+        g.fillStyle = shade;
+        g.fillRect(-1, -1, 2, 2);
+        g.restore();
       }
       function drawQuest(u) {
         const n = w.p.hops, goal = quest.target, done = n >= goal;
@@ -4864,6 +4877,7 @@ void main(){
         g.save();
         g.translate(14 * u, 15 * u);
         g.scale(u, u);
+        shadeText(48, 11, 85, 33);
         g.shadowColor = "#060415";
         g.shadowBlur = 8;
         if (goal === 4) {
@@ -4929,17 +4943,21 @@ void main(){
         g.shadowColor = newBest ? "#3dffa8" : "#ff9d40";
         g.shadowBlur = 16 * u;
         const flight = !WORLD && !world && w.startStep >= 0, added = flight && quest.added;
-        fit(points, cx, top * (added ? 0.44 : 0.59), Math.min(70, top * (added ? 0.42 : 0.58) / u), width * 0.9, newBest ? "#64ffc3" : ink, "center", 800);
+        const showSign = added && !(added & (added - 1)) && top >= 190 * u;
+        fit(points, cx, top * (showSign ? 0.39 : added ? 0.44 : 0.59), Math.min(70, top * (added ? 0.42 : 0.58) / u), width * 0.9, newBest ? "#64ffc3" : ink, "center", 800);
         g.shadowBlur = 0;
         if (flight) {
           const n = w.p.hops, goal = quest.target, done = n >= goal;
           const summary = done ? "✓  " + n + " stars   ·   Next " + questTarget(quest.best) :
             n + " / " + goal + " stars   ·   " + (goal - n) + " short";
-          fit(summary, cx, top * (added ? 0.68 : 0.85), compact ? 13 : 16, width - edge, done ? "#7dffcb" : gold);
+          fit(summary, cx, top * (showSign ? 0.57 : added ? 0.68 : 0.85), compact ? 13 : 16, width - edge, done ? "#7dffcb" : gold);
           if (added) {
             const names = ZODIAC.filter((_, i) => added & (1 << i)).map(z => z.name);
             const signs = names.length > 2 ? names.length + " new signs" : names.join("  ·  ");
-            fit("✦  " + signs + "  ✦", cx, top * 0.9, compact ? 11 : 14, width - edge, gold);
+            if (showSign) {
+              drawFigure(Math.log2(added), cx, top * 0.74, Math.min(top * 0.207, 72 * u), true);
+              fit(signs, cx, top * 0.935, 15, width - edge, gold);
+            } else fit("✦  " + signs + "  ✦", cx, top * 0.9, compact ? 11 : 14, width - edge, gold);
           }
         } else {
           const high = Math.max(seat?.moths?.top[0]?.score || 0, local ? 0 : solo?.top[0]?.score || 0);
@@ -5030,6 +5048,7 @@ void main(){
           k = seg(t, 0, 0.5);
         g.save();
         g.globalAlpha = eOut(k);
+        if (!WORLD) shadeText(cx, H * 0.22 - 30 * u, 220 * u, 130 * u);
         drawMoth(
           cx,
           H * 0.22 - 91 * u + (RM ? 0 : Math.sin(time * 1.6) * 3 * u),
