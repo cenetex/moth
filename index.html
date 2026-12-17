@@ -4944,12 +4944,18 @@ void main(){
         any: "star", plain: "blue star", drift: "drifting star", twin: "twin star",
         pulsar: "pulsar", fade: "ember", sign: "constellation star",
       };
-      function questLabel(slots) {
-        return "Light " + [...new Set(slots)].map(k => {
+      function questLabel(slots, short = false) {
+        const types = [...new Set(slots)];
+        if (types[0] === "any") types.reverse();
+        return "Light " + types.map(k => {
           const n = slots.filter(type => type === k).length;
+          if (k === "any" && n !== slots.length) return n + " more";
+          if (short && k === "sign") return n + (n === 1 ? " white star" : " white stars");
+          if (short && k === "plain" && types.length > 1 && !types.includes("any")) return n + " blue";
           return n + " " + questNames[k] + (n === 1 ? "" : "s");
         }).join(" + ");
       }
+      const remainingStars = () => quest.slots.filter((_, i) => !quest.lit[i]);
       function mothLevel() {
         return "Moth level " + (quest.done + 1);
       }
@@ -4989,10 +4995,14 @@ void main(){
         const gap = Math.min(21, (W / (2 * u) - 47) / row.slots.length);
         g.save();
         g.scale(u, u);
-        shadeText(65, 35, 105, 52);
-        text(complete ? "Level up!  " + (quest.done + 1) : mothLevel(), 17, 26, 13,
+        shadeText(72, 40, 117, 58);
+        text(complete ? "Level " + (quest.done + 1) + " reached" : mothLevel(), 17, 26, 13,
           complete ? "#ffda84" : "#fff3d9", 700, "left");
         drawQuestStars(row, 17 + gap * 0.4, 44, gap, age);
+        const goal = complete ? "Quest complete" : questLabel(remainingStars(), true);
+        g.font = "650 12px " + FONT;
+        const scale = Math.min(1, (W / (2 * u) - 22) / g.measureText(goal).width);
+        text(goal, 17, 68, 12 * scale, complete ? "#ffda84" : "#ece6ff", 650, "left");
         g.restore();
       }
       function drawHud(cx, u) {
@@ -5060,9 +5070,8 @@ void main(){
         if (flight) {
           const tally = quest.done ? "  ·  " + quest.done + (quest.done === 1 ? " quest" : " quests") + " complete" : "";
           const y = top * (stacked ? 0.81 : 0.67);
-          fit(mothLevel() + tally, scoreX, y, compact ? 13 : 15, limit, gold);
-          const remaining = quest.slots.filter((_, i) => !quest.lit[i]);
-          fit(questLabel(remaining), scoreX, Math.min(top * 0.94, y + 22 * u), compact ? 15 : 18, limit, ink);
+          fit(mothLevel() + tally, scoreX, y, compact ? 13 : 15, limit, quest.earned ? gold : muted);
+          fit(questLabel(remainingStars()), scoreX, Math.min(top * 0.94, y + 22 * u), compact ? 15 : 18, limit, ink);
         } else {
           const high = Math.max(seat?.moths?.top[0]?.score || 0, local ? 0 : solo?.top[0]?.score || 0);
           const global = local && !high ? "ON THIS DEVICE" : "GLOBAL HIGH  " + (high ? roman(high) : "—");
@@ -5165,9 +5174,9 @@ void main(){
         spaced("0px");
         if (!WORLD) {
           const gap = Math.min(25 * full, H * 0.056);
-          const goal = questLabel(quest.slots);
+          const goal = questLabel(remainingStars());
           const font = Math.min(22 * full, H * 0.055);
-          text(mothLevel(), cx, H * 0.22 + Math.min(30 * full, H * 0.07), 16 * u, "#ffda84", 700);
+          text(mothLevel(), cx, H * 0.22 + Math.min(30 * full, H * 0.07), Math.max(12, 16 * u), "#ffda84", 700);
           drawQuestStars(quest, cx - (quest.slots.length - 1) * gap / 2, H * 0.855 - font * 1.95, gap);
           g.font = "650 " + font + "px " + FONT;
           text(goal, cx, H * 0.855, font * Math.min(1, (W - 36) / g.measureText(goal).width), "#fff2d6", 650);
