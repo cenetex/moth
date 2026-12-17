@@ -200,7 +200,6 @@
         why = "";
       let best = 0,
         bestEver = 0,
-        bestHops = 0,
         daily = !WORLD;
       let DAY = new Date().toISOString().slice(0, 10);
       const store = (k, v) => {
@@ -219,16 +218,46 @@
         daily
           ? ["moth.open.daily." + DAY + ".v" + SIM, "moth.open.dailyHops." + DAY + ".v" + SIM]
           : ["moth.best", "moth.bestHops"];
+      const quest = { best: 0, target: 4, signs: 0, added: 0 };
+      const questBest = "moth.quest.best", questSigns = "moth.quest.signs";
+      const questTarget = (best) => [4, 8, 12, 20, 32, 48].find(n => n > best) ?? best + 1;
+      const soloFlight = () => daily && !WORLD && !inPublicWorld && !ghosting;
+      function savedCount(key, max = Number.MAX_SAFE_INTEGER - 1) {
+        const n = +store(key);
+        return Number.isSafeInteger(n) && n > 0 && n <= max ? n : 0;
+      }
+      function beginQuest() {
+        const previous = savedCount(questBest);
+        if (quest.best > previous) store(questBest, quest.best);
+        else quest.best = previous;
+        quest.signs |= savedCount(questSigns, 4095);
+        quest.target = questTarget(quest.best);
+        quest.added = 0;
+      }
+      function keepSign(z) {
+        const index = ZODIAC.indexOf(z);
+        if (index < 0) return;
+        const bit = 1 << index;
+        quest.signs |= savedCount(questSigns, 4095);
+        if (quest.signs & bit) return;
+        quest.added |= bit;
+        quest.signs |= bit;
+        store(questSigns, quest.signs);
+      }
       function loadBest() {
         const k = keys();
         best = +store(k[0]) || 0;
-        bestHops = +store(k[1]) || 0;
+        const previous = savedCount(questBest);
+        quest.best = Math.max(quest.best, previous, savedCount("moth.bestHops"), savedCount(k[1]));
         bestEver = +store("moth.bestEver") || 0;
-        if (!bestEver)
+        const recoverScore = !bestEver;
+        if (recoverScore || !previous)
           try {
             for (let i = 0; i < localStorage.length; i++) {
               const n = localStorage.key(i);
-              if (/^moth\.(best|open\.daily\.)/.test(n) && !/Hops/.test(n))
+              if (/^moth\.open\.dailyHops\.\d{4}-\d{2}-\d{2}\.v\d+$/.test(n))
+                quest.best = Math.max(quest.best, savedCount(n));
+              if (recoverScore && /^moth\.(best|open\.daily\.)/.test(n) && !/Hops/.test(n))
                 bestEver = Math.max(bestEver, +localStorage.getItem(n) || 0);
             }
           } catch (e) {}
@@ -1483,6 +1512,7 @@
 
       function reset() {
         if (!ghosting) buildGhosts();
+        if (soloFlight()) beginQuest();
         w.startStep = -1;
         if (!ghosting) flown = { xy: [], sc: [] };
         w.ra = WORLD ? seeded("moth world " + WORLD) : daily ? seeded("moth " + DAY) : null;
@@ -1714,6 +1744,7 @@
         if (++c.lit < c.n) return;
         c.done = true;
         w.p.signsDone++;
+        if (soloFlight()) keepSign(c.z);
         w.p.signMul++;
         const bonus = c.n + w.p.signsDone * 2;
         w.p.pot.score += bonus;
@@ -1778,6 +1809,10 @@
           n.paid = true;
           lightSign(n);
           w.p.hops++;
+          if (soloFlight() && w.p.hops > quest.best) {
+            quest.best = Math.max(w.p.hops, savedCount(questBest));
+            store(questBest, quest.best);
+          }
           if (w.slow > 0) w.slow--;
           if (!perfect && w.p.combo >= 3) beep(150, 0.22, "triangle", 0.08);
           w.p.combo = perfect ? w.p.combo + 1 : 0;
@@ -2099,7 +2134,6 @@
         const improved = w.p.pot.score > best;
         if (improved) {
           best = w.p.pot.score;
-          bestHops = w.p.hops;
           const k = keys();
           store(k[0], best);
           store(k[1], w.p.hops);
@@ -4761,7 +4795,76 @@ void main(){
           );
         }
       }
+      const signFigures = ZODIAC.map(({ p, e }) => {
+        const x = p.map(a => a[0]), y = p.map(a => a[1]);
+        const left = Math.min(...x), top = Math.min(...y);
+        const w = Math.max(...x) - left, h = Math.max(...y) - top;
+        const d = Math.max(w, h);
+        return { e, stars: p.map(([x, y]) => [(x - left - w / 2) / d, (y - top - h / 2) / d]) };
+      });
+      function drawZodiac(cx) {
+        const cy = H * 0.52 - 5 * S;
+        const r = Math.min(W * 0.355, H * 0.225), size = Math.min(r * 0.26, 48);
+        const shade = g.createRadialGradient(cx, cy, r * 0.36, cx, cy, r * 1.56);
+        shade.addColorStop(0, "rgba(6,4,21,0)");
+        shade.addColorStop(0.48, "rgba(12,8,35,.72)");
+        shade.addColorStop(1, "rgba(5,4,18,.88)");
+        g.fillStyle = shade;
+        g.fillRect(0, 0, W, H);
+        for (let i = 0; i < signFigures.length; i++) {
+          if (!(quest.signs & (1 << i))) continue;
+          const angle = TAU * i / signFigures.length - HPI;
+          drawFigure(i, cx + Math.cos(angle) * r, cy + Math.sin(angle) * r, size);
+        }
+      }
+      function drawFigure(i, x, y, s) {
+        const { e, stars } = signFigures[i], r = Math.max(1.1, s * 0.044);
+        g.save();
+        g.translate(x, y);
+        g.strokeStyle = "#ffbd54";
+        g.lineWidth = r * 0.95;
+        g.beginPath();
+        for (const [a, b] of e) {
+          g.moveTo(stars[a][0] * s, stars[a][1] * s);
+          g.lineTo(stars[b][0] * s, stars[b][1] * s);
+        }
+        g.shadowColor = "#ff9300";
+        g.shadowBlur = r * 5;
+        g.stroke();
+        g.fillStyle = "#ffefbb";
+        g.beginPath();
+        for (const [x, y] of stars) {
+          const radius = 1.42 * r;
+          g.moveTo(x * s + radius, y * s);
+          g.arc(x * s, y * s, radius, 0, TAU);
+        }
+        g.fill();
+        g.restore();
+      }
+      function shadeText(x, y, w, h) {
+        g.save();
+        g.translate(x, y);
+        g.scale(w, h);
+        const shade = g.createRadialGradient(0, 0, 0.46, 0, 0, 1);
+        shade.addColorStop(0, "rgba(6,3,22,.78)");
+        shade.addColorStop(1, "rgba(6,3,22,0)");
+        g.fillStyle = shade;
+        g.fillRect(-1, -1, 2, 2);
+        g.restore();
+      }
+      function drawQuest(u) {
+        const n = w.p.hops, goal = quest.target, done = n >= goal;
+        g.save();
+        g.translate(23 * u, 38 * u);
+        g.scale(u, u);
+        shadeText(28, -6, 73, 34);
+        g.shadowColor = done ? "#ff981a" : "#050313";
+        g.shadowBlur = done ? 12 : 6;
+        text("✦  " + Math.min(n, goal) + "/" + goal, 0, 0, 17, done ? "#ffda77" : "#f2f1ff", 700, "left");
+        g.restore();
+      }
       function drawHud(cx, u) {
+        if (!WORLD) drawQuest(u);
         // Held power-ups, as symbols.
         const held = [];
         if (w.p.charged || w.p.comet) held.push("comet");
@@ -4783,45 +4886,67 @@ void main(){
       // Landscape uses two columns so the controls remain large enough to tap.
       function drawRankings(cx) {
         const world = results.worlds, seat = results.seat, solo = board?.moths || seat?.moths || board,
-          local = !!solo?.local;
+          local = !!solo?.local, onlyBest = !world && local && solo.top?.length === 1 && solo.top[0].score === w.p.pot.score,
+          rows = onlyBest ? [] : (world ? seat : solo)?.top?.slice(0, world ? 10 : 4) || [],
+          rank = solo?.rank || seat?.moths?.rank, showRank = !local && rank > rows.length,
+          flight = !WORLD && !world && w.startStep >= 0, added = flight && quest.added;
         const compact = H < 400, u = Math.min(W / 362, Math.max(0.87, Math.min(H / 490, 1.5))),
-          wide = world && H < 480 && W >= 420, count = world ? (wide ? 5 : 10) : 4,
+          wide = world && H < 480 && W >= 420, count = world ? (wide ? 5 : 10) : rows.length,
           width = Math.min(W - 24, (wide ? 548 : 332) * u), left = cx - width / 2, right = cx + width / 2,
           row = world ? Math.min(29 * u, H * (wide ? 0.078 : 0.043)) : Math.min(37 * u, H * 0.073),
-          tabs = Math.min(46 * u, H * 0.109), picker = world ? Math.min(45 * u, H * 0.108) : 0,
-          foot = Math.min((world ? 43 : 66) * u, H * (world ? 0.093 : 0.148)), height = tabs + picker + row * count + foot,
-          top = H * (world ? 0.52 : 0.55) - height / 2, bottom = top + height, edge = 16 * u,
+          tabs = !BOARD && !world ? 0 : Math.min(46 * u, H * 0.109), picker = world ? Math.min(45 * u, H * 0.108) : 0,
+          foot = Math.min((showRank && !world ? 64 : 44) * u, H * (showRank && !world ? 0.14 : 0.094)),
+          height = tabs + picker + row * count + foot,
+          top = world ? H * 0.52 - height / 2 : Math.min(H * 0.84 - height, H * (added ? 0.62 : 0.5) - height * 0.22),
+          bottom = top + height, edge = 16 * u,
           ink = "#fff6e0", muted = "#b5afcd", gold = "#ffd56d", cyan = "#82efff",
           accent = world ? cyan : gold, t = scrT;
         const fit = (s, x, y, size, max, col, align = "center", weight = 700) => {
           g.font = weight + " " + size * u + "px " + FONT;
           text(s, x, y, size * u * Math.min(1, max / Math.max(1, g.measureText(s).width)), col, weight, align);
         };
-        g.fillStyle = "rgba(5,2,16," + (0.72 * (RM ? 1 : clamp01(t / 0.3))) + ")";
+        g.fillStyle = "rgba(5,2,16," + (0.81 * (RM ? 1 : clamp01(t / 0.3))) + ")";
         g.fillRect(0, 0, W, H);
         const points = roman(Math.round(w.p.pot.score * eOut(seg(t, 0.06, 0.64))));
-        g.shadowColor = newBest ? "#3dffa8" : "#ff9d40";
-        g.shadowBlur = 16 * u;
-        fit(points, cx, top * 0.59, Math.min(70, top * 0.58 / u), width * 0.9, newBest ? "#64ffc3" : ink, "center", 800);
+        const side = added && top < 208 * u, scoreX = side ? cx + width * 0.155 : cx;
+        const limit = width * (side ? 0.6 : 0.9);
+        if (added) {
+          const signs = ZODIAC.map((_, i) => i).filter(i => added & (1 << i));
+          const x = side ? cx - width * 0.335 : cx;
+          const span = side ? width * 0.25 : width * 0.86;
+          const size = Math.min((side ? 0.43 : 0.29) * top, span / (signs.length * 1.35), 96 * u);
+          signs.forEach((id, i) => drawFigure(id, x + (i - (signs.length - 1) / 2) * size * 1.35, top * (side ? 0.42 : 0.27), size));
+          const names = signs.length > 2 ? signs.length + " new signs" : signs.map(i => ZODIAC[i].name).join("  ·  ");
+          fit(names, x, top * (side ? 0.79 : 0.47), compact ? 13 : 17, span, gold);
+        }
+        const stacked = added && !side;
+        const size = Math.min(stacked ? 44 : 58, top * (stacked ? 0.17 : 0.38) / u);
+        g.shadowColor = "#ff9d40";
+        g.shadowBlur = 4 * u;
+        fit(points, scoreX, top * (stacked ? 0.74 : 0.54), size, limit, ink);
         g.shadowBlur = 0;
-        const high = Math.max(seat?.moths?.top[0]?.score || 0, local ? 0 : solo?.top[0]?.score || 0);
-        const global = local && !high ? "ON THIS DEVICE" : "GLOBAL HIGH  " + (high ? roman(high) : "—");
-        fit(global, cx, top * 0.83, compact ? 11 : 12, width - edge, gold);
+        if (flight) {
+          const n = w.p.hops, goal = quest.target;
+          const summary = n >= goal ? n + " stars   ·   Next " + questTarget(quest.best) : n + " / " + goal + " stars";
+          const y = stacked ? top * 0.86 : top * 0.54 + Math.min(top * 0.28, 38 * u);
+          fit(summary, scoreX, y, compact ? 14 : 17, limit, gold);
+          if (onlyBest) fit("Your best", scoreX, y + 22 * u, 12, limit, muted, "center", 600);
+        } else {
+          const high = Math.max(seat?.moths?.top[0]?.score || 0, local ? 0 : solo?.top[0]?.score || 0);
+          const global = local && !high ? "ON THIS DEVICE" : "GLOBAL HIGH  " + (high ? roman(high) : "—");
+          fit(global, cx, top * 0.83, compact ? 11 : 12, width - edge, gold);
+        }
         g.globalAlpha = seg(t, 0.18, 0.25);
-        panel(left, top, width, height, 16 * u, "rgba(13,9,33,.94)", "rgba(195,171,255,.28)");
-        for (let i = 0; i < 2; i++) {
+        if (tabs) for (let i = 0; i < 2; i++) {
           const active = !!i === world, x = left + i * width / 2;
-          if (active) {
-            panel(x + 4 * u, top + 4 * u, width / 2 - 8 * u, tabs - 8 * u, 10 * u,
-              world ? "rgba(80,211,255,.16)" : "rgba(255,190,67,.15)", null);
-          }
+          g.fillStyle = active ? accent : "rgba(197,180,255,.22)";
+          g.fillRect(x, top + tabs - 2, width / 2, active ? 2 : 1);
           spaced("0.12em");
           text(i ? "WORLDS" : "MOTH", x + width / 4, top + tabs / 2 + 5 * u, 14 * u,
             active ? accent : BOARD ? muted : "#706b85", 800);
           spaced("0px");
           if (BOARD && t >= 0.18) menu.hits.push([x, top, x + width / 2, top + tabs, () => selectBoard(!!i), i ? "Worlds" : "Moth"]);
         }
-        const rows = (world ? seat : solo)?.top?.slice(0, 10) || [];
         if (world) {
           const y = top + tabs, mid = y + picker * 0.5;
           fit(seat ? seat.name.toUpperCase() : results.error || "Finding Worlds…", cx, mid + 5 * u, 16, width * 0.56, cyan);
@@ -4840,45 +4965,38 @@ void main(){
             cx, y + row * 0.6, 16, width - edge * 2, ink);
           fit("Land on a cocoon to wake a moth", cx, y + row * 1.55, 13, width - edge * 2, muted);
         }
-        for (let i = 0; i < (world ? rows.length : 4); i++) {
+        for (let i = 0; i < rows.length; i++) {
           const r = rows[i], y = top + tabs + picker + row * (i % count), mid = y + row / 2,
-            mine = r && (world ? seat.rank === i + 1 : local ? i === 0 : solo.rank === i + 1),
+            mine = (world ? seat.rank === i + 1 : local ? i === 0 : rank === i + 1),
             col = wide ? width / 2 : width, x = left + Math.floor(i / count) * col,
             size = Math.min(world ? 14 : 15, row * 0.65 / u), base = mid + size * u * 0.33;
           g.globalAlpha = seg(t, 0.2 + i * 0.032, 0.22);
-          if (mine) panel(x + 6 * u, y + 1, col - 12 * u, row - 2, 7 * u, "rgba(66,244,190,.10)");
-          const color = mine ? "#68ffd0" : ink;
-          text(i + 1, x + edge, base, size * 0.9 * u, [gold, "#dde9ff", "#ffac78", muted][Math.min(i, 3)], 800, "left");
-          if (r) {
-            fit(r.name, x + 42 * u, base, size, col * 0.57, color, "left", mine ? 800 : 600);
-            fit(roman(r.score), x + col - edge, base, size, col * 0.2, mine ? color : accent, "right", 800);
-          } else text("—", x + 42 * u, base, size * u, "#746e90", 500, "left");
+          const color = mine ? accent : ink;
+          text(i + 1, x + edge, base, size * 0.9 * u, muted, 600, "left");
+          const name = mine && !local && !world ? "You · " + r.name : r.name;
+          fit(name, x + 42 * u, base, size, col * 0.57, color, "left", mine ? 800 : 600);
+          fit(roman(r.score), x + col - edge, base, size, col * 0.2, color, "right");
         }
         g.globalAlpha = seg(t, 0.3, 0.2);
-        g.fillStyle = "rgba(197,180,255,.2)";
-        g.fillRect(left + edge, bottom - foot, width - edge * 2, 1);
-        const rank = solo?.rank || seat?.moths?.rank;
-        let primary, secondary;
         if (world) {
           const summary = API ? (selectedWorld()?.here || 0) + " / " + (seat?.capacity || SEATS) + " flying" :
             results.scripted ? "Live · unranked" : seat?.local ? "Solo practice" : "Verified solo flights";
-          primary = results.pending ? "Checking standings…" :
+          const primary = results.pending ? "Checking standings…" :
             [summary, seat?.rank ? "You #" + seat.rank : "Top ten", results.error].filter(Boolean).join("   ·   ");
-        } else {
-          primary = local ? "Your best   " + roman(best) : (rank ? "You   #" + rank : "You") + "    ·    Best   " + roman(Math.max(solo?.best || 0, seat?.moths?.best || 0, best));
-          secondary = boardMsg || (local ? "Local flights" : solo ? "Global   ·   " + solo.total + (solo.total === 1 ? " moth" : " moths") : "Loading…");
-        }
-        if (world) fit(primary, cx, bottom - foot / 2 + 4 * u, 13, width - edge * 2, accent);
-        else {
-          fit(primary, cx, bottom - foot * 0.57, 15, width - edge * 2, accent);
-          fit(secondary, cx, bottom - foot * 0.18, 12, width - edge * 2, muted, "center", 600);
+          fit(primary, cx, bottom - foot / 2 + 4 * u, 13, width - edge * 2, accent);
+        } else if (!onlyBest || !flight || boardMsg) {
+          if (showRank) {
+            const record = Math.max(solo?.best || 0, seat?.moths?.best || 0, best);
+            fit("You   #" + rank + "    ·    Best   " + roman(record), cx, bottom - foot * 0.57, 15, width - edge * 2, accent);
+          }
+          const status = boardMsg || (onlyBest ? "Your best" : local ? "Local flights" : solo ? "Global   ·   " + solo.total + (solo.total === 1 ? " moth" : " moths") : "Loading…");
+          fit(status, cx, bottom - foot * (showRank ? 0.15 : 0.35), 12, width - edge * 2, muted, "center", 600);
         }
         menu.hits.push([left, top, right, bottom, null]);
         const waiting = world && results.pending && !results.scripted;
         const label = !world ? "TAP TO LEAP" : waiting ? "CHECKING…" : !seat ? "RETRY" :
           fullWorld() ? "WORLD FULL · REFRESH" : onlineSky() ? "JOIN WORLD" : seat.local ? "PRACTICE SOLO" : "FLY SOLO IN WORLD";
-        const by = (bottom + H) / 2, bh = Math.min(44 * u, (H - bottom) * 0.76);
-        panel(left, by - bh / 2, width, bh, 13 * u, "rgba(12,9,24,.84)", accent);
+        const by = world ? (bottom + H) / 2 : Math.max(H * 0.82, (bottom + H) / 2);
         spaced("0.10em");
         text(label, cx, by + 5 * u, 14 * u, waiting ? muted : accent, 800);
         spaced("0px");
@@ -4891,6 +5009,7 @@ void main(){
           k = seg(t, 0, 0.5);
         g.save();
         g.globalAlpha = eOut(k);
+        if (!WORLD) drawZodiac(cx);
         drawMoth(
           cx,
           H * 0.22 - 91 * u + (RM ? 0 : Math.sin(time * 1.6) * 3 * u),
@@ -4912,14 +5031,13 @@ void main(){
         g.shadowBlur = 0;
         text("MOTH", cx + 7 * u, H * 0.22, size, lg, 800);
         spaced("0px");
+        if (!WORLD) text("Light " + quest.target + " stars", cx, H * 0.855, 23 * full, "#fff2d6", 650);
         g.restore();
         {
-          const a = eOut(seg(t, 0.6, 0.3));
-          g.globalAlpha = a * (RM ? 1 : 0.75 + 0.25 * Math.sin(time * 3));
-          g.shadowColor = "rgba(5,2,12,.9)";
-          g.shadowBlur = 8;
-          spaced("0.14em");
-          text("TAP TO LEAP", cx, H * 0.95, 15 * full, "#ffe680", 700);
+          const a = eOut(seg(t, 0.35, 0.3));
+          g.globalAlpha = a * (RM ? 1 : 0.89 + 0.11 * Math.sin(time * 3));
+          spaced("0.16em");
+          text("TAP TO LEAP", cx, H * 0.855 + Math.min(32 * full, H * 0.09), 13 * full, "#ffcf68", 700);
           g.shadowBlur = 0;
           spaced("0px");
           g.globalAlpha = 1;
