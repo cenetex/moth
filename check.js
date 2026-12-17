@@ -62,6 +62,21 @@ function worldGame(search = "", extra = {}) {
   return game(search, "/api", { fetch: () => new Promise(() => {}), WebSocket: undefined, ...extra });
 }
 
+function questDots(reduced) {
+  const ctx = game("", "", { matchMedia: () => ({ matches: reduced }) });
+  const run = src => vm.runInContext(src, ctx);
+  run("const row = (n,t) => { w.p.hops = n; scrT = t; return questRow(); }");
+  assert(run("row(3, 0).filled === 3 && questRow().dots === 4"));
+  assert.strictEqual(run("row(4, 1).dots"), reduced ? 8 : 4);
+  if (!reduced) assert(run("row(4, 1.6).dots > 4 && questRow().dots < 8"));
+  assert(run("row(4, 2).dots === 8 && questRow().filled === 4 && quest.target === 4"));
+  assert(run("row(8, 3); row(8, 4).dots === 12 && questRow().filled === 8"));
+  assert(run("row(12, 5); row(13, 6).dots === 12 && Math.abs(questRow().filled - 7.8) < 1e-8"));
+  assert(run("row(32, 7); row(32, 8).filled === 8 && row(48, 9).filled === 12 && row(56, 12).filled === 12"));
+  assert(run("reset(); questRow().dots === 4 && questRow().filled === 0"));
+  assert(run("quest.best = 56; reset(); row(57, 1).filled === 12 && row(61, 2).filled === 12"));
+}
+
 function foundSigns() {
   const ctx = game();
   vm.runInContext(`
@@ -599,6 +614,8 @@ const post = (port, body) =>
   // A ghost recorded in flight must match the same run worked out from its taps.
   assert.strictEqual(good.ghost, good.rebuilt, "ghosts must match");
 
+  questDots(false);
+  questDots(true);
   foundSigns();
   assert.strictEqual(JSON.stringify(ember()), "[true,true]", "a lit ember burns down and blows after the moth jumps off");
   assert.strictEqual(emberChain(false), emberChain(true), "a replay produces the same chain reaction");

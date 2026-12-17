@@ -232,6 +232,8 @@
         else quest.best = previous;
         quest.signs |= savedCount(questSigns, 4095);
         quest.target = questTarget(quest.best);
+        dotGoal = quest.target;
+        dotTime = null;
         quest.added = 0;
       }
       function keepSign(z) {
@@ -4852,15 +4854,52 @@ void main(){
         g.fillRect(-1, -1, 2, 2);
         g.restore();
       }
+      let dotGoal, dotTime;
+      function questRow() {
+        const n = w.p.hops;
+        if (n >= dotGoal && dotTime === null) dotTime = scrT;
+        const age = dotTime === null ? -1 : scrT - dotTime;
+        const next = age >= 0 && dotGoal < 48 ? Math.min(48, questTarget(n)) : dotGoal;
+        const grow = RM ? 1 : eOut(seg(age, 0.5, 0.28));
+        const count = Math.min(12, dotGoal), more = Math.min(12, next);
+        const dots = count + (more - count) * grow;
+        const filled = count + (more * n / next - count) * grow;
+        if (next > dotGoal && grow === 1) {
+          dotGoal = next;
+          dotTime = null;
+        }
+        return { dots, filled: age < 0 ? n * count / dotGoal : Math.min(dots, filled), age };
+      }
       function drawQuest(u) {
-        const n = w.p.hops, goal = quest.target, done = n >= goal;
+        const { dots, filled, age } = questRow();
+        const gap = Math.min(19, (W / (2 * u) - 69) / (dots - 1));
+        const span = gap * (dots - 1), radius = Math.min(4.8, gap * 0.32);
         g.save();
-        g.translate(23 * u, 38 * u);
+        g.translate(26 * u, 32 * u);
         g.scale(u, u);
-        shadeText(28, -6, 73, 34);
-        g.shadowColor = done ? "#ff981a" : "#050313";
-        g.shadowBlur = done ? 12 : 6;
-        text("✦  " + Math.min(n, goal) + "/" + goal, 0, 0, 17, done ? "#ffda77" : "#f2f1ff", 700, "left");
+        shadeText(span / 2, 0, span * 0.7 + 28, 30);
+        for (let i = 0; i < dots; i++) {
+          const pulse = RM ? 0 : Math.sin(Math.PI * clamp01((age - i * 0.23 / (dots - 1)) / 0.27));
+          const r = radius * (1 + pulse * 0.35), x = i * gap, fill = clamp01(filled - i);
+          g.globalAlpha = clamp01(dots - i);
+          g.beginPath();
+          g.arc(x, 0, r, 0, TAU);
+          g.lineWidth = 1.25;
+          g.strokeStyle = fill === 1 ? "#ffda83" : "rgba(206,195,255,.68)";
+          g.stroke();
+          if (fill > 0) {
+            if (fill < 1) {
+              g.beginPath();
+              g.moveTo(x, 0);
+              g.arc(x, 0, r, -HPI, TAU * fill - HPI);
+            }
+            g.shadowColor = "#ff9c24";
+            g.shadowBlur = 7 + pulse * 9;
+            g.fillStyle = pulse > 0.5 ? "#fff6c5" : "#ffcb65";
+            g.fill();
+            g.shadowBlur = 0;
+          }
+        }
         g.restore();
       }
       function drawHud(cx, u) {
