@@ -323,6 +323,48 @@ function smallHoles() {
   assert.strictEqual(run("a.state"), "dead", "a spent hole can swallow a moth");
 }
 
+function starTypes() {
+  const localStorage = game().localStorage;
+  const flight = () => {
+    const ctx = game("", "", { localStorage });
+    const run = src => vm.runInContext(src, ctx);
+    run(`
+      w.p.state = "play";
+      w.signAt0 = 0;
+      addSign();
+      const catchStar = n => land(n, true, 0, 1, 0);
+      const signStar = k => catchStar(w.sign.pts[k]);
+      const light = type => catchStar(mkNode(0, -600, 20, { type }));
+    `);
+    return run;
+  };
+  const first = flight();
+  first('["plain", "fade", "drift", "twin", "pulsar", "plain", "plain"].forEach(light)');
+  assert.strictEqual(first("questNextKind()"), "", "type quests wait for eight lights");
+  first("signStar(0); signStar(0)");
+  assert.strictEqual(first("quest.kinds.join()"), "plain,fade,drift,twin,pulsar,plain,plain,sign");
+  assert(first("quest.kinds.every((k, i) => questDotColor(i) === KINDS.find(([type]) => type === k)[1])"),
+    "each dot takes the color of the star caught in that position");
+  assert(first('!quest.kind && questNextKind() === "sign"'), "the current goal stays fixed");
+
+  const sign = flight();
+  assert(sign('quest.kind === "sign" && !quest.kinds.length && !quest.counts.sign'));
+  sign('light("plain"); signStar(0); signStar(0)');
+  assert(sign("quest.counts.sign === 1 && questRow().dots === 2 && questRow().filled === 1"),
+    "only new lights of the requested type fill its dots");
+  assert.strictEqual(sign("questNextKind()"), "sign", "one per flight cannot complete a pair");
+  sign("[2,1,0].forEach(signStar)");
+  assert(sign('quest.counts.sign === 3 && quest.kinds.length === 4 && questNextKind() === "fade"'),
+    "relighting a sign star after a restart cannot inflate the count");
+  for (const kind of ["fade", "drift", "twin", "pulsar"]) {
+    const run = flight();
+    assert.strictEqual(run("quest.kind"), kind);
+    run(`light("${kind}"); light("${kind}")`);
+    assert.strictEqual(run("quest.counts[quest.kind]"), 2);
+  }
+  assert(flight()('!quest.kind && quest.target === 12'), "completed types return to the next total");
+}
+
 function starQuests() {
   const start = (ctx) => {
     const run = (src) => vm.runInContext(src, ctx);
@@ -374,6 +416,7 @@ function starQuests() {
     const other = game(), sim = start(other);
     sim(mode + "; finishSign()");
     assert(sim("w.sign.done && !quest.best && !quest.signs && !quest.added"), mode);
+    assert(sim("!quest.kinds.length && !quest.counts.sign") && !other.localStorage.getItem("moth.quest.kinds"), mode);
     assert(!other.localStorage.getItem("moth.quest.signs") && !other.localStorage.getItem("moth.quest.best"), mode);
   }
   const denied = () => { throw Error("storage blocked"); };
@@ -387,7 +430,7 @@ function starQuests() {
   legacy.setItem("moth.quest.best", "Infinity");
   legacy.setItem("moth.quest.signs", "-1");
   const migrated = start(game("", "", { localStorage: legacy }));
-  assert(migrated("quest.best === 20 && quest.target === 32 && !quest.signs"), "import old lights independently of scores");
+  assert(migrated("quest.best === 20 && quest.target === 32 && !quest.signs && !quest.kind"), "import old lights independently of scores");
 }
 
 // Fly into the middle of three stars, then orbit until a tap can take either end.
@@ -622,6 +665,7 @@ const post = (port, body) =>
   smallHoles();
   signBoosts();
   starQuests();
+  starTypes();
   spacing();
   spiralAndDensity();
   frameWork();
