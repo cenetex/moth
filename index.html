@@ -269,7 +269,8 @@
         const count = quest.done >= 4 && kindBest[special] >= 2 && Math.random() < 0.4 ? 2 : 1;
         return Array(size - count).fill("plain").concat(Array(count).fill(special));
       }
-      function recordLight(n) {
+      const directHit = (n, cr) => Math.abs(cr) < n.r * 0.35;
+      function recordLight(n, cr) {
         const k = starKind(n);
         if (k !== "plain" && kindBest[k] < 2) {
           loadKinds();
@@ -282,6 +283,8 @@
           quest.best = Math.max(w.p.hops, savedCount(questBest));
           store(questBest, quest.best);
         }
+        // Comets score every brush as perfect, even when the path misses the center.
+        if (!directHit(n, cr)) return;
         loadQuest();
         const index = quest.slots.findIndex((slot, i) => slot === k && !quest.lit[i]);
         if (index < 0) return;
@@ -1882,7 +1885,7 @@
           n.paid = true;
           lightSign(n);
           w.p.hops++;
-          if (soloFlight()) recordLight(n);
+          if (soloFlight()) recordLight(n, cr);
           if (w.slow > 0) w.slow--;
           if (!perfect && w.p.combo >= 3) beep(150, 0.22, "triangle", 0.08);
           w.p.combo = perfect ? w.p.combo + 1 : 0;
@@ -3204,7 +3207,7 @@
                 if (n.seen || (n.con && !need(n.con).includes(n.k))) continue;
                 w.p.comet--;
                 brush(n, cr, dx, dy);
-              } else land(n, Math.abs(cr) < n.r * 0.35, cr, dx, dy);
+              } else land(n, directHit(n, cr), cr, dx, dy);
               break;
             }
           }
