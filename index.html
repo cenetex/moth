@@ -4802,37 +4802,22 @@ void main(){
         const d = Math.max(w, h);
         return { e, stars: p.map(([x, y]) => [(x - left - w / 2) / d, (y - top - h / 2) / d]) };
       });
-      function drawZodiac(cx, u) {
-        const cols = W >= 520 || H < 420 ? 12 : 6;
-        const cell = Math.min(W * 0.92 / cols, 62 * u, H * 0.19 * cols / 12);
-        const top = H * 0.89 - cell * 12 / cols;
-        const fade = g.createLinearGradient(0, top - 52 * u, 0, H);
-        fade.addColorStop(0, "rgba(5,2,18,0)");
-        fade.addColorStop(40 * u / (H - top + 52 * u), "rgba(5,2,18,.77)");
-        fade.addColorStop(1, "rgba(5,2,18,.94)");
-        g.fillStyle = fade;
-        g.fillRect(0, top - 52 * u, W, H);
-        const count = ZODIAC.filter((_, i) => quest.signs & (1 << i)).length;
-        const label = "ZODIAC   " + count + " / 12";
-        const size = Math.max(10, 12 * u);
-        g.shadowColor = "#050212";
-        g.shadowBlur = 8 * u;
-        spaced("0.15em");
-        text(label, cx, top - 4 * u, size, count === 12 ? "#ffe38f" : "#dfd9ff", 700);
-        const gap = g.measureText(label).width / 2 + 12 * u;
-        spaced("0px");
-        g.shadowBlur = 0;
-        g.lineWidth = 1;
-        g.strokeStyle = "rgba(188,163,255,.52)";
-        g.beginPath();
-        for (const side of [1, -1]) {
-          g.moveTo(cx + gap * side, top - 4 * u - size * 0.36);
-          g.lineTo(cx + cell * cols * 0.46 * side, top - 4 * u - size * 0.36);
+      function drawZodiac(cx) {
+        const cy = H * 0.52 - 5 * S;
+        const r = Math.min(W * 0.355, H * 0.225), size = Math.min(r * 0.26, 48);
+        const shade = g.createRadialGradient(cx, cy, r * 0.36, cx, cy, r * 1.56);
+        shade.addColorStop(0, "rgba(6,4,21,0)");
+        shade.addColorStop(0.48, "rgba(12,8,35,.88)");
+        shade.addColorStop(1, "rgba(5,4,18,.94)");
+        g.fillStyle = shade;
+        g.fillRect(0, 0, W, H);
+        const alpha = g.globalAlpha;
+        for (let i = 0; i < signFigures.length; i++) {
+          const angle = TAU * i / signFigures.length - HPI, lit = quest.signs & (1 << i);
+          g.globalAlpha = alpha * (lit ? 1 : 0.77);
+          drawFigure(i, cx + Math.cos(angle) * r, cy + Math.sin(angle) * r, size, lit);
         }
-        g.stroke();
-        for (let i = 0; i < signFigures.length; i++)
-          drawFigure(i, cx + (i % cols - (cols - 1) / 2) * cell, top + (Math.floor(i / cols) + 0.5) * cell,
-            cell * 0.68, quest.signs & (1 << i));
+        g.globalAlpha = alpha;
       }
       function drawFigure(i, x, y, s, lit) {
         const { e, stars } = signFigures[i], r = Math.max(1.1, s * 0.044);
@@ -4873,31 +4858,13 @@ void main(){
       }
       function drawQuest(u) {
         const n = w.p.hops, goal = quest.target, done = n >= goal;
-        const ink = done ? "#7dffcb" : "#ffdc7e";
         g.save();
-        g.translate(14 * u, 15 * u);
+        g.translate(23 * u, 38 * u);
         g.scale(u, u);
-        shadeText(48, 11, 85, 33);
-        g.shadowColor = "#060415";
-        g.shadowBlur = 8;
-        if (goal === 4) {
-          for (let i = 0; i < 4; i++) {
-            const x = i * 22 + 9;
-            g.beginPath();
-            g.moveTo(x, 1);
-            for (const [dx, dy] of [[2.6,-2.6],[8,0],[2.6,2.6],[0,10],[-2.6,2.6],[-8,0],[-2.6,-2.6]])
-              g.lineTo(x + dx, 11 + dy);
-            g.closePath();
-            g.strokeStyle = i < n ? ink : "#e0d9ff";
-            g.fillStyle = i < n ? ink : "rgba(17,12,44,.85)";
-            g.lineWidth = 1.6;
-            g.fill();
-            g.stroke();
-          }
-          if (done) text("✓", 98, 17, 18, ink, 800);
-        } else {
-          text("✦  " + Math.min(n, goal) + " / " + goal + (done ? "  ✓" : ""), 0, 17, 16, ink, 800, "left");
-        }
+        shadeText(28, -6, 73, 34);
+        g.shadowColor = done ? "#ff981a" : "#050313";
+        g.shadowBlur = done ? 12 : 6;
+        text("✦  " + Math.min(n, goal) + "/" + goal, 0, 0, 17, done ? "#ffda77" : "#f2f1ff", 700, "left");
         g.restore();
       }
       function drawHud(cx, u) {
@@ -5048,7 +5015,7 @@ void main(){
           k = seg(t, 0, 0.5);
         g.save();
         g.globalAlpha = eOut(k);
-        if (!WORLD) shadeText(cx, H * 0.22 - 30 * u, 220 * u, 130 * u);
+        if (!WORLD) drawZodiac(cx);
         drawMoth(
           cx,
           H * 0.22 - 91 * u + (RM ? 0 : Math.sin(time * 1.6) * 3 * u),
@@ -5070,23 +5037,13 @@ void main(){
         g.shadowBlur = 0;
         text("MOTH", cx + 7 * u, H * 0.22, size, lg, 800);
         spaced("0px");
-        if (!WORLD) {
-          g.shadowColor = "#040112";
-          g.shadowBlur = 9 * full;
-          const goalSize = Math.max(13, 18 * full);
-          text("Light " + quest.target + " stars in one flight", cx, H * 0.22 + goalSize * 1.78,
-            goalSize, "#fff2cb", 700);
-          g.shadowBlur = 0;
-          drawZodiac(cx, full);
-        }
+        if (!WORLD) text("Light " + quest.target + " stars", cx, H * 0.855, 23 * full, "#fff2d6", 650);
         g.restore();
         {
-          const a = eOut(seg(t, 0.6, 0.3));
-          g.globalAlpha = a * (RM ? 1 : 0.75 + 0.25 * Math.sin(time * 3));
-          g.shadowColor = "rgba(5,2,12,.9)";
-          g.shadowBlur = 8;
-          spaced("0.14em");
-          text("TAP TO LEAP", cx, H * 0.95, 15 * full, "#ffe680", 700);
+          const a = eOut(seg(t, 0.35, 0.3));
+          g.globalAlpha = a * (RM ? 1 : 0.89 + 0.11 * Math.sin(time * 3));
+          spaced("0.16em");
+          text("TAP TO LEAP", cx, H * 0.855 + Math.min(32 * full, H * 0.09), 13 * full, "#ffcf68", 700);
           g.shadowBlur = 0;
           spaced("0px");
           g.globalAlpha = 1;
