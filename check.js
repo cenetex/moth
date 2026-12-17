@@ -346,6 +346,35 @@ function smallHoles() {
   assert.strictEqual(run("a.state"), "dead", "a spent hole can swallow a moth");
 }
 
+function directQuests() {
+  const ctx = game(), run = src => vm.runInContext(src, ctx);
+  run(`
+    w.p.state = "play";
+    const hit = (cr, comet = false, type = "plain") => {
+      const n = mkNode(0, -600, 20, { type });
+      if (comet) brush(n, cr, 20, 0);
+      else land(n, directHit(n, cr), cr, 20, 0);
+    };
+    hit(7); hit(-7); hit(16, true);
+  `);
+  assert(run("!quest.lit.some(Boolean) && quest.best === 3 && w.p.pot.score > 0"),
+    "grazes and off-center comet brushes score without filling a target");
+  run("hit(-6.9); hit(6.9); hit(0, true); hit(12)");
+  assert(run("quest.lit.filter(Boolean).length === 3 && !quest.done"));
+  const again = game("", "", { localStorage: ctx.localStorage });
+  assert(vm.runInContext("quest.lit.filter(Boolean).length === 3 && !quest.done", again));
+  run("hit(0)");
+  assert(run("quest.done === 1 && quest.earned === 1 && !quest.lit.some(Boolean)"));
+  run(`
+    quest.slots = ["plain", "plain", "fade"];
+    quest.lit = ["plain", "plain", ""];
+    hit(8, false, "fade"); hit(0);
+  `);
+  assert(run("quest.done === 1"), "the last star needs both a direct hit and the right type");
+  run('hit(-3, false, "fade")');
+  assert(run("quest.done === 2 && quest.earned === 2"));
+}
+
 function starTypes() {
   const ctx = game(), run = src => vm.runInContext(src, ctx);
   run(`
@@ -697,6 +726,7 @@ const post = (port, body) =>
   smallHoles();
   signBoosts();
   starQuests();
+  directQuests();
   starTypes();
   spacing();
   spiralAndDensity();
