@@ -62,6 +62,25 @@ function worldGame(search = "", extra = {}) {
   return game(search, "/api", { fetch: () => new Promise(() => {}), WebSocket: undefined, ...extra });
 }
 
+function foundSigns() {
+  const ctx = game();
+  vm.runInContext(`
+    g.createRadialGradient = () => ({ addColorStop() {} });
+    g.fillRect = () => {};
+    const figures = [];
+    drawFigure = (i, x, y) => figures.push([i, x, y]);
+  `, ctx);
+  const visible = (mask) => JSON.parse(vm.runInContext(`
+    quest.signs = ${mask};
+    drawZodiac(W / 2);
+    JSON.stringify(figures.splice(0))
+  `, ctx));
+  assert.deepStrictEqual(visible(0), []);
+  const one = visible(1 << 7), all = visible(4095);
+  assert.deepStrictEqual(all.map(a => a[0]), Array.from({ length: 12 }, (_, i) => i));
+  assert.deepStrictEqual(one, [all[7]], "a found sign keeps its place in the zodiac");
+}
+
 function ember() {
   return vm.runInContext(
     `(function () {
@@ -580,6 +599,7 @@ const post = (port, body) =>
   // A ghost recorded in flight must match the same run worked out from its taps.
   assert.strictEqual(good.ghost, good.rebuilt, "ghosts must match");
 
+  foundSigns();
   assert.strictEqual(JSON.stringify(ember()), "[true,true]", "a lit ember burns down and blows after the moth jumps off");
   assert.strictEqual(emberChain(false), emberChain(true), "a replay produces the same chain reaction");
   smallHoles();

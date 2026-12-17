@@ -4807,38 +4807,34 @@ void main(){
         const r = Math.min(W * 0.355, H * 0.225), size = Math.min(r * 0.26, 48);
         const shade = g.createRadialGradient(cx, cy, r * 0.36, cx, cy, r * 1.56);
         shade.addColorStop(0, "rgba(6,4,21,0)");
-        shade.addColorStop(0.48, "rgba(12,8,35,.88)");
-        shade.addColorStop(1, "rgba(5,4,18,.94)");
+        shade.addColorStop(0.48, "rgba(12,8,35,.72)");
+        shade.addColorStop(1, "rgba(5,4,18,.88)");
         g.fillStyle = shade;
         g.fillRect(0, 0, W, H);
-        const alpha = g.globalAlpha;
         for (let i = 0; i < signFigures.length; i++) {
-          const angle = TAU * i / signFigures.length - HPI, lit = quest.signs & (1 << i);
-          g.globalAlpha = alpha * (lit ? 1 : 0.77);
-          drawFigure(i, cx + Math.cos(angle) * r, cy + Math.sin(angle) * r, size, lit);
+          if (!(quest.signs & (1 << i))) continue;
+          const angle = TAU * i / signFigures.length - HPI;
+          drawFigure(i, cx + Math.cos(angle) * r, cy + Math.sin(angle) * r, size);
         }
-        g.globalAlpha = alpha;
       }
-      function drawFigure(i, x, y, s, lit) {
+      function drawFigure(i, x, y, s) {
         const { e, stars } = signFigures[i], r = Math.max(1.1, s * 0.044);
         g.save();
         g.translate(x, y);
-        g.strokeStyle = lit ? "#ffbd54" : "rgba(173,157,226,.55)";
-        g.lineWidth = lit ? r * 0.95 : r * 0.7;
+        g.strokeStyle = "#ffbd54";
+        g.lineWidth = r * 0.95;
         g.beginPath();
         for (const [a, b] of e) {
           g.moveTo(stars[a][0] * s, stars[a][1] * s);
           g.lineTo(stars[b][0] * s, stars[b][1] * s);
         }
-        if (lit) {
-          g.shadowColor = "#ff9300";
-          g.shadowBlur = r * 5;
-        }
+        g.shadowColor = "#ff9300";
+        g.shadowBlur = r * 5;
         g.stroke();
-        g.fillStyle = lit ? "#ffefbb" : "#ada3d0";
+        g.fillStyle = "#ffefbb";
         g.beginPath();
         for (const [x, y] of stars) {
-          const radius = lit ? 1.42 * r : r;
+          const radius = 1.42 * r;
           g.moveTo(x * s + radius, y * s);
           g.arc(x * s, y * s, radius, 0, TAU);
         }
