@@ -220,9 +220,9 @@
           : ["moth.best", "moth.bestHops"];
       const specialKinds = ["sign", "fade", "drift", "twin", "pulsar"];
       const starKind = n => n.con ? "sign" : n.type;
-      const kindCounts = () => Object.fromEntries(["plain", ...specialKinds].map(k => [k, 0]));
+      const kindCounts = () => Object.fromEntries(specialKinds.map(k => [k, 0]));
       const kindBest = kindCounts(), questKinds = "moth.quest.kinds";
-      const quest = { best: 0, target: 4, signs: 0, added: 0, kind: "", kinds: [], counts: kindCounts() };
+      const quest = { best: 0, target: 4, signs: 0, added: 0, kind: "", kinds: [], counts: { plain: 0, ...kindCounts() } };
       const questBest = "moth.quest.best", questSigns = "moth.quest.signs";
       const questTarget = (best) => [4, 8, 12, 20, 32, 48].find(n => n > best) ?? best + 1;
       const soloFlight = () => daily && !WORLD && !inPublicWorld && !ghosting;
@@ -233,9 +233,9 @@
       function loadKinds() {
         try {
           const saved = JSON.parse(store(questKinds));
-          for (const k of Object.keys(kindBest)) {
+          for (const k of specialKinds) {
             const n = saved?.[k];
-            if (Number.isSafeInteger(n) && n > kindBest[k]) kindBest[k] = n;
+            if (Number.isSafeInteger(n) && n > kindBest[k]) kindBest[k] = Math.min(2, n);
           }
         } catch (e) {}
       }
@@ -247,10 +247,12 @@
         const k = starKind(n);
         quest.kinds.push(k);
         const count = ++quest.counts[k];
-        if (count > kindBest[k]) {
+        if (k !== "plain" && count <= 2 && count > kindBest[k]) {
           loadKinds();
-          kindBest[k] = Math.max(kindBest[k], count);
-          store(questKinds, JSON.stringify(kindBest));
+          if (count > kindBest[k]) {
+            kindBest[k] = count;
+            store(questKinds, JSON.stringify(kindBest));
+          }
         }
         if (w.p.hops > quest.best) {
           quest.best = Math.max(w.p.hops, savedCount(questBest));
@@ -264,7 +266,7 @@
         quest.signs |= savedCount(questSigns, 4095);
         loadKinds();
         quest.kinds.length = 0;
-        quest.counts = kindCounts();
+        quest.counts = { plain: 0, ...kindCounts() };
         quest.kind = questNextKind();
         quest.target = questTarget(quest.best);
         dotGoal = quest.target;
