@@ -218,7 +218,11 @@
         daily
           ? ["moth.open.daily." + DAY + ".v" + SIM, "moth.open.dailyHops." + DAY + ".v" + SIM]
           : ["moth.best", "moth.bestHops"];
-      const quest = { best: 0, target: 4, signs: 0, added: 0 };
+      const specialKinds = ["sign", "fade", "drift", "twin", "pulsar"];
+      const starKind = n => n.con ? "sign" : n.type;
+      const kindCounts = () => Object.fromEntries(["plain", ...specialKinds].map(k => [k, 0]));
+      const kindBest = kindCounts(), questKinds = "moth.quest.kinds";
+      const quest = { best: 0, target: 4, signs: 0, added: 0, kind: "", kinds: [], counts: kindCounts() };
       const questBest = "moth.quest.best", questSigns = "moth.quest.signs";
       const questTarget = (best) => [4, 8, 12, 20, 32, 48].find(n => n > best) ?? best + 1;
       const soloFlight = () => daily && !WORLD && !inPublicWorld && !ghosting;
@@ -226,11 +230,42 @@
         const n = +store(key);
         return Number.isSafeInteger(n) && n > 0 && n <= max ? n : 0;
       }
+      function loadKinds() {
+        try {
+          const saved = JSON.parse(store(questKinds));
+          for (const k of Object.keys(kindBest)) {
+            const n = saved?.[k];
+            if (Number.isSafeInteger(n) && n > kindBest[k]) kindBest[k] = n;
+          }
+        } catch (e) {}
+      }
+      function questNextKind() {
+        if (quest.best < 8) return "";
+        return specialKinds.find(k => kindBest[k] === 1) || "";
+      }
+      function recordLight(n) {
+        const k = starKind(n);
+        quest.kinds.push(k);
+        const count = ++quest.counts[k];
+        if (count > kindBest[k]) {
+          loadKinds();
+          kindBest[k] = Math.max(kindBest[k], count);
+          store(questKinds, JSON.stringify(kindBest));
+        }
+        if (w.p.hops > quest.best) {
+          quest.best = Math.max(w.p.hops, savedCount(questBest));
+          store(questBest, quest.best);
+        }
+      }
       function beginQuest() {
         const previous = savedCount(questBest);
         if (quest.best > previous) store(questBest, quest.best);
         else quest.best = previous;
         quest.signs |= savedCount(questSigns, 4095);
+        loadKinds();
+        quest.kinds.length = 0;
+        quest.counts = kindCounts();
+        quest.kind = questNextKind();
         quest.target = questTarget(quest.best);
         dotGoal = quest.target;
         dotTime = null;
@@ -1811,10 +1846,7 @@
           n.paid = true;
           lightSign(n);
           w.p.hops++;
-          if (soloFlight() && w.p.hops > quest.best) {
-            quest.best = Math.max(w.p.hops, savedCount(questBest));
-            store(questBest, quest.best);
-          }
+          if (soloFlight()) recordLight(n);
           if (w.slow > 0) w.slow--;
           if (!perfect && w.p.combo >= 3) beep(150, 0.22, "triangle", 0.08);
           w.p.combo = perfect ? w.p.combo + 1 : 0;
