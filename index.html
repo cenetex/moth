@@ -223,7 +223,7 @@
       const kindBest = Object.fromEntries(specialKinds.map(k => [k, 0]));
       const questKinds = "moth.quest.kinds", questLevel = "moth.quest.level";
       const quest = { best: 0, signs: 0, added: 0, done: 0, earned: 0, last: null,
-        slots: Array(4).fill("any"), lit: Array(4).fill("") };
+        slots: Array(4).fill("plain"), lit: Array(4).fill("") };
       let levelSave;
       const questBest = "moth.quest.best", questSigns = "moth.quest.signs";
       const soloFlight = () => daily && !WORLD && !inPublicWorld && !ghosting;
@@ -250,11 +250,13 @@
               !Array.isArray(slots) || slots.length < 3 || slots.length > 7 ||
               !Array.isArray(lit) || lit.length !== slots.length || !lit.includes("")) return;
           const colors = ["plain", ...specialKinds];
-          if (!done && (slots.length !== 4 || slots.some(k => k !== "any"))) return;
+          if (!done && (slots.length !== 4 || slots.some((k, i) => k !== "any" && k !== "plain" && k !== lit[i]))) return;
           if (slots.some((k, i) => (k !== "any" && !colors.includes(k)) ||
               (lit[i] !== "" && (!colors.includes(lit[i]) || (k !== "any" && k !== lit[i]))))) return;
           if (done === quest.done && lit.filter(Boolean).length < quest.lit.filter(Boolean).length) return;
-          Object.assign(quest, { done, slots, lit });
+          // v1.2.3 allowed any color. Keep catches and give each open target a real color.
+          const targets = slots.map((k, i) => k === "any" ? lit[i] || "plain" : k);
+          Object.assign(quest, { done, slots: targets, lit });
         } catch (e) {}
       }
       function nextSlots() {
@@ -262,14 +264,10 @@
         const size = pick([3, 4, 5, 6, 7].filter(n => n !== quest.slots.length));
         const seen = specialKinds.filter(k => kindBest[k]);
         const fresh = seen.filter(k => !quest.slots.includes(k));
-        if (!seen.length || (fresh.length < seen.length && Math.random() < 0.25)) {
-          const plain = 1 + Math.floor(Math.random() * (size - 1));
-          return Array(plain).fill("plain").concat(Array(size - plain).fill("any"));
-        }
+        if (!seen.length) return Array(size).fill("plain");
         const special = pick(fresh.length ? fresh : seen);
         const count = quest.done >= 4 && kindBest[special] >= 2 && Math.random() < 0.4 ? 2 : 1;
-        const base = Math.random() < 0.8 ? "plain" : "any";
-        return Array(size - count).fill(base).concat(Array(count).fill(special));
+        return Array(size - count).fill("plain").concat(Array(count).fill(special));
       }
       function recordLight(n) {
         const k = starKind(n);
@@ -285,9 +283,7 @@
           store(questBest, quest.best);
         }
         loadQuest();
-        const open = type => quest.slots.findIndex((slot, i) => slot === type && !quest.lit[i]);
-        let index = open(k);
-        if (index < 0) index = open("any");
+        const index = quest.slots.findIndex((slot, i) => slot === k && !quest.lit[i]);
         if (index < 0) return;
         quest.lit[index] = k;
         if (!quest.lit.includes("")) {
@@ -3903,7 +3899,7 @@ void main(){
         g.stroke();
         g.rotate(-camRot);
         g.textBaseline = "middle";
-        if (w.p === mine())
+        if (WORLD && w.p === mine())
           text("TAP", 0, Math.sin(angle) > 0.7 ? n.r + 20 : -n.r - 20, 13, "#fff3b0", 800);
         g.rotate(angle);
         g.translate(-len, 0);
@@ -4336,7 +4332,7 @@ void main(){
         g.globalAlpha = 1;
         g.shadowColor = "rgba(5,2,12,.9)";
         g.shadowBlur = 6;
-        for (const q of pops) {
+        if (WORLD) for (const q of pops) {
           const num = q.was !== undefined,
             k = num ? seg(q.t * q.life, 0.2, 0.6) : 0,
             shown = num ? Math.round(q.was + (q.text - q.was) * k) : q.text,
@@ -4467,8 +4463,8 @@ void main(){
           g.fillRect(0, 0, W, H);
         }
         if (w.p.state === "play") drawHud(cx, u);
-        if (w.p.state === "play") drawTrack(u);
-        if (banner > 0 && w.p.state === "play") {
+        if (WORLD && w.p.state === "play") drawTrack(u);
+        if (WORLD && banner > 0 && w.p.state === "play") {
           const a = Math.min(1, banner, (2.6 - banner) * 4),
             y = H * 0.3;
           g.globalAlpha = a;
@@ -4514,7 +4510,6 @@ void main(){
         scrT = 0;
       const clamp01 = (t) => (t < 0 ? 0 : t > 1 ? 1 : t);
       const eOut = (t) => 1 - (1 - t) ** 3;
-      const eBack = (t) => 1 + 2.70158 * (t - 1) ** 3 + 1.70158 * (t - 1) ** 2;
       const seg = (t, a, d) => (RM ? (t >= a ? 1 : 0) : clamp01((t - a) / d));
       const spaced = (v) => {
         try {
@@ -4928,7 +4923,7 @@ void main(){
         g.fill();
         g.restore();
       }
-      function shadeText(x, y, w, h) {
+      function shadeQuest(x, y, w, h) {
         g.save();
         g.translate(x, y);
         g.scale(w, h);
@@ -4939,71 +4934,46 @@ void main(){
         g.fillRect(-1, -1, 2, 2);
         g.restore();
       }
-      const questColors = { any: "#ffce67", ...Object.fromEntries(KINDS) };
-      const questNames = {
-        any: "star", plain: "blue star", drift: "drifting star", twin: "twin star",
-        pulsar: "pulsar", fade: "ember", sign: "constellation star",
-      };
-      function questLabel(slots, short = false) {
-        const types = [...new Set(slots)];
-        if (types[0] === "any") types.reverse();
-        return "Light " + types.map(k => {
-          const n = slots.filter(type => type === k).length;
-          if (k === "any" && n !== slots.length) return n + " more";
-          if (short && k === "sign") return n + (n === 1 ? " white star" : " white stars");
-          if (short && k === "plain" && types.length > 1 && !types.includes("any")) return n + " blue";
-          return n + " " + questNames[k] + (n === 1 ? "" : "s");
-        }).join(" + ");
-      }
-      const remainingStars = () => quest.slots.filter((_, i) => !quest.lit[i]);
-      function mothLevel() {
-        return "Moth level " + (quest.done + 1);
-      }
-      function drawQuestStars(row, x, y, gap, age = -1) {
+      const questColors = Object.fromEntries(KINDS);
+      function questStar(x, y, r, color, lit) {
+        const d = r * 0.36;
         g.save();
-        g.translate(x, y);
         g.lineJoin = "round";
-        row.slots.forEach((kind, i) => {
-          const lit = row.lit[i], color = questColors[lit || kind];
-          const pulse = RM ? 0 : Math.sin(Math.PI * clamp01((age - i * 0.045) / 0.32));
-          const r = gap * (0.36 + pulse * 0.09), d = r * 0.36, cx = i * gap;
-          g.beginPath();
-          g.moveTo(cx, -r);
-          g.lineTo(cx + d, -d);
-          g.lineTo(cx + r, 0);
-          g.lineTo(cx + d, d);
-          g.lineTo(cx, r);
-          g.lineTo(cx - d, d);
-          g.lineTo(cx - r, 0);
-          g.lineTo(cx - d, -d);
-          g.closePath();
-          g.lineWidth = gap * 0.08;
-          g.strokeStyle = color;
-          g.fillStyle = lit ? color : "#0d0a21";
-          g.shadowColor = color;
-          g.shadowBlur = lit ? 7 + pulse * 9 : 0;
-          g.fill();
-          g.shadowBlur = 0;
-          g.stroke();
-        });
+        g.beginPath();
+        g.moveTo(x, y - r);
+        g.lineTo(x + d, y - d);
+        g.lineTo(x + r, y);
+        g.lineTo(x + d, y + d);
+        g.lineTo(x, y + r);
+        g.lineTo(x - d, y + d);
+        g.lineTo(x - r, y);
+        g.lineTo(x - d, y - d);
+        g.closePath();
+        g.lineWidth = Math.max(1.3, r * 0.19);
+        g.strokeStyle = color;
+        g.fillStyle = lit ? color : "#0d0a21";
+        g.shadowColor = color;
+        g.shadowBlur = lit ? r : 0;
+        g.fill();
+        g.shadowBlur = 0;
+        g.stroke();
         g.restore();
+      }
+      function drawQuestStars(row, cx, y, gap, age = -1) {
+        const left = cx - gap * (row.slots.length - 1) / 2;
+        row.slots.forEach((kind, i) => {
+          const pulse = RM ? 0 : Math.sin(Math.PI * clamp01((age - i * 0.045) / 0.32));
+          const r = gap * (0.35 + pulse * 0.09);
+          questStar(left + i * gap, y, r, questColors[kind], !!row.lit[i]);
+        });
       }
       function drawQuest(u) {
         const age = quest.last ? scrT - quest.last.time : -1;
-        const complete = age >= 0 && age < 0.9;
-        const row = complete ? quest.last : quest;
-        const gap = Math.min(21, (W / (2 * u) - 47) / row.slots.length);
-        g.save();
-        g.scale(u, u);
-        shadeText(72, 40, 117, 58);
-        text(complete ? "Level " + (quest.done + 1) + " reached" : mothLevel(), 17, 26, 13,
-          complete ? "#ffda84" : "#fff3d9", 700, "left");
-        drawQuestStars(row, 17 + gap * 0.4, 44, gap, age);
-        const goal = complete ? "Quest complete" : questLabel(remainingStars(), true);
-        g.font = "650 12px " + FONT;
-        const scale = Math.min(1, (W / (2 * u) - 22) / g.measureText(goal).width);
-        text(goal, 17, 68, 12 * scale, complete ? "#ffda84" : "#ece6ff", 650, "left");
-        g.restore();
+        const row = age >= 0 && age < 0.7 ? quest.last : quest;
+        const gap = Math.min(23 * u, (W / 2 - 40 * u) / row.slots.length);
+        const half = gap * row.slots.length / 2;
+        shadeQuest(15 * u + half, 30 * u, half + 30 * u, 35 * u);
+        drawQuestStars(row, 15 * u + half, 30 * u, gap, age);
       }
       function drawHud(cx, u) {
         if (!WORLD) drawQuest(u);
@@ -5011,7 +4981,7 @@ void main(){
         const held = [];
         if (w.p.charged || w.p.comet) held.push("comet");
         if (w.slow) held.push("slow");
-        if (w.p.signMul > 1)
+        if (WORLD && w.p.signMul > 1)
           text("×" + w.p.signMul, cx, (held.length ? 82 : 48) * u, 24 * u, "#6fe9ff", 800);
         held.forEach((k, i) =>
           icon(
@@ -5068,10 +5038,15 @@ void main(){
         fit(points, scoreX, top * (stacked ? 0.69 : flight ? 0.46 : 0.54), size, limit, ink);
         g.shadowBlur = 0;
         if (flight) {
-          const tally = quest.done ? "  ·  " + quest.done + (quest.done === 1 ? " quest" : " quests") + " complete" : "";
-          const y = top * (stacked ? 0.81 : 0.67);
-          fit(mothLevel() + tally, scoreX, y, compact ? 13 : 15, limit, quest.earned ? gold : muted);
-          fit(questLabel(remainingStars()), scoreX, Math.min(top * 0.94, y + 22 * u), compact ? 15 : 18, limit, ink);
+          const gap = Math.min(24 * u, limit / (quest.slots.length + 2.7), top * (stacked ? 0.115 : 0.18));
+          const y = top * (stacked ? 0.85 : 0.74);
+          const level = String(quest.done + 1), size = gap * 0.81;
+          g.font = "700 " + size + "px " + FONT;
+          const badge = gap * 1.95 + g.measureText(level).width;
+          const x = scoreX - (gap * quest.slots.length + badge) / 2;
+          drawMoth(x + gap * 0.5, y, -HPI, wingBeat(0, 0.85, 0), "#fff3cf", gap / 28, "#ffb02e");
+          text(level, x + gap * 1.15, y + size * 0.35, size, quest.earned ? gold : ink, 700, "left");
+          drawQuestStars(quest, scoreX + badge / 2, y, gap);
         } else {
           const high = Math.max(seat?.moths?.top[0]?.score || 0, local ? 0 : solo?.top[0]?.score || 0);
           const global = local && !high ? "ON THIS DEVICE" : "GLOBAL HIGH  " + (high ? roman(high) : "—");
@@ -5144,53 +5119,23 @@ void main(){
         g.globalAlpha = 1;
       }
       function drawTitle(cx, full) {
-        // On a short screen the title shrinks, so the moth above it fits.
         const u = Math.min(full, H / 560);
-        const t = scrT,
-          k = seg(t, 0, 0.5);
         g.save();
-        g.globalAlpha = eOut(k);
+        g.globalAlpha = eOut(seg(scrT, 0, 0.5));
         if (!WORLD) drawZodiac(cx);
-        drawMoth(
-          cx,
-          H * 0.22 - 91 * u + (RM ? 0 : Math.sin(time * 1.6) * 3 * u),
-          -HPI,
-          wingBeat(time * 5, 0.79, 0.21),
-          "#fff3cf",
-          2.6 * u,
-          "#ffb02e",
-        );
-        const lg = g.createLinearGradient(0, H * 0.22 - 52 * u, 0, H * 0.22);
-        lg.addColorStop(0, "#fff8dc");
-        lg.addColorStop(1, "#ff9d1f");
-        g.shadowColor = "#ff7a1a";
-        g.shadowBlur = 28 * u;
-        spaced("0.22em");
-        // Safari misplaces the glow of gradient text, so plain text casts it.
-        const size = 68 * u * (1 + 0.15 * (1 - eBack(k)));
-        text("MOTH", cx + 7 * u, H * 0.22, size, "#ff9d1f", 800);
-        g.shadowBlur = 0;
-        text("MOTH", cx + 7 * u, H * 0.22, size, lg, 800);
-        spaced("0px");
+        drawMoth(cx, H * 0.165 + (RM ? 0 : Math.sin(time * 1.6) * 3 * u), -HPI,
+          wingBeat(time * 4, 0.84, 0.16), "#fff3cf", 4.5 * u, "#ffb02e");
         if (!WORLD) {
-          const gap = Math.min(25 * full, H * 0.056);
-          const goal = questLabel(remainingStars());
-          const font = Math.min(22 * full, H * 0.055);
-          text(mothLevel(), cx, H * 0.22 + Math.min(30 * full, H * 0.07), Math.max(12, 16 * u), "#ffda84", 700);
-          drawQuestStars(quest, cx - (quest.slots.length - 1) * gap / 2, H * 0.855 - font * 1.95, gap);
-          g.font = "650 " + font + "px " + FONT;
-          text(goal, cx, H * 0.855, font * Math.min(1, (W - 36) / g.measureText(goal).width), "#fff2d6", 650);
+          const gap = Math.min(34 * full, H * 0.068, (W - 40) / quest.slots.length);
+          const y = H * 0.838;
+          shadeQuest(cx, y, gap * (quest.slots.length / 2 + 1), gap * 1.4);
+          drawQuestStars(quest, cx, y, gap);
         }
+        g.globalAlpha = eOut(seg(scrT, 0.35, 0.3)) * (RM ? 1 : 0.89 + 0.11 * Math.sin(time * 3));
+        spaced("0.16em");
+        text("TAP TO LEAP", cx, H * 0.838 + Math.min(43 * full, H * 0.1), 13 * full, "#ffcf68", 700);
+        spaced("0px");
         g.restore();
-        {
-          const a = eOut(seg(t, 0.35, 0.3));
-          g.globalAlpha = a * (RM ? 1 : 0.89 + 0.11 * Math.sin(time * 3));
-          spaced("0.16em");
-          text("TAP TO LEAP", cx, H * 0.855 + Math.min(32 * full, H * 0.09), 13 * full, "#ffcf68", 700);
-          g.shadowBlur = 0;
-          spaced("0px");
-          g.globalAlpha = 1;
-        }
       }
       function drawResults(cx, u) {
         if (!WORLD || inPublicWorld) return drawRankings(cx);
