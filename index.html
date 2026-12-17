@@ -220,11 +220,12 @@
           : ["moth.best", "moth.bestHops"];
       const specialKinds = ["sign", "fade", "drift", "twin", "pulsar"];
       const starKind = n => n.con ? "sign" : n.type;
-      const kindCounts = () => Object.fromEntries(specialKinds.map(k => [k, 0]));
-      const kindBest = kindCounts(), questKinds = "moth.quest.kinds";
-      const quest = { best: 0, target: 4, signs: 0, added: 0, kind: "", kinds: [], counts: { plain: 0, ...kindCounts() } };
+      const kindBest = Object.fromEntries(specialKinds.map(k => [k, 0]));
+      const questKinds = "moth.quest.kinds", questLevel = "moth.quest.level";
+      const quest = { best: 0, signs: 0, added: 0, done: 0, earned: 0, last: null,
+        slots: Array(4).fill("any"), lit: Array(4).fill("") };
+      let levelSave;
       const questBest = "moth.quest.best", questSigns = "moth.quest.signs";
-      const questTarget = (best) => [4, 8, 12, 20, 32, 48].find(n => n > best) ?? best + 1;
       const soloFlight = () => daily && !WORLD && !inPublicWorld && !ghosting;
       function savedCount(key, max = Number.MAX_SAFE_INTEGER - 1) {
         const n = +store(key);
@@ -239,18 +240,43 @@
           }
         } catch (e) {}
       }
-      function questNextKind() {
-        if (quest.best < 8) return "";
-        return specialKinds.find(k => kindBest[k] === 1) || "";
+      function loadQuest() {
+        const raw = store(questLevel);
+        if (!raw || raw === levelSave) return;
+        levelSave = raw;
+        try {
+          const { done, slots, lit } = JSON.parse(raw);
+          if (!Number.isSafeInteger(done) || done < quest.done || done >= Number.MAX_SAFE_INTEGER ||
+              !Array.isArray(slots) || slots.length < 3 || slots.length > 7 ||
+              !Array.isArray(lit) || lit.length !== slots.length || !lit.includes("")) return;
+          const colors = ["plain", ...specialKinds];
+          if (!done && (slots.length !== 4 || slots.some(k => k !== "any"))) return;
+          if (slots.some((k, i) => (k !== "any" && !colors.includes(k)) ||
+              (lit[i] !== "" && (!colors.includes(lit[i]) || (k !== "any" && k !== lit[i]))))) return;
+          if (done === quest.done && lit.filter(Boolean).length < quest.lit.filter(Boolean).length) return;
+          Object.assign(quest, { done, slots, lit });
+        } catch (e) {}
+      }
+      function nextSlots() {
+        const pick = a => a[Math.floor(Math.random() * a.length)];
+        const size = pick([3, 4, 5, 6, 7].filter(n => n !== quest.slots.length));
+        const seen = specialKinds.filter(k => kindBest[k]);
+        const fresh = seen.filter(k => !quest.slots.includes(k));
+        if (!seen.length || (fresh.length < seen.length && Math.random() < 0.25)) {
+          const plain = 1 + Math.floor(Math.random() * (size - 1));
+          return Array(plain).fill("plain").concat(Array(size - plain).fill("any"));
+        }
+        const special = pick(fresh.length ? fresh : seen);
+        const count = quest.done >= 4 && kindBest[special] >= 2 && Math.random() < 0.4 ? 2 : 1;
+        const base = Math.random() < 0.8 ? "plain" : "any";
+        return Array(size - count).fill(base).concat(Array(count).fill(special));
       }
       function recordLight(n) {
         const k = starKind(n);
-        quest.kinds.push(k);
-        const count = ++quest.counts[k];
-        if (k !== "plain" && count <= 2 && count > kindBest[k]) {
+        if (k !== "plain" && kindBest[k] < 2) {
           loadKinds();
-          if (count > kindBest[k]) {
-            kindBest[k] = count;
+          if (kindBest[k] < 2) {
+            kindBest[k]++;
             store(questKinds, JSON.stringify(kindBest));
           }
         }
@@ -258,6 +284,21 @@
           quest.best = Math.max(w.p.hops, savedCount(questBest));
           store(questBest, quest.best);
         }
+        loadQuest();
+        const open = type => quest.slots.findIndex((slot, i) => slot === type && !quest.lit[i]);
+        let index = open(k);
+        if (index < 0) index = open("any");
+        if (index < 0) return;
+        quest.lit[index] = k;
+        if (!quest.lit.includes("")) {
+          quest.last = { slots: quest.slots, lit: quest.lit, time: scrT };
+          quest.earned++;
+          quest.done++;
+          quest.slots = nextSlots();
+          quest.lit = Array(quest.slots.length).fill("");
+        }
+        levelSave = JSON.stringify({ done: quest.done, slots: quest.slots, lit: quest.lit });
+        store(questLevel, levelSave);
       }
       function beginQuest() {
         const previous = savedCount(questBest);
@@ -265,12 +306,9 @@
         else quest.best = previous;
         quest.signs |= savedCount(questSigns, 4095);
         loadKinds();
-        quest.kinds.length = 0;
-        quest.counts = { plain: 0, ...kindCounts() };
-        quest.kind = questNextKind();
-        quest.target = questTarget(quest.best);
-        dotGoal = quest.target;
-        dotTime = null;
+        loadQuest();
+        quest.last = null;
+        quest.earned = 0;
         quest.added = 0;
       }
       function keepSign(z) {
@@ -4028,7 +4066,8 @@ void main(){
         }
         g.globalAlpha = 1;
         let gather = 0;
-        const wanted = !WORLD && w.p.state === "play" && quest.counts[quest.kind] < 2 ? quest.kind : "";
+        const wanted = !WORLD && w.p.state === "play" &&
+          quest.slots.find((k, i) => k !== "plain" && k !== "any" && !quest.lit[i]);
         for (const n of w.nodes) {
           if (!onScreen(n.x, n.y, glOn ? 120 : Math.max(120, 3.4 * n.r))) continue;
           const nextN =
@@ -4900,67 +4939,70 @@ void main(){
         g.fillRect(-1, -1, 2, 2);
         g.restore();
       }
-      const questColors = Object.fromEntries(KINDS);
+      const questColors = { any: "#ffce67", ...Object.fromEntries(KINDS) };
       const questNames = {
-        drift: "drifting stars", twin: "twin stars", pulsar: "pulsars", fade: "embers", sign: "constellation stars",
+        any: "star", plain: "blue star", drift: "drifting star", twin: "twin star",
+        pulsar: "pulsar", fade: "ember", sign: "constellation star",
       };
-      function questDotColor(i) {
-        if (quest.kind) return questColors[quest.kind];
-        const end = Math.ceil((i + 1) * dotGoal / Math.min(12, dotGoal));
-        return questColors[quest.kinds[Math.min(end, quest.kinds.length) - 1]];
+      function questLabel(slots, short = false) {
+        const types = [...new Set(slots)];
+        if (types[0] === "any") types.reverse();
+        return "Light " + types.map(k => {
+          const n = slots.filter(type => type === k).length;
+          if (k === "any" && n !== slots.length) return n + " more";
+          if (short && k === "sign") return n + (n === 1 ? " white star" : " white stars");
+          if (short && k === "plain" && types.length > 1 && !types.includes("any")) return n + " blue";
+          return n + " " + questNames[k] + (n === 1 ? "" : "s");
+        }).join(" + ");
       }
-      let dotGoal, dotTime;
-      function questRow() {
-        if (quest.kind) {
-          const filled = Math.min(2, quest.counts[quest.kind]);
-          if (filled === 2 && dotTime === null) dotTime = scrT;
-          return { dots: 2, filled, age: dotTime === null ? -1 : scrT - dotTime };
-        }
-        const n = w.p.hops;
-        if (n >= dotGoal && dotTime === null) dotTime = scrT;
-        const age = dotTime === null ? -1 : scrT - dotTime;
-        const next = age >= 0 && dotGoal < 48 ? Math.min(48, questTarget(n)) : dotGoal;
-        const grow = RM ? 1 : eOut(seg(age, 0.5, 0.28));
-        const count = Math.min(12, dotGoal), more = Math.min(12, next);
-        const dots = count + (more - count) * grow;
-        const filled = count + (more * n / next - count) * grow;
-        if (next > dotGoal && grow === 1) {
-          dotGoal = next;
-          dotTime = null;
-        }
-        return { dots, filled: age < 0 ? n * count / dotGoal : Math.min(dots, filled), age };
+      const remainingStars = () => quest.slots.filter((_, i) => !quest.lit[i]);
+      function mothLevel() {
+        return "Moth level " + (quest.done + 1);
+      }
+      function drawQuestStars(row, x, y, gap, age = -1) {
+        g.save();
+        g.translate(x, y);
+        g.lineJoin = "round";
+        row.slots.forEach((kind, i) => {
+          const lit = row.lit[i], color = questColors[lit || kind];
+          const pulse = RM ? 0 : Math.sin(Math.PI * clamp01((age - i * 0.045) / 0.32));
+          const r = gap * (0.36 + pulse * 0.09), d = r * 0.36, cx = i * gap;
+          g.beginPath();
+          g.moveTo(cx, -r);
+          g.lineTo(cx + d, -d);
+          g.lineTo(cx + r, 0);
+          g.lineTo(cx + d, d);
+          g.lineTo(cx, r);
+          g.lineTo(cx - d, d);
+          g.lineTo(cx - r, 0);
+          g.lineTo(cx - d, -d);
+          g.closePath();
+          g.lineWidth = gap * 0.08;
+          g.strokeStyle = color;
+          g.fillStyle = lit ? color : "#0d0a21";
+          g.shadowColor = color;
+          g.shadowBlur = lit ? 7 + pulse * 9 : 0;
+          g.fill();
+          g.shadowBlur = 0;
+          g.stroke();
+        });
+        g.restore();
       }
       function drawQuest(u) {
-        const { dots, filled, age } = questRow();
-        const gap = Math.min(19, (W / (2 * u) - 69) / (dots - 1));
-        const span = gap * (dots - 1), radius = Math.min(4.8, gap * 0.32);
+        const age = quest.last ? scrT - quest.last.time : -1;
+        const complete = age >= 0 && age < 0.9;
+        const row = complete ? quest.last : quest;
+        const gap = Math.min(21, (W / (2 * u) - 47) / row.slots.length);
         g.save();
-        g.translate(26 * u, 32 * u);
         g.scale(u, u);
-        shadeText(span / 2, 0, span * 0.7 + 28, 30);
-        for (let i = 0; i < dots; i++) {
-          const pulse = RM ? 0 : Math.sin(Math.PI * clamp01((age - i * 0.23 / (dots - 1)) / 0.27));
-          const r = radius * (1 + pulse * 0.35), x = i * gap, fill = clamp01(filled - i);
-          g.globalAlpha = clamp01(dots - i);
-          g.beginPath();
-          g.arc(x, 0, r, 0, TAU);
-          g.lineWidth = 1.25;
-          const color = questDotColor(i);
-          g.strokeStyle = quest.kind || fill === 1 ? color : "rgba(206,195,255,.68)";
-          g.stroke();
-          if (fill > 0) {
-            if (fill < 1) {
-              g.beginPath();
-              g.moveTo(x, 0);
-              g.arc(x, 0, r, -HPI, TAU * fill - HPI);
-            }
-            g.shadowColor = color;
-            g.shadowBlur = 7 + pulse * 9;
-            g.fillStyle = color;
-            g.fill();
-            g.shadowBlur = 0;
-          }
-        }
+        shadeText(72, 40, 117, 58);
+        text(complete ? "Level " + (quest.done + 1) + " reached" : mothLevel(), 17, 26, 13,
+          complete ? "#ffda84" : "#fff3d9", 700, "left");
+        drawQuestStars(row, 17 + gap * 0.4, 44, gap, age);
+        const goal = complete ? "Quest complete" : questLabel(remainingStars(), true);
+        g.font = "650 12px " + FONT;
+        const scale = Math.min(1, (W / (2 * u) - 22) / g.measureText(goal).width);
+        text(goal, 17, 68, 12 * scale, complete ? "#ffda84" : "#ece6ff", 650, "left");
         g.restore();
       }
       function drawHud(cx, u) {
@@ -5023,30 +5065,13 @@ void main(){
         const size = Math.min(stacked ? 44 : 58, top * (stacked ? 0.17 : 0.38) / u);
         g.shadowColor = "#ff9d40";
         g.shadowBlur = 4 * u;
-        fit(points, scoreX, top * (stacked ? 0.74 : 0.54), size, limit, ink);
+        fit(points, scoreX, top * (stacked ? 0.69 : flight ? 0.46 : 0.54), size, limit, ink);
         g.shadowBlur = 0;
         if (flight) {
-          const kind = quest.kind, next = questNextKind();
-          const n = kind ? quest.counts[kind] : w.p.hops, goal = kind ? 2 : quest.target;
-          const count = n >= goal ? n : n + (kind ? " of " : " / ") + goal;
-          const summary = count + " " + (questNames[kind] || "stars");
-          const follow = next ? "2 " + questNames[next] : questTarget(quest.best) + " stars";
-          const y = stacked ? top * 0.86 : top * 0.54 + Math.min(top * 0.28, 38 * u);
-          if (next !== kind || n >= goal) {
-            const suffix = "   ·   Next " + follow;
-            const font = (compact ? 14 : 17) * u;
-            g.font = "700 " + font + "px " + FONT;
-            const first = g.measureText(summary).width, second = g.measureText(suffix).width;
-            const scale = Math.min(1, limit / (first + second));
-            if (font * scale < 11) {
-              fit("Next " + follow, scoreX, y, 14, limit, questColors[next] || gold);
-            } else {
-              const join = scoreX + (first - second) * scale / 2;
-              text(summary, join, y, font * scale, questColors[kind] || gold, 700, "right");
-              text(suffix, join, y, font * scale, questColors[next] || gold, 700, "left");
-            }
-          } else fit(summary, scoreX, y, compact ? 14 : 17, limit, questColors[kind] || gold);
-          if (onlyBest) fit("Your best", scoreX, y + 22 * u, 12, limit, muted, "center", 600);
+          const tally = quest.done ? "  ·  " + quest.done + (quest.done === 1 ? " quest" : " quests") + " complete" : "";
+          const y = top * (stacked ? 0.81 : 0.67);
+          fit(mothLevel() + tally, scoreX, y, compact ? 13 : 15, limit, quest.earned ? gold : muted);
+          fit(questLabel(remainingStars()), scoreX, Math.min(top * 0.94, y + 22 * u), compact ? 15 : 18, limit, ink);
         } else {
           const high = Math.max(seat?.moths?.top[0]?.score || 0, local ? 0 : solo?.top[0]?.score || 0);
           const global = local && !high ? "ON THIS DEVICE" : "GLOBAL HIGH  " + (high ? roman(high) : "—");
@@ -5148,8 +5173,13 @@ void main(){
         text("MOTH", cx + 7 * u, H * 0.22, size, lg, 800);
         spaced("0px");
         if (!WORLD) {
-          const goal = quest.kind ? "2 " + questNames[quest.kind] : quest.target + " stars";
-          text("Light " + goal, cx, H * 0.855, Math.min(23 * full, W / 14), questColors[quest.kind] || "#fff2d6", 650);
+          const gap = Math.min(25 * full, H * 0.056);
+          const goal = questLabel(remainingStars());
+          const font = Math.min(22 * full, H * 0.055);
+          text(mothLevel(), cx, H * 0.22 + Math.min(30 * full, H * 0.07), Math.max(12, 16 * u), "#ffda84", 700);
+          drawQuestStars(quest, cx - (quest.slots.length - 1) * gap / 2, H * 0.855 - font * 1.95, gap);
+          g.font = "650 " + font + "px " + FONT;
+          text(goal, cx, H * 0.855, font * Math.min(1, (W - 36) / g.measureText(goal).width), "#fff2d6", 650);
         }
         g.restore();
         {
