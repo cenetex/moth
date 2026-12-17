@@ -69,33 +69,35 @@ function questStars(reduced) {
     const shapes = [], labels = [], noop = () => {};
     let points = 0;
     Object.assign(g, {
-      save: noop, restore: noop, translate: noop, scale: noop, fill: noop, fillRect: noop, closePath: noop,
+      save: noop, restore: noop, translate: noop, scale: noop, fillRect: noop,
       createRadialGradient: () => ({ addColorStop: noop }), measureText: s => ({ width: s.length * 7 }),
       fillText: s => labels.push(String(s)), beginPath: () => points = 0,
-      moveTo: () => points++, lineTo: () => points++,
-      stroke: () => shapes.push({ points, outline: g.strokeStyle, fill: g.fillStyle }),
+      moveTo: () => points++, lineTo: () => points++, closePath: noop, fill: noop,
+      stroke: () => shapes.push({ points, color: g.strokeStyle, lit: g.fillStyle === g.strokeStyle }),
     });
-    const paint = t => { shapes.length = labels.length = 0; scrT = t; drawQuest(1); };
+    drawMoth = drawZodiac = noop;
+    const clearRow = () => { shapes.length = labels.length = 0; };
+    const paint = t => { clearRow(); scrT = t; drawQuest(1); };
     paint(0);
   `);
-  assert(run('labels.includes("Moth level 1") && questLabel(quest.slots) === "Light 4 stars"'));
-  assert(run("shapes.length === 4 && shapes.every(s => s.points === 8 && s.outline === questColors.any && s.fill !== s.outline)"),
-    "each wildcard starts as one whole four-pointed star");
+  assert(run('!labels.length && shapes.length === 4 && shapes.every(s => s.points === 8 && s.color === questColors.plain && !s.lit)'),
+    "the first goal shows only four hollow blue stars");
   run(`
     quest.done = 1;
-    quest.last = { slots: quest.slots, lit: ["plain", "twin", "sign", "fade"], time: 1 };
+    quest.last = { slots: quest.slots, lit: quest.slots.slice(), time: 1 };
     quest.slots = ["plain", "plain", "fade"];
     quest.lit = ["plain", "", ""];
     paint(1.1);
   `);
-  assert(run("shapes.length === 4 && shapes.every((s, i) => s.fill === questColors[quest.last.lit[i]])"),
-    "a finished row shows every catch in its own color");
+  assert(run("!labels.length && shapes.length === 4 && shapes.every(s => s.lit && s.color === questColors.plain)"),
+    "completed stars stay filled without a banner");
   run("paint(2.5)");
-  assert(run('labels.includes("Moth level 2") && questLabel(quest.slots) === "Light 2 blue stars + 1 ember"'));
-  assert(run("shapes.length === 3 && shapes.every((s, i) => s.outline === questColors[quest.slots[i]] && (s.fill === s.outline) === !!quest.lit[i])"),
+  assert(run("!labels.length && shapes.length === 3 && shapes.every((s, i) => s.color === questColors[quest.slots[i]] && !!s.lit === !!quest.lit[i])"),
     "the next goal shows colored outlines and one whole filled star");
-  run("w.startStep = 0; labels.length = 0; drawRankings(W / 2)");
-  assert(run('labels.some(s => s.includes("Moth level 2") && s.includes("1 quest complete"))'));
+  run("clearRow(); drawTitle(W / 2, 1)");
+  assert(run('labels.join() === "TAP TO LEAP" && shapes.length === 3'), "the title keeps the stars and a single tap prompt");
+  run("w.startStep = 0; clearRow(); drawRankings(W / 2)");
+  assert(run('shapes.length === 3 && labels.includes("2") && !labels.some(s => /quest|level|light .*star/i.test(s))'), "results show the level number without quest prose");
 }
 
 function foundSigns() {
@@ -357,29 +359,29 @@ function starTypes() {
     for (let i = 0; i < 4; i++) light("plain");
   `);
   assert(run('quest.done === 1 && quest.earned === 1 && quest.last.time === 3 && quest.last.lit.join() === "plain,plain,plain,plain"'));
-  assert(run('quest.slots.every(k => k === "plain" || k === "any") && !quest.lit.some(Boolean)'),
+  assert(run('quest.slots.every(k => k === "plain") && !quest.lit.some(Boolean)'),
     "the next quest is playable immediately and skips undiscovered kinds");
   run(`
-    quest.slots = ["any", "any", "twin", "twin"];
+    quest.slots = ["plain", "plain", "twin", "twin"];
     quest.lit = ["", "", "", ""];
     light("twin"); light("drift"); light("plain"); light("pulsar");
   `);
-  assert.strictEqual(run("quest.lit.join()"), "drift,plain,twin,",
-    "specific colors take priority, then wildcards preserve the catch color, then unrelated catches do nothing");
+  assert.strictEqual(run("quest.lit.join()"), "plain,,twin,",
+    "matching colors fill in either order and unrelated catches leave the goal alone");
   assert(run('quest.last.lit.join() === "plain,plain,plain,plain"'), "the completed row stays intact while the next fills");
   const reload = () => vm.runInContext("JSON.stringify([quest.done, quest.slots, quest.lit])", game("", "", { localStorage: ctx.localStorage }));
   assert.strictEqual(reload(), run("saved()"), "reloading keeps the exact goal and partially filled stars");
-  run('light("twin")');
+  run('light("plain"); light("twin")');
   assert(run("quest.done === 2 && quest.earned === 2 && quest.last.slots[3] === 'twin' && quest.last.lit[3] === 'twin'"));
   for (let i = 0; i < 24; i++) {
     assert(run(`
       quest.slots.length >= 3 && quest.slots.length <= 7 && new Set(quest.slots).size === 2 &&
-      quest.slots.every(k => ["plain","any","drift","twin","pulsar"].includes(k)) &&
+      quest.slots.every(k => ["plain","drift","twin","pulsar"].includes(k)) &&
       quest.slots.filter(k => specialKinds.includes(k)).length <= 2 &&
-      [...quest.slots, ...quest.last.slots].some(k => specialKinds.includes(k)) &&
+      quest.slots.includes("plain") &&
       quest.slots.length !== quest.last.slots.length && quest.lit.length === quest.slots.length && !quest.lit.some(Boolean)
     `), "each new goal mixes two known kinds and changes length");
-    run('for (const k of quest.slots.slice()) light(k === "any" ? "plain" : k)');
+    run('quest.slots.slice().forEach(light)');
   }
   assert(run("quest.done === 26 && quest.earned === 26 && w.ra === sky"), "random quests never consume daily sky randomness");
   assert.strictEqual(reload(), run("saved()"), "the full level and new goal survive reload before death");
@@ -396,20 +398,21 @@ function starQuests() {
       }
       const touch = k => land(w.sign.pts[k], true, 0, 1, 0);
       const finishSign = () => w.sign.z.o.forEach(touch);
+      const plains = n => { for (let i = 0; i < n; i++) land(mkNode(0, -600, 20), true, 0, 1, 0); };
       beginSigns();
     `);
     return run;
   };
   const ctx = game(), run = start(ctx);
-  assert(run('!quest.done && quest.slots.join() === "any,any,any,any" && !quest.lit.some(Boolean)'));
+  assert(run('!quest.done && quest.slots.join() === "plain,plain,plain,plain" && !quest.lit.some(Boolean)'));
   assert(run("!quest.best && !quest.signs && !w.p.hops"), "the starting star is free");
   run("[0,0,2,1,0].forEach(touch)");
-  assert(run("w.sign.lit === 3 && w.p.hops === 3 && quest.best === 3 && !quest.done && !quest.signs && quest.lit.join() === 'sign,sign,sign,'"),
+  assert(run("w.sign.lit === 3 && w.p.hops === 3 && quest.best === 3 && !quest.done && !quest.signs && !quest.lit.some(Boolean)"),
     "revisiting or relighting a star after a restart gives no extra credit");
-  run("reset(); beginSigns()");
+  run("plains(3); reset(); beginSigns()");
   assert(run("!w.p.hops && quest.lit.filter(Boolean).length === 3"), "a near miss carries three lights to the next flight");
-  run("best = 9999; finishSign()");
-  assert(run("quest.best === 4 && quest.done >= 1 && quest.earned === quest.done && quest.signs === 1 && quest.added === 1"));
+  run("best = 9999; plains(1); finishSign()");
+  assert(run("quest.best === 6 && quest.done >= 1 && quest.earned === quest.done && quest.signs === 1 && quest.added === 1"));
   const reload = () => start(game("", "", { localStorage: ctx.localStorage }));
   assert(reload()("quest.done >= 1 && !quest.earned && !quest.last && quest.signs === 1 && !quest.added"),
     "the fourth star and Aries survive closing the page before death");
@@ -418,11 +421,11 @@ function starQuests() {
     for (let i = 0; i < 5; i++) brush(mkNode(0, -600, 20), 0, 1, 0);
     die("test");
   `);
-  assert(run("best === 9999 && quest.best === 9 && quest.done >= 1 && w.p.hops === 9"),
+  assert(run("best === 9999 && quest.best === 10 && quest.done >= 1 && w.p.hops === 10"),
     "a bounce keeps progress, comet lights count and a lower score can earn a level");
   const again = reload();
   again('DAY = "2030-01-01"; loadBest(); reset(); beginSigns(); finishSign()');
-  assert(again("quest.best === 9 && quest.done >= 1 && quest.signs === 1 && !quest.added"),
+  assert(again("quest.best === 10 && quest.done >= 1 && quest.signs === 1 && !quest.added"),
     "a new sky keeps the next goal and repeating Aries grants nothing new");
   again("for (let i = 1; i < 12; i++) { addSign(); finishSign(); }");
   assert(again("quest.signs === 4095 && quest.added === 4094"), "each of the other eleven signs lights once");
@@ -434,7 +437,7 @@ function starQuests() {
     'WORLD = "public"; daily = false; inPublicWorld = true',
   ]) {
     const other = game(), sim = start(other);
-    sim(mode + "; finishSign()");
+    sim(mode + "; finishSign(); plains(4)");
     assert(sim("w.sign.done && !quest.best && !quest.signs && !quest.added"), mode);
     assert(sim("!quest.done && !quest.lit.some(Boolean)") && !other.localStorage.getItem("moth.quest.kinds"), mode);
     assert(!other.localStorage.getItem("moth.quest.level"), mode);
@@ -442,7 +445,7 @@ function starQuests() {
   }
   const denied = () => { throw Error("storage blocked"); };
   const offline = start(game("", "", { localStorage: { getItem: denied, setItem: denied } }));
-  offline("finishSign(); reset()");
+  offline("finishSign(); plains(4); reset()");
   assert(offline("quest.signs === 1 && quest.done === 1 && !quest.earned"), "storage denial keeps session progress");
   const legacy = game().localStorage;
   legacy.setItem("moth.bestHops", "6");
@@ -454,6 +457,12 @@ function starQuests() {
   legacy.setItem("moth.quest.level", '{"done":3,"slots":["any","plain","sign"],"lit":["","","plain"]}');
   const migrated = start(game("", "", { localStorage: legacy }));
   assert(migrated("quest.best === 20 && !quest.done && !quest.signs && !quest.lit.some(Boolean)"), "legacy light records give no unearned levels");
+  legacy.setItem("moth.quest.level", '{"done":3,"slots":["any","any","sign"],"lit":["drift","",""]}');
+  const carry = start(game("", "", { localStorage: legacy }));
+  assert(carry('quest.done === 3 && quest.slots.join() === "drift,plain,sign" && quest.lit.join() === "drift,,"'),
+    "old wildcards keep caught colors and empty ones become blue");
+  carry("plains(1); touch(0)");
+  assert(carry("quest.done === 4 && !quest.slots.includes('any')"), "migrated goals can still level up");
 }
 
 // Fly into the middle of three stars, then orbit until a tap can take either end.
