@@ -62,6 +62,21 @@ function worldGame(search = "", extra = {}) {
   return game(search, "/api", { fetch: () => new Promise(() => {}), WebSocket: undefined, ...extra });
 }
 
+function questDots(reduced) {
+  const ctx = game("", "", { matchMedia: () => ({ matches: reduced }) });
+  const run = src => vm.runInContext(src, ctx);
+  run("const row = (n,t) => { w.p.hops = n; scrT = t; return questRow(); }");
+  assert(run("row(3, 0).filled === 3 && questRow().dots === 4"));
+  assert.strictEqual(run("row(4, 1).dots"), reduced ? 8 : 4);
+  if (!reduced) assert(run("row(4, 1.6).dots > 4 && questRow().dots < 8"));
+  assert(run("row(4, 2).dots === 8 && questRow().filled === 4 && quest.target === 4"));
+  assert(run("row(8, 3); row(8, 4).dots === 12 && questRow().filled === 8"));
+  assert(run("row(12, 5); row(13, 6).dots === 12 && Math.abs(questRow().filled - 7.8) < 1e-8"));
+  assert(run("row(32, 7); row(32, 8).filled === 8 && row(48, 9).filled === 12 && row(56, 12).filled === 12"));
+  assert(run("reset(); questRow().dots === 4 && questRow().filled === 0"));
+  assert(run("quest.best = 56; reset(); row(57, 1).filled === 12 && row(61, 2).filled === 12"));
+}
+
 function foundSigns() {
   const ctx = game();
   vm.runInContext(`
@@ -308,6 +323,48 @@ function smallHoles() {
   assert.strictEqual(run("a.state"), "dead", "a spent hole can swallow a moth");
 }
 
+function starTypes() {
+  const localStorage = game().localStorage;
+  const flight = () => {
+    const ctx = game("", "", { localStorage });
+    const run = src => vm.runInContext(src, ctx);
+    run(`
+      w.p.state = "play";
+      w.signAt0 = 0;
+      addSign();
+      const catchStar = n => land(n, true, 0, 1, 0);
+      const signStar = k => catchStar(w.sign.pts[k]);
+      const light = type => catchStar(mkNode(0, -600, 20, { type }));
+    `);
+    return run;
+  };
+  const first = flight();
+  first('["plain", "fade", "drift", "twin", "pulsar", "plain", "plain"].forEach(light)');
+  assert.strictEqual(first("questNextKind()"), "", "type quests wait for eight lights");
+  first("signStar(0); signStar(0)");
+  assert.strictEqual(first("quest.kinds.join()"), "plain,fade,drift,twin,pulsar,plain,plain,sign");
+  assert(first("quest.kinds.every((k, i) => questDotColor(i) === KINDS.find(([type]) => type === k)[1])"),
+    "each dot takes the color of the star caught in that position");
+  assert(first('!quest.kind && questNextKind() === "sign"'), "the current goal stays fixed");
+
+  const sign = flight();
+  assert(sign('quest.kind === "sign" && !quest.kinds.length && !quest.counts.sign'));
+  sign('light("plain"); signStar(0); signStar(0)');
+  assert(sign("quest.counts.sign === 1 && questRow().dots === 2 && questRow().filled === 1"),
+    "only new lights of the requested type fill its dots");
+  assert.strictEqual(sign("questNextKind()"), "sign", "one per flight cannot complete a pair");
+  sign("[2,1,0].forEach(signStar)");
+  assert(sign('quest.counts.sign === 3 && quest.kinds.length === 4 && questNextKind() === "fade"'),
+    "relighting a sign star after a restart cannot inflate the count");
+  for (const kind of ["fade", "drift", "twin", "pulsar"]) {
+    const run = flight();
+    assert.strictEqual(run("quest.kind"), kind);
+    run(`light("${kind}"); light("${kind}")`);
+    assert.strictEqual(run("quest.counts[quest.kind]"), 2);
+  }
+  assert(flight()('!quest.kind && quest.target === 12'), "completed types return to the next total");
+}
+
 function starQuests() {
   const start = (ctx) => {
     const run = (src) => vm.runInContext(src, ctx);
@@ -359,6 +416,7 @@ function starQuests() {
     const other = game(), sim = start(other);
     sim(mode + "; finishSign()");
     assert(sim("w.sign.done && !quest.best && !quest.signs && !quest.added"), mode);
+    assert(sim("!quest.kinds.length && !quest.counts.sign") && !other.localStorage.getItem("moth.quest.kinds"), mode);
     assert(!other.localStorage.getItem("moth.quest.signs") && !other.localStorage.getItem("moth.quest.best"), mode);
   }
   const denied = () => { throw Error("storage blocked"); };
@@ -372,7 +430,7 @@ function starQuests() {
   legacy.setItem("moth.quest.best", "Infinity");
   legacy.setItem("moth.quest.signs", "-1");
   const migrated = start(game("", "", { localStorage: legacy }));
-  assert(migrated("quest.best === 20 && quest.target === 32 && !quest.signs"), "import old lights independently of scores");
+  assert(migrated("quest.best === 20 && quest.target === 32 && !quest.signs && !quest.kind"), "import old lights independently of scores");
 }
 
 // Fly into the middle of three stars, then orbit until a tap can take either end.
@@ -599,12 +657,15 @@ const post = (port, body) =>
   // A ghost recorded in flight must match the same run worked out from its taps.
   assert.strictEqual(good.ghost, good.rebuilt, "ghosts must match");
 
+  questDots(false);
+  questDots(true);
   foundSigns();
   assert.strictEqual(JSON.stringify(ember()), "[true,true]", "a lit ember burns down and blows after the moth jumps off");
   assert.strictEqual(emberChain(false), emberChain(true), "a replay produces the same chain reaction");
   smallHoles();
   signBoosts();
   starQuests();
+  starTypes();
   spacing();
   spiralAndDensity();
   frameWork();
