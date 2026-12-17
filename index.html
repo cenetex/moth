@@ -200,7 +200,6 @@
         why = "";
       let best = 0,
         bestEver = 0,
-        bestHops = 0,
         daily = !WORLD;
       let DAY = new Date().toISOString().slice(0, 10);
       const store = (k, v) => {
@@ -219,16 +218,46 @@
         daily
           ? ["moth.open.daily." + DAY + ".v" + SIM, "moth.open.dailyHops." + DAY + ".v" + SIM]
           : ["moth.best", "moth.bestHops"];
+      const quest = { best: 0, target: 4, signs: 0, added: 0 };
+      const questBest = "moth.quest.best", questSigns = "moth.quest.signs";
+      const questTarget = (best) => [4, 8, 12, 20, 32, 48].find(n => n > best) ?? best + 1;
+      const soloFlight = () => daily && !WORLD && !inPublicWorld && !ghosting;
+      function savedCount(key, max = Number.MAX_SAFE_INTEGER - 1) {
+        const n = +store(key);
+        return Number.isSafeInteger(n) && n > 0 && n <= max ? n : 0;
+      }
+      function beginQuest() {
+        const previous = savedCount(questBest);
+        if (quest.best > previous) store(questBest, quest.best);
+        else quest.best = previous;
+        quest.signs |= savedCount(questSigns, 4095);
+        quest.target = questTarget(quest.best);
+        quest.added = 0;
+      }
+      function keepSign(z) {
+        const index = ZODIAC.indexOf(z);
+        if (index < 0) return;
+        const bit = 1 << index;
+        quest.signs |= savedCount(questSigns, 4095);
+        if (quest.signs & bit) return;
+        quest.added |= bit;
+        quest.signs |= bit;
+        store(questSigns, quest.signs);
+      }
       function loadBest() {
         const k = keys();
         best = +store(k[0]) || 0;
-        bestHops = +store(k[1]) || 0;
+        const previous = savedCount(questBest);
+        quest.best = Math.max(quest.best, previous, savedCount("moth.bestHops"), savedCount(k[1]));
         bestEver = +store("moth.bestEver") || 0;
-        if (!bestEver)
+        const recoverScore = !bestEver;
+        if (recoverScore || !previous)
           try {
             for (let i = 0; i < localStorage.length; i++) {
               const n = localStorage.key(i);
-              if (/^moth\.(best|open\.daily\.)/.test(n) && !/Hops/.test(n))
+              if (/^moth\.open\.dailyHops\.\d{4}-\d{2}-\d{2}\.v\d+$/.test(n))
+                quest.best = Math.max(quest.best, savedCount(n));
+              if (recoverScore && /^moth\.(best|open\.daily\.)/.test(n) && !/Hops/.test(n))
                 bestEver = Math.max(bestEver, +localStorage.getItem(n) || 0);
             }
           } catch (e) {}
@@ -1483,6 +1512,7 @@
 
       function reset() {
         if (!ghosting) buildGhosts();
+        if (soloFlight()) beginQuest();
         w.startStep = -1;
         if (!ghosting) flown = { xy: [], sc: [] };
         w.ra = WORLD ? seeded("moth world " + WORLD) : daily ? seeded("moth " + DAY) : null;
@@ -1714,6 +1744,7 @@
         if (++c.lit < c.n) return;
         c.done = true;
         w.p.signsDone++;
+        if (soloFlight()) keepSign(c.z);
         w.p.signMul++;
         const bonus = c.n + w.p.signsDone * 2;
         w.p.pot.score += bonus;
@@ -1778,6 +1809,10 @@
           n.paid = true;
           lightSign(n);
           w.p.hops++;
+          if (soloFlight() && w.p.hops > quest.best) {
+            quest.best = Math.max(w.p.hops, savedCount(questBest));
+            store(questBest, quest.best);
+          }
           if (w.slow > 0) w.slow--;
           if (!perfect && w.p.combo >= 3) beep(150, 0.22, "triangle", 0.08);
           w.p.combo = perfect ? w.p.combo + 1 : 0;
@@ -2099,7 +2134,6 @@
         const improved = w.p.pot.score > best;
         if (improved) {
           best = w.p.pot.score;
-          bestHops = w.p.hops;
           const k = keys();
           store(k[0], best);
           store(k[1], w.p.hops);
