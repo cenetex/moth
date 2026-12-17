@@ -23,7 +23,12 @@ function game(search = "", api = "", extra = {}, board = "", page = html) {
     focus: noop,
   };
   const store = new Map(),
-    storage = { getItem: (k) => store.get(k) || null, setItem: (k, v) => store.set(k, v) };
+    storage = {
+      get length() { return store.size; },
+      key: (i) => [...store.keys()][i] ?? null,
+      getItem: (k) => store.get(k) || null,
+      setItem: (k, v) => store.set(k, v),
+    };
   const box = {
     document: {
       getElementById: () => canvas,
@@ -284,6 +289,73 @@ function smallHoles() {
   assert.strictEqual(run("a.state"), "dead", "a spent hole can swallow a moth");
 }
 
+function starQuests() {
+  const start = (ctx) => {
+    const run = (src) => vm.runInContext(src, ctx);
+    run(`
+      function beginSigns() {
+        w.p.state = "play";
+        w.signAt0 = 0;
+        addSign();
+      }
+      const touch = k => land(w.sign.pts[k], true, 0, 1, 0);
+      const finishSign = () => w.sign.z.o.forEach(touch);
+      beginSigns();
+    `);
+    return run;
+  };
+  const ctx = game(), run = start(ctx);
+  assert.strictEqual(run("[0,3,4,8,12,20,32,48,57].map(questTarget).join()"), "4,4,8,12,20,32,48,49,58");
+  assert(run("!quest.best && !quest.signs && !w.p.hops"), "the starting star is free");
+  run("[0,0,2,1,0].forEach(touch)");
+  assert(run("w.sign.lit === 3 && w.p.hops === 3 && quest.best === 3 && !quest.signs"),
+    "revisiting or relighting a star after a restart gives no extra credit");
+  run("reset(); beginSigns()");
+  assert(run("quest.target === 4 && !w.p.hops"), "a near miss retries from zero");
+  run("best = 9999; finishSign()");
+  assert(run("quest.best === 4 && quest.target === 4 && quest.signs === 1 && quest.added === 1"));
+  const reload = () => start(game("", "", { localStorage: ctx.localStorage }));
+  assert(reload()("quest.target === 8 && quest.signs === 1 && !quest.added"),
+    "the fourth star and Aries survive closing the page before death");
+  run(`
+    bounceOff(0, -1, 100);
+    for (let i = 0; i < 5; i++) brush(mkNode(0, -600, 20), 0, 1, 0);
+    die("test");
+  `);
+  assert(run("best === 9999 && quest.best === 9 && quest.target === 4 && w.p.hops === 9"),
+    "a bounce keeps progress, comet lights count and a lower score can clear two goals");
+  const again = reload();
+  again('DAY = "2030-01-01"; loadBest(); reset(); beginSigns(); finishSign()');
+  assert(again("quest.best === 9 && quest.target === 12 && quest.signs === 1 && !quest.added"),
+    "a new sky keeps the next goal and repeating Aries grants nothing new");
+  again("for (let i = 1; i < 12; i++) { addSign(); finishSign(); }");
+  assert(again("quest.signs === 4095 && quest.added === 4094"), "each of the other eleven signs lights once");
+  assert(reload()("quest.signs === 4095 && !quest.added && quest.target === quest.best + 1"));
+
+  for (const mode of [
+    "ghosting = true",
+    'WORLD = "friends"; daily = false',
+    'WORLD = "public"; daily = false; inPublicWorld = true',
+  ]) {
+    const other = game(), sim = start(other);
+    sim(mode + "; finishSign()");
+    assert(sim("w.sign.done && !quest.best && !quest.signs && !quest.added"), mode);
+    assert(!other.localStorage.getItem("moth.quest.signs") && !other.localStorage.getItem("moth.quest.best"), mode);
+  }
+  const denied = () => { throw Error("storage blocked"); };
+  const offline = start(game("", "", { localStorage: { getItem: denied, setItem: denied } }));
+  offline("finishSign(); reset()");
+  assert(offline("quest.signs === 1 && quest.target === 8"), "storage denial keeps session progress");
+  const legacy = game().localStorage;
+  legacy.setItem("moth.bestHops", "6");
+  legacy.setItem("moth.open.dailyHops.2020-01-01.v119", "20");
+  legacy.setItem("moth.bestEver", "500");
+  legacy.setItem("moth.quest.best", "Infinity");
+  legacy.setItem("moth.quest.signs", "-1");
+  const migrated = start(game("", "", { localStorage: legacy }));
+  assert(migrated("quest.best === 20 && quest.target === 32 && !quest.signs"), "import old lights independently of scores");
+}
+
 // Fly into the middle of three stars, then orbit until a tap can take either end.
 function signBoosts() {
   const ctx = game();
@@ -512,6 +584,7 @@ const post = (port, body) =>
   assert.strictEqual(emberChain(false), emberChain(true), "a replay produces the same chain reaction");
   smallHoles();
   signBoosts();
+  starQuests();
   spacing();
   spiralAndDensity();
   frameWork();
