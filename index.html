@@ -13,11 +13,14 @@
       content="width=device-width,initial-scale=1,user-scalable=no"
     />
     <style>
+      :root {
+        --rati-void: #070911;
+      }
       html,
       body {
         margin: 0;
         height: 100%;
-        background: #0b0d1a;
+        background: var(--rati-void);
         overflow: hidden;
         touch-action: none;
         -webkit-user-select: none;
@@ -48,6 +51,18 @@
       aria-label="Moth. Press space or tap to leap to the next light."
     ></canvas>
     <script>
+      // RATi palette tokens, shared with CosyWorld and Signal (see the RATi palette and style guide).
+      // UI chrome, text and state colors use these. Zone skies, ghosts, TIERS and particle bursts keep their own colors.
+      // mint means live, free or active and nothing else. flareLight is the lighter flare for boosts and perfect landings.
+      const RATI = {
+        void: "#070911", night: "#101119", surface: "#181b22", raised: "#252632",
+        edge: "#55505c", line: "#f1e8d51a", ink: "#f1e8d5", muted: "#b9b6bc", faint: "#8e846f",
+        gold: "#dfc38d", focus: "#e8cf97", flare: "#ffd56d", flareLight: "#ffe680",
+        mint: "#80ffd5", ready: "#82ffb4", info: "#82c8ff", warning: "#ffb43c",
+        danger: "#ff8f84", critical: "#ff3c32", hearth: "#f6b96a",
+      };
+      // A token at alpha a (0 to 1), as 8-digit hex.
+      const ratiA = (hex, a) => hex + Math.round(a * 255).toString(16).padStart(2, "0");
       const cv = document.getElementById("c"),
         g = cv.getContext("2d");
       const FONT = 'system-ui,-apple-system,"Segoe UI",sans-serif';
@@ -1089,8 +1104,8 @@
       const shrink = (d) =>
         0.5 + 0.5 * clamp01((d - w.hz) / 130);
       const POWER = {
-        comet: ["COMET", "#3dffa8"],
-        slow: ["SLOW TIME", "#3dffa8"],
+        comet: ["COMET", RATI.mint],
+        slow: ["SLOW TIME", RATI.mint],
       };
       let picks = [];
       // Burned-out stars: a flash, a shock ring, and a gas cloud that spreads and fades. Looks only.
@@ -1506,7 +1521,7 @@
               Object.assign({}, ghostCache.get(key), {
                 name: r.name,
                 me: !!r.me,
-                col: r.me ? "#ffd23f" : GHOST_COLS[ri % GHOST_COLS.length],
+                col: r.me ? RATI.flare : GHOST_COLS[ri % GHOST_COLS.length],
               }),
             );
             return;
@@ -1531,7 +1546,7 @@
             ghosts.push({
               name: r.name,
               me: !!r.me,
-              col: r.me ? "#ffd23f" : GHOST_COLS[ri % GHOST_COLS.length],
+              col: r.me ? RATI.flare : GHOST_COLS[ri % GHOST_COLS.length],
               xy,
               sc,
               score: w.p.pot.score,
@@ -1775,7 +1790,7 @@
           // One deep note per wave. Keep big impacts for a moth thrown off its star.
           const riding = held(n);
           if (riding) {
-            pops.push({ x: n.x, y: n.y, up: n.r + 14, text: "BURNED OUT", t: 0, col: "#ff5c8a" });
+            pops.push({ x: n.x, y: n.y, up: n.r + 14, text: "BURNED OUT", t: 0, col: RATI.danger });
             beep(120, 0.25, "triangle", 0.1);
           }
           if (!novas.length || novas[novas.length - 1].t > 0.12) beep(70, 0.6, "sine", 0.1);
@@ -1873,7 +1888,7 @@
             up: n.r + 52,
             text: c.z.name.toUpperCase() + " RESTARTS",
             t: 0,
-            col: "#ff5c8a",
+            col: RATI.danger,
           });
           beep(180, 0.3, "sawtooth", 0.07);
         }
@@ -1913,7 +1928,7 @@
               up: n.r + 66,
               text: "THE HOLE FALLS BACK",
               t: 0,
-              col: "#ffe14a",
+              col: RATI.flareLight,
             });
             beep(784, 0.4, "triangle", 0.1);
           }
@@ -1927,7 +1942,7 @@
             deep ? n.x : w.p.x,
             deep ? n.y : w.p.y,
             deep ? 40 : perfect ? 22 : 8,
-            perfect ? "#ffe14a" : "#2fe6ff",
+            perfect ? RATI.flareLight : "#2fe6ff",
             perfect ? 260 : 140,
           );
           if (perfect) {
@@ -2086,7 +2101,7 @@
               text: "FREE BOUNCE",
               t: 0,
               life: 1.4,
-              col: "#9dffe0",
+              col: RATI.mint,
             });
           }
           w.p.pot.zoneTop = z;
@@ -2150,8 +2165,8 @@
         w.p.sprung = false;
         if (w.stepN - w.p.flyTap <= SPRING) spring();
         if (!paid) {
-          pops.push({ on: w.p, up: 40, text: "FREE", t: 0, life: 1.2, col: "#9dffe0" });
-          burst(w.p.x, w.p.y, 30, "#9dffe0", 300);
+          pops.push({ on: w.p, up: 40, text: "FREE", t: 0, life: 1.2, col: RATI.mint });
+          burst(w.p.x, w.p.y, 30, RATI.mint, 300);
           beep(660, 0.3, "triangle", 0.12);
           beep(990, 0.35, "sine", 0.08);
           return;
@@ -2163,7 +2178,7 @@
             text: "×" + w.p.signMul + " LOST",
             t: 0,
             life: 1.4,
-            col: "#ff5c8a",
+            col: RATI.danger,
           });
         w.p.signMul = 1;
         // It stays with the moth, which is thrown far.
@@ -2280,8 +2295,8 @@
         w.p.vy *= 1.35;
         // Leave the cue at takeoff so it stays clear of the next tap and sign bonus.
         const at = w.p.boostTo ? { x: w.p.x, y: w.p.y, life: 0.45 } : { on: w.p, life: 1 };
-        pops.push({ ...at, up: 46, text: "BOOST", t: 0, col: "#ffe680" });
-        burst(w.p.x, w.p.y, 16, "#ffe680", 360);
+        pops.push({ ...at, up: 46, text: "BOOST", t: 0, col: RATI.flareLight });
+        burst(w.p.x, w.p.y, 16, RATI.flareLight, 360);
         beep(880, 0.12, "triangle", 0.1);
         beep(1320, 0.18, "sine", 0.06);
       }
@@ -2690,9 +2705,9 @@
         menu.max = Math.max(0, body - win);
         menu.scroll = Math.max(0, Math.min(menu.scroll, menu.max));
         menu.view = menu.big ? [x0, top + head, x1, top + head + win] : null;
-        panel(x0, top, mw, h, 12 * u, "rgba(12,8,24,.92)", "rgba(255,255,255,.08)");
+        panel(x0, top, mw, h, 12 * u, ratiA(RATI.surface, 0.92), RATI.line);
         spaced("0.18em");
-        text("FRIENDS", x0 + pd, top + 17 * u, 10 * u, "#ffe680", 800, "left");
+        text("FRIENDS", x0 + pd, top + 17 * u, 10 * u, RATI.flareLight, 800, "left");
         spaced("0px");
         const live = all.filter((x) => x.name !== WORLD && x.here > 0).length + (here && here.here > 0 ? 1 : 0);
         text(menu.rows ? (menu.big ? "LESS ˄" : live ? live + " live" : "") : "…", x1 - pd, top + 17 * u, 10 * u, menu.big ? "rgba(255,255,255,.7)" : "rgba(255,255,255,.45)", menu.big ? 700 : 600, "right");
@@ -2722,7 +2737,7 @@
             mid = y + rh / 2;
           rule();
           if (on) {
-            g.fillStyle = "rgba(255,210,63,.07)";
+            g.fillStyle = ratiA(RATI.flare, 0.07);
             g.fillRect(x0 + 1, y + 1, mw - 2, rh + oh - 1);
           }
           // The orb: the world's colour, glowing while moths are in it, ringed if you are there.
@@ -2737,7 +2752,7 @@
           g.fill();
           g.restore();
           if (mineRow) {
-            g.strokeStyle = "#ffd23f";
+            g.strokeStyle = RATI.flare;
             g.lineWidth = 1.2 * u;
             g.beginPath();
             g.arc(x0 + pd + 5 * u, mid, 7.5 * u, 0, TAU);
@@ -2748,7 +2763,7 @@
           else {
             const full = n >= SEATS;
             for (let i = 0; i < SEATS; i++) {
-              g.fillStyle = i < n ? (full ? "#ff7d9c" : "#ffd23f") : "rgba(255,255,255,.14)";
+              g.fillStyle = i < n ? (full ? RATI.danger : RATI.flare) : "rgba(255,255,255,.14)";
               g.beginPath();
               g.arc(x1 - pd - 2.5 * u - (SEATS - 1 - i) * 7 * u, mid, 2.4 * u, 0, TAU);
               g.fill();
@@ -2775,7 +2790,7 @@
           g.font = `800 ${11 * u}px ${FONT}`;
           const rw = right ? g.measureText(right).width + 12 * u : 0;
           drawStats(x.stats, tx, y + 14 * u, x1 - pd - rw, u);
-          if (right) text(right, x1 - pd, y + 14 * u, 11 * u, n >= SEATS && !mineRow ? "#ff7d9c" : "#ffd23f", 800, "right");
+          if (right) text(right, x1 - pd, y + 14 * u, 11 * u, n >= SEATS && !mineRow ? RATI.danger : RATI.flare, 800, "right");
           if (mineRow) {
             const can = net.ws && (!net.locked || net.lockMine);
             hit(x0, y, x1 - pd - rw, y + oh, null);
@@ -2808,7 +2823,7 @@
           spaced("0px");
           menu.hits.push([bx, by, bx + bw, by + bh, go]);
         };
-        button(x0 + pd, "NEW ROOM", "#ffd23f", () => enterWorld(newWorldName()));
+        button(x0 + pd, "NEW ROOM", RATI.flare, () => enterWorld(newWorldName()));
         menu.hits.push([x0, top, x1, top + h, null]);
       }
       // A tap on the list: true if the list took it.
@@ -2842,16 +2857,16 @@
           k = Math.min(64 * u, (W - 48) / 3.3, (H * 0.5) / 4.4);
         let y = H * 0.16;
         spaced("0.14em");
-        text("PIN", cx, y, 22 * u, "#ffe680", 800);
+        text("PIN", cx, y, 22 * u, RATI.flareLight, 800);
         spaced("0px");
         y += 26 * u;
         text(pad.name.toUpperCase(), cx, y, 13 * u, "rgba(255,255,255,.7)", 700);
         y += 22 * u;
-        if (pad.msg) text(pad.msg, cx, y, 12 * u, "#ff5c8a", 700);
+        if (pad.msg) text(pad.msg, cx, y, 12 * u, RATI.danger, 700);
         y += 30 * u;
         for (let i = 0; i < 4; i++) {
           const x = cx + (i - 1.5) * 26 * u;
-          g.fillStyle = i < pad.digits.length ? "#ffd23f" : "rgba(255,255,255,.2)";
+          g.fillStyle = i < pad.digits.length ? RATI.flare : "rgba(255,255,255,.2)";
           g.beginPath();
           g.arc(x, y, 6 * u, 0, TAU);
           g.fill();
@@ -2864,7 +2879,7 @@
             yy = y + Math.floor(i / 3) * k * 1.1;
           panel(x, yy, k, k, 10 * u, "rgba(255,255,255,.06)", "rgba(255,255,255,.14)");
           const label = key === "x" ? "✕" : key === "<" ? "⌫" : key;
-          text(label, x + k / 2, yy + k / 2 + 9 * u, 24 * u, key === "x" ? "#ff5c8a" : "#fff", 700);
+          text(label, x + k / 2, yy + k / 2 + 9 * u, 24 * u, key === "x" ? RATI.danger : RATI.ink, 700);
           pad.hits.push([x, yy, x + k, yy + k, key]);
         });
       }
@@ -3030,12 +3045,12 @@
               cx,
               y + k * 22 * u,
               15 * u,
-              m === mine() ? "#ffd23f" : mothCol(i),
+              m === mine() ? RATI.flare : mothCol(i),
               m === mine() ? 800 : 600,
             ),
           );
         if (net.phase !== "open") text("waiting for the round to end", cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, "rgba(255,255,255,.5)", 600);
-        else if (net.agree === false) text("screens differ", cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, "#ff5c8a", 600);
+        else if (net.agree === false) text("screens differ", cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, RATI.danger, 600);
       }
       // The world's name, who is here, the countdown, and every moth's score.
       function drawWorld(u) {
@@ -3044,7 +3059,7 @@
         if (inPublicWorld) {
           const count = net.here;
           const status = !onlineSky() ? "Solo World" : results.scripted ? "Unranked · " + count + " here" : count + " here";
-          text(status, W - left, H - 18 * u, 12 * u, "#b5afcd", 600, "right");
+          text(status, W - left, H - 18 * u, 12 * u, RATI.muted, 600, "right");
           let y = 72 * u;
           for (const [i, m] of w.moths.entries()) {
             if (m === mine() || m.state === "dead" || !net.names[i]) continue;
@@ -3067,7 +3082,7 @@
                 : "");
         if (status) text(status, W - left, H - 18 * u, 11 * u, "rgba(255,255,255,.5)", 600, "right");
         if (net.phase !== "open" && serverNow() < net.t0)
-          text(roman(Math.min(3, Math.ceil((net.t0 - serverNow()) / 1000))), W / 2, H * 0.4, 72 * u, "#ffe680", 800);
+          text(roman(Math.min(3, Math.ceil((net.t0 - serverNow()) / 1000))), W / 2, H * 0.4, 72 * u, RATI.flareLight, 800);
         if (net.r && w.moths.length > 1)
           w.moths.forEach((m, i) =>
             text(
@@ -3075,7 +3090,7 @@
               left,
               70 * u + i * 18 * u,
               14 * u,
-              m.state === "dead" ? "#5a6470" : m === mine() ? "#fff" : mothCol(i),
+              m.state === "dead" ? "#5a6470" : m === mine() ? RATI.ink : mothCol(i),
               800,
               "left",
             ),
@@ -3405,7 +3420,7 @@
                 up: 50,
                 text: c.z.name.toUpperCase() + " LOST",
                 t: 0,
-                col: "#ff5c8a",
+                col: RATI.danger,
               });
             c.lost++;
             for (const m of c.pts) m.con = null;
@@ -3896,7 +3911,7 @@ void main(){
           len = far(dx, dy);
         g.save();
         g.translate(n.x, n.y);
-        g.strokeStyle = "#ffe680";
+        g.strokeStyle = RATI.flareLight;
         g.lineWidth = 2.5;
         g.lineCap = g.lineJoin = "round";
         g.shadowColor = "#ffac20";
@@ -3924,7 +3939,7 @@ void main(){
         g.strokeStyle = "rgba(255,169,32,.26)";
         g.stroke();
         g.lineWidth = 2.5;
-        g.strokeStyle = "#ffe680";
+        g.strokeStyle = RATI.flareLight;
         g.stroke();
         g.restore();
       }
@@ -4031,7 +4046,7 @@ void main(){
             g.stroke();
           }
           if (!h.free) continue;
-          g.strokeStyle = "#9dffe0";
+          g.strokeStyle = RATI.mint;
           g.lineWidth = 2;
           g.beginPath();
           g.arc(h.x, h.y, h.r + 4, 0, TAU);
@@ -4058,7 +4073,7 @@ void main(){
             if (!on && !out) return;
             const a = on ? 0.55 + (RM ? 0 : 0.2 * Math.sin(time * 3 + i)) : freeT;
             g.lineWidth = 3;
-            g.strokeStyle = `rgba(157,255,224,${a})`;
+            g.strokeStyle = ratiA(RATI.mint, a);
             g.beginPath();
             g.arc(0, 0, w.hz + r, 0, TAU);
             g.stroke();
@@ -4122,7 +4137,7 @@ void main(){
           const pk = Math.min(1, n.pulse);
           if (lit && pk > 0.02 && !RM) {
             g.globalAlpha = pk * 0.6;
-            g.strokeStyle = "#ffe680";
+            g.strokeStyle = RATI.flareLight;
             g.lineWidth = 1 + 3 * pk;
             g.beginPath();
             g.arc(n.x, n.y, R + (1 - pk) * (n.r * 0.9 + 22), 0, TAU);
@@ -4151,7 +4166,7 @@ void main(){
           }
           // The heart of the star burns; the ring around it is only its reach, so it stays faint.
           const tube = color || (lit ? "#ffa31a" : n.rev ? mothCol(n.rev - 1) :
-            n.power ? POWER[n.power][1] : n.gold ? "#ffe14a" : n === nextN ? "#8df3ff" : "#00dcff");
+            n.power ? POWER[n.power][1] : n.gold ? RATI.flareLight : n === nextN ? "#8df3ff" : "#00dcff");
           g.strokeStyle = tube;
           if (n.type !== "fade" || lit) {
             g.globalCompositeOperation = "lighter";
@@ -4175,7 +4190,7 @@ void main(){
           g.globalAlpha = reach;
           g.lineWidth = 1.5;
           if (n.gold && !lit) {
-            if (color) g.strokeStyle = "#ffe14a";
+            if (color) g.strokeStyle = RATI.flareLight;
             g.beginPath();
             g.arc(n.x, n.y, n.r + 6 + Math.sin(time * 4) * 2, 0, TAU);
             g.stroke();
@@ -4216,7 +4231,7 @@ void main(){
                 gather = Math.max(gather, wind);
                 br = n.r + 15 - 9 * wind;
               }
-              g.strokeStyle = "#ffe680";
+              g.strokeStyle = RATI.flareLight;
               g.lineWidth = 3;
             }
             for (let q = 0; q < 4; q++) {
@@ -4226,7 +4241,7 @@ void main(){
             }
             g.restore();
           }
-          if (false) text("your best", n.x, n.y - n.r - 18, 12, "#3dffa8", 600);
+          if (false) text("your best", n.x, n.y - n.r - 18, 12, RATI.mint, 600);
           if (n.type === "fade" && !lit) {
             if (n.burn) {
               g.strokeStyle = "#ff9d52";
@@ -4281,7 +4296,7 @@ void main(){
               ? "#fff1c0"
               : w.p.combo >= 2
                 ? "#ff8f1f"
-                : "#ffd23f";
+                : RATI.flare;
           g.globalCompositeOperation = "lighter";
           g.lineCap = "round";
           for (let i = 1; i < trail.length; i++) {
@@ -4465,13 +4480,13 @@ void main(){
           g.globalAlpha = a;
           spaced("0.3em");
           const currentZone = inPublicWorld ? zoneOf(climb()) : w.zone;
-          text("ZONE " + (currentZone + 1), cx, y - 34 * u, 11 * u, "#ffd23f", 700);
+          text("ZONE " + (currentZone + 1), cx, y - 34 * u, 11 * u, RATI.flare, 700);
           spaced("0.2em");
-          text(ZONES[currentZone][0], cx, y, 30 * u, "#fff", 800);
+          text(ZONES[currentZone][0], cx, y, 30 * u, RATI.ink, 800);
           const hw = g.measureText(ZONES[currentZone][0]).width / 2 + 14 * u,
             len = 46 * u * eOut(clamp01((2.6 - banner) * 2));
           spaced("0px");
-          g.strokeStyle = "rgba(255,210,63,.7)";
+          g.strokeStyle = ratiA(RATI.flare, 0.7);
           g.lineWidth = 1;
           g.beginPath();
           g.moveTo(cx - hw, y - 10 * u);
@@ -4492,8 +4507,8 @@ void main(){
               "The hole will wake you";
             text(caption, cx, H * 0.72, 14 * u, "#bffff4", 700);
           }
-          panel(12 * u, 12 * u, 90 * u, 32 * u, 11 * u, "#130e26", "#8cdcff");
-          text("Leave World", 57 * u, 32 * u, 12 * u, "#8cdcff", 700);
+          panel(12 * u, 12 * u, 90 * u, 32 * u, 11 * u, RATI.surface, RATI.info);
+          text("Leave World", 57 * u, 32 * u, 12 * u, RATI.info, 700);
           menu.hits.push([6 * u, 6 * u, 108 * u, 50 * u, () => leaveSky(), "Leave"]);
         }
         if (menuOn()) drawMenu(u);
@@ -4686,7 +4701,7 @@ void main(){
         g.globalAlpha = 1;
         if (best > 0) {
           const y = yOf(best);
-          g.fillStyle = "#3dffa8";
+          g.fillStyle = RATI.ready;
           g.fillRect(x - 9 * u, y - 1, 18 * u, 2);
         }
         text(
@@ -4694,12 +4709,12 @@ void main(){
           x + 6 * u,
           y0 - 10 * u,
           15 * u,
-          past ? "#3dffa8" : "#ffd23f",
+          past ? RATI.ready : RATI.flare,
           800,
           "right",
         );
         if (w.p.state === "play") {
-          g.shadowColor = "#ffe680";
+          g.shadowColor = RATI.flareLight;
           g.shadowBlur = 10;
           g.fillStyle = "#fff";
           g.beginPath();
@@ -5006,7 +5021,7 @@ void main(){
           height = tabs + picker + row * count + foot,
           top = world ? H * 0.52 - height / 2 : Math.min(H * 0.84 - height, H * (added ? 0.62 : 0.5) - height * 0.22),
           bottom = top + height, edge = 16 * u,
-          ink = "#fff6e0", muted = "#b5afcd", gold = "#ffd56d", cyan = "#82efff",
+          ink = RATI.ink, muted = RATI.muted, gold = RATI.flare, cyan = "#82efff",
           accent = world ? cyan : gold, t = scrT;
         const fit = (s, x, y, size, max, col, align = "center", weight = 700) => {
           g.font = weight + " " + size * u + "px " + FONT;
@@ -5148,7 +5163,7 @@ void main(){
           cx,
           top,
           Math.min(84 * u, (84 * u * W * 0.9) / g.measureText(rs).width) * pop,
-          done && newBest ? "#3dffa8" : "#fff",
+          done && newBest ? RATI.ready : RATI.ink,
           800,
         );
         let y = top + 34 * u;
@@ -5165,12 +5180,12 @@ void main(){
             "rgba(255,255,255,.14)",
           );
           if (k > 0.03)
-            panel(cx - bw / 2, y - 10 * u, bw * k, 6 * u, 3 * u, "#ffd23f");
-          text(roman(best), cx + bw / 2, y + 14 * u, 13 * u, "#ffd23f", 700, "right");
+            panel(cx - bw / 2, y - 10 * u, bw * k, 6 * u, 3 * u, RATI.flare);
+          text(roman(best), cx + bw / 2, y + 14 * u, 13 * u, RATI.flare, 700, "right");
         }
         if (boardMsg) {
           y += 36 * u;
-          text(boardMsg, cx, y, 13 * u, "#3dffa8", 600);
+          text(boardMsg, cx, y, 13 * u, RATI.warning, 600);
         }
         g.globalAlpha = 1;
         drawPlaces(cx, y + 40 * u, u);
@@ -5178,7 +5193,7 @@ void main(){
           g.globalAlpha =
             (RM ? 0.85 : 0.6 + 0.3 * Math.sin(time * 5)) * seg(t, 0.45, 0.3);
           spaced("0.14em");
-          text("TAP TO LEAP", cx, H * 0.95, 15 * u, "#ffe680", 700);
+          text("TAP TO LEAP", cx, H * 0.95, 15 * u, RATI.flareLight, 700);
           spaced("0px");
           g.globalAlpha = 1;
         }
