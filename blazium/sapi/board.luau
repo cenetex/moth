@@ -3,7 +3,7 @@ return {
     auth = "anonymous",
     methods = { "GET", "POST" },
     uses = { "http" },
-    http = { allow = { "moth-lanterns.fly.dev" } },
+    http = { allow = { "moth.ratimics.com" } },
     rate = { per_ip = 12, window = 60 },
     handler = function(req)
         -- A private lookup restores the player's own rank. Older packs use the public GET.
@@ -15,7 +15,7 @@ return {
             end
             local r = api.http({
                 method = "POST",
-                url = "https://moth-lanterns.fly.dev/api/board",
+                url = "https://moth.ratimics.com/api/board",
                 headers = { ["Content-Type"] = "application/json" },
                 body = req.raw,
             })
@@ -32,7 +32,7 @@ return {
         end
         local r = api.http({
             method = "GET",
-            url = "https://moth-lanterns.fly.dev/api/board?day=" .. day .. "&v=" .. v,
+            url = "https://moth.ratimics.com/api/board?day=" .. day .. "&v=" .. v,
         })
         if not r.ok then
             return { status = 503, body = { error = "board unavailable" } }

@@ -886,10 +886,41 @@ const post = (port, body) =>
       "only the five best personal flights and current rivals stay cached");
   }
 
-  // Run the actual packed page. A stalled board must not block Scripted admission.
+  // Run the actual packed Blazium page against the custom Fly host for scores and live Worlds.
   {
-    const page = packedPage(), calls = [];
-    const host = page.match(/name="moth:board" content="([^"]+)"/)[1];
+    const page = packedPage(), calls = [], sockets = [];
+    const api = page.match(/name="moth:api" content="([^"]+)"/)?.[1];
+    assert.strictEqual(api, "https://moth.ratimics.com/api");
+    class MockSocket {
+      constructor(url) { this.url = String(url); this.readyState = 1; sockets.push(this); }
+      send() {}
+      close() { this.readyState = 3; }
+    }
+    async function fetch(url) {
+      calls.push(url);
+      if (url === api + "/board") return { json: async () => ({ day, top: [] }) };
+      if (url === api + "/seat")
+        return { ok: true, json: async () => ({ name: "sky-001", worlds: [{ name: "sky-001", here: 0 }], top: [], rank: 0, capacity: 8 }) };
+      throw new Error("unexpected url: " + url);
+    }
+    const c = game("", api, { fetch, WebSocket: MockSocket }, "", page);
+    const run = (src) => vm.runInContext(src, c);
+    await new Promise(setImmediate);
+    run('w.p.state = "dead"; w.p.deadT = 1; selectBoard(true)');
+    await new Promise(setImmediate);
+    run("playResults()");
+    assert.deepStrictEqual(calls, [api + "/board", api + "/seat"]);
+    assert.strictEqual(sockets.length, 1);
+    assert(sockets[0].url.startsWith("wss://moth.ratimics.com/api/world?"), "opens live World socket on custom host");
+  }
+
+  // A stalled board must not block Scripted admission when live.js is active.
+  {
+    const host = "https://sapi.blazium.online/v1/8e4a77a7-0bad-4fef-934c-633a855d296d";
+    const live = fs.readFileSync(path.join(__dirname, "blazium/live.js"), "utf8");
+    const page = html.replace('name="moth:api" content=""', `name="moth:board" content="${host}"`)
+      .replace("<script>", () => "<script>\n" + live);
+    const calls = [];
     const uid = host.split("/").pop();
     const Blazium = {
       getInitDataJson: () => JSON.stringify({ game: { uid } }),

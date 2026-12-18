@@ -1,4 +1,5 @@
-// Standings use the Scripted API. Signed-in live games use Scripted lobbies.
+// Blazium verifies moth.ratimics.com as an outbound host for the web pack,
+// so the browser player shares live Worlds and verified boards with Fly and itch.io.
 const fs = require("fs"),
   path = require("path");
 const root = path.join(__dirname, ".."),
@@ -8,11 +9,7 @@ function packedPage() {
   const page = fs.readFileSync(path.join(root, "index.html"), "utf8");
   const meta = 'name="moth:api" content=""';
   if (page.split(meta).length !== 2) throw new Error("expected once: " + meta);
-  const board = "https://sapi.blazium.online/v1/8e4a77a7-0bad-4fef-934c-633a855d296d";
-  const live = fs.readFileSync(path.join(__dirname, "live.js"), "utf8");
-  if (page.split("<script>").length !== 2) throw new Error("expected a single game script");
-  return page.replace(meta, `name="moth:board" content="${board}"`)
-    .replace("<script>", () => "<script>\n" + live);
+  return page.replace(meta, 'name="moth:api" content="https://moth.ratimics.com/api"');
 }
 
 if (require.main === module) {
