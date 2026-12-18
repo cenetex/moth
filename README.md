@@ -18,6 +18,7 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 - Each small black hole offers one free bounce shared by everyone. Its mint ring goes dark when used.
 - Watch an ember’s fuse. When it runs out or the big hole swallows the ember, the blast throws off riders and can ignite nearby embers.
 - Music starts in zone 2. Press **M** to toggle it.
+- Moth supports English and Spanish, detected from your browser language (or `?lang=en` / `?lang=es`). Off the sky, tap **EN · ES** in the top-right corner to switch.
 
 ![A flight in Moth](docs/play.jpg)
 
@@ -93,4 +94,4 @@ The server reads both simulation versions from `index.html`. Change `SIM` for so
 
 ## Licence
 
-The code uses the [MIT licence](LICENSE). The [songs](songs/README.md) were made with Suno and are covered by [Suno’s terms](https://suno.com/terms).
+The code uses the [MIT licence](LICENSE). The [songs](songs/README.md) were made with Suno and are covered by [Suno’s terms](https://suno.com/terms); adaptations of Moth are welcome to use them with attribution.

@@ -67,37 +67,70 @@ function questStars(reduced) {
   const run = src => vm.runInContext(src, ctx);
   run(`
     const shapes = [], labels = [], noop = () => {};
-    let points = 0;
+    let points = 0, moths = 0, startX = 0;
     Object.assign(g, {
       save: noop, restore: noop, translate: noop, scale: noop, fillRect: noop,
       createRadialGradient: () => ({ addColorStop: noop }), measureText: s => ({ width: s.length * 7 }),
       fillText: s => labels.push(String(s)), beginPath: () => points = 0,
-      moveTo: () => points++, lineTo: () => points++, closePath: noop, fill: noop,
-      stroke: () => shapes.push({ points, color: g.strokeStyle, lit: g.fillStyle === g.strokeStyle }),
+      moveTo: (x) => { if (!points) startX = x; points++; }, lineTo: () => points++, closePath: noop, fill: noop,
+      stroke: () => shapes.push({
+        x: startX,
+        points,
+        color: g.strokeStyle,
+        lit: points === 8 ? g.fillStyle === g.strokeStyle : g.shadowBlur > 0,
+      }),
     });
-    drawMoth = drawZodiac = noop;
-    const clearRow = () => { shapes.length = labels.length = 0; };
+    drawMoth = () => moths++;
+    drawZodiac = noop;
+    const clearRow = () => { shapes.length = labels.length = 0; moths = 0; };
     const paint = t => { clearRow(); scrT = t; drawQuest(1); };
     paint(0);
   `);
-  assert(run('!labels.length && shapes.length === 4 && shapes.every(s => s.points === 8 && s.color === questColors.plain && !s.lit)'),
-    "the first goal shows only four hollow blue stars");
+  assert(run('!labels.length && shapes.length === 1 && shapes[0].points === 8 && shapes[0].color === questColors.plain && !shapes[0].lit && Math.abs(shapes[0].x - W / 2) < 1'),
+    "the first goal shows one hollow blue star centered at the top");
   run(`
-    quest.done = 1;
-    quest.last = { slots: quest.slots, lit: quest.slots.slice(), time: 1 };
-    quest.slots = ["plain", "plain", "fade"];
-    quest.lit = ["plain", "", ""];
+    quest.done = 9;
+    quest.last = { slots: ["plain"], needs: [1], lit: ["plain"], time: 1 };
+    quest.slots = ["fade", "plain"];
+    quest.needs = [1, 4];
+    quest.lit = ["fade", ""];
+    quest.streak = 2;
+    quest.streakKind = "plain";
     paint(1.1);
   `);
-  assert(run("!labels.length && shapes.length === 4 && shapes.every(s => s.lit && s.color === questColors.plain)"),
+  assert(run('!labels.length && shapes.length === 1 && shapes[0].points === 8 && shapes[0].lit && shapes[0].color === questColors.plain'),
     "completed stars stay filled without a banner");
   run("paint(2.5)");
-  assert(run("!labels.length && shapes.length === 3 && shapes.every((s, i) => s.color === questColors[quest.slots[i]] && !!s.lit === !!quest.lit[i])"),
-    "the next goal shows colored outlines and one whole filled star");
+  assert(run(`
+    (() => {
+      const lines = shapes.filter(s => s.points === 2);
+      const stars = shapes.filter(s => s.points === 8);
+      return !labels.length && stars.length === 5 && lines.length === 3 &&
+        lines.filter(l => l.lit && l.color === questColors.plain).length === 1 &&
+        lines.filter(l => !l.lit && l.color === questColors.plain).length === 2 &&
+        stars[0].color === questColors.fade && stars[0].lit &&
+        stars.slice(1, 3).every(s => s.color === questColors.plain && s.lit) &&
+        stars.slice(3).every(s => s.color === questColors.plain && !s.lit);
+    })()
+  `), "mixed dot/dash levels draw linked stars with live streak lighting");
   run("clearRow(); drawTitle(W / 2, 1)");
-  assert(run('labels.join() === "TAP TO LEAP" && shapes.length === 3'), "the title keeps the stars and a single tap prompt");
+  assert(run(`
+    (() => {
+      const lines = shapes.filter(s => s.points === 2);
+      const stars = shapes.filter(s => s.points === 8);
+      return labels.join() === "TAP TO LEAP" && stars.length === 5 && lines.length === 3 &&
+        lines.every(l => !l.lit) && stars[0].lit && stars.slice(1).every(s => !s.lit);
+    })()
+  `), "the title keeps the linked stars without in-flight streak fill");
   run("w.startStep = 0; clearRow(); drawRankings(W / 2)");
-  assert(run('shapes.length === 3 && labels.includes("2") && !labels.some(s => /quest|level|light .*star/i.test(s))'), "results show the level number without quest prose");
+  assert(run(`
+    (() => {
+      const lines = shapes.filter(s => s.points === 2);
+      const stars = shapes.filter(s => s.points === 8);
+      return stars.length === 5 && lines.length === 3 && lines.every(l => !l.lit) &&
+        moths === 1 && !labels.includes("10") && !labels.some(s => /quest|level|light .*star/i.test(s));
+    })()
+  `), "results show the moth and binary level pattern without a decimal level number or quest prose");
 }
 
 function foundSigns() {
@@ -357,62 +390,119 @@ function directQuests() {
     };
     hit(7); hit(-7); hit(16, true);
   `);
-  assert(run("!quest.lit.some(Boolean) && quest.best === 3 && w.p.pot.score > 0"),
+  assert(run("!quest.lit.some(Boolean) && !quest.done && !quest.streak && quest.best === 3 && w.p.pot.score > 0"),
     "grazes and off-center comet brushes score without filling a target");
-  run("hit(-6.9); hit(6.9); hit(0, true); hit(12)");
-  assert(run("quest.lit.filter(Boolean).length === 3 && !quest.done"));
-  const again = game("", "", { localStorage: ctx.localStorage });
-  assert(vm.runInContext("quest.lit.filter(Boolean).length === 3 && !quest.done", again));
   run("hit(0)");
-  assert(run("quest.done === 1 && quest.earned === 1 && !quest.lit.some(Boolean)"));
+  assert(run('quest.done === 1 && quest.earned === 1 && quest.needs.join() === "2" && !quest.lit.some(Boolean) && !quest.streak'));
+  run("hit(0)");
+  assert(run('quest.done === 1 && quest.streak === 1 && quest.streakKind === "plain" && !quest.lit.some(Boolean)'),
+    "one direct hit starts the dash streak without finishing level 2");
+  run("hit(7)");
+  assert(run("!quest.streak && !quest.streakKind && quest.done === 1"), "an off-center graze breaks the streak");
+  run("hit(0)");
+  const again = game("", "", { localStorage: ctx.localStorage });
+  assert(vm.runInContext("quest.done === 1 && !quest.streak && !quest.lit.some(Boolean)", again),
+    "reloading does not carry an unfinished streak across sessions");
+  run("hit(0, true)");
+  assert(run('quest.done === 2 && quest.earned === 2 && quest.needs.join() === "1,1"'),
+    "two consecutive direct hits including a centered comet brush complete level 2");
   run(`
-    quest.slots = ["plain", "plain", "fade"];
-    quest.lit = ["plain", "plain", ""];
-    hit(8, false, "fade"); hit(0);
+    quest.done = 4;
+    quest.slots = ["plain", "fade"];
+    quest.needs = [2, 1];
+    quest.lit = ["", ""];
+    quest.streak = 0;
+    quest.streakKind = "";
+    hit(0);
+    hit(8, false, "fade");
   `);
-  assert(run("quest.done === 1"), "the last star needs both a direct hit and the right type");
+  assert(run('quest.done === 4 && !quest.streak && !quest.lit.some(Boolean)'),
+    "an off-center special star breaks the streak without lighting its dot");
   run('hit(-3, false, "fade")');
-  assert(run("quest.done === 2 && quest.earned === 2"));
+  assert(run('quest.done === 4 && quest.lit.join() === ",fade" && !quest.streak'));
+  const mid = game("", "", { localStorage: ctx.localStorage });
+  assert(vm.runInContext('quest.done === 4 && quest.lit.join() === ",fade"', mid),
+    "completed dot group persists across reload");
+  run("hit(0); hit(0)");
+  assert(run('quest.done === 5 && quest.earned === 3 && quest.needs.join() === "4"'));
 }
 
 function starTypes() {
   const ctx = game(), run = src => vm.runInContext(src, ctx);
+  const expected = {
+    1: [".", [1]],
+    2: ["-", [2]],
+    3: ["..", [1, 1]],
+    4: [".-", [1, 2]],
+    5: ["-.", [2, 1]],
+    6: ["--", [4]],
+    7: ["...", [1, 1, 1]],
+    8: ["..-", [1, 1, 2]],
+    14: ["---", [8]],
+    30: ["----", [16]],
+    62: ["-----", [32]],
+    100: ["-..-.-", [2, 1, 1, 2, 1, 2]],
+  };
+  for (const [lv, [pat, needs]] of Object.entries(expected)) {
+    assert.strictEqual(run(`levelPattern(${lv})`), pat, `level ${lv} pattern`);
+    assert.strictEqual(run(`levelNeeds(${lv}).join()`), needs.join(), `level ${lv} needs`);
+  }
+  const seenPatterns = new Set();
+  for (let lv = 1; lv <= 100; lv++) {
+    const pat = run(`levelPattern(${lv})`);
+    const needs = JSON.parse(run(`JSON.stringify(levelNeeds(${lv}))`));
+    assert(/^[.-]+$/.test(pat) && !seenPatterns.has(pat), `unique bijective binary pattern for level ${lv}`);
+    seenPatterns.add(pat);
+    assert(needs.every(n => n >= 1 && (n & (n - 1)) === 0), `power-of-two needs for level ${lv}`);
+  }
   run(`
     w.p.state = "play";
     const light = type => land(mkNode(0, -600, 20, { type }), true, 0, 1, 0);
-    const saved = () => JSON.stringify([quest.done, quest.slots, quest.lit]);
+    const saved = () => JSON.stringify([quest.done, quest.slots, quest.needs, quest.lit]);
     let rng = 42;
     Math.random = () => (rng = (rng * 1664525 + 1013904223) >>> 0) / 4294967296;
     const sky = w.ra;
     scrT = 3;
-    for (let i = 0; i < 4; i++) light("plain");
+    light("plain");
   `);
-  assert(run('quest.done === 1 && quest.earned === 1 && quest.last.time === 3 && quest.last.lit.join() === "plain,plain,plain,plain"'));
-  assert(run('quest.slots.every(k => k === "plain") && !quest.lit.some(Boolean)'),
+  assert(run('quest.done === 1 && quest.earned === 1 && quest.last.time === 3 && quest.last.lit.join() === "plain"'));
+  assert(run('quest.slots.every(k => k === "plain") && quest.needs.join() === "2" && !quest.lit.some(Boolean)'),
     "the next quest is playable immediately and skips undiscovered kinds");
   run(`
-    quest.slots = ["plain", "plain", "twin", "twin"];
-    quest.lit = ["", "", "", ""];
-    light("twin"); light("drift"); light("plain"); light("pulsar");
+    quest.done = 11;
+    quest.slots = ["plain", "twin", "plain"];
+    quest.needs = [2, 1, 2];
+    quest.lit = ["", "", ""];
+    quest.streak = 0;
+    quest.streakKind = "";
+    light("plain"); light("twin"); light("drift"); light("plain"); light("plain");
   `);
-  assert.strictEqual(run("quest.lit.join()"), "plain,,twin,",
-    "matching colors fill in either order and unrelated catches leave the goal alone");
-  assert(run('quest.last.lit.join() === "plain,plain,plain,plain"'), "the completed row stays intact while the next fills");
-  const reload = () => vm.runInContext("JSON.stringify([quest.done, quest.slots, quest.lit])", game("", "", { localStorage: ctx.localStorage }));
-  assert.strictEqual(reload(), run("saved()"), "reloading keeps the exact goal and partially filled stars");
-  run('light("plain"); light("twin")');
-  assert(run("quest.done === 2 && quest.earned === 2 && quest.last.slots[3] === 'twin' && quest.last.lit[3] === 'twin'"));
-  for (let i = 0; i < 24; i++) {
+  assert.strictEqual(run("quest.lit.join()"), "plain,twin,",
+    "matching colors fill in either order and unrelated catches break a streak without filling");
+  assert(run('quest.last.lit.join() === "plain"'), "the completed row stays intact while the next fills");
+  const reload = () => vm.runInContext("JSON.stringify([quest.done, quest.slots, quest.needs, quest.lit])", game("", "", { localStorage: ctx.localStorage }));
+  assert.strictEqual(reload(), run("saved()"), "reloading keeps the exact goal and partially filled groups");
+  run('light("plain"); light("plain")');
+  assert(run("quest.done === 12 && quest.earned === 2 && quest.last.slots[1] === 'twin' && quest.last.lit[1] === 'twin'"));
+  for (let i = 0; i < 35; i++) {
     assert(run(`
-      quest.slots.length >= 3 && quest.slots.length <= 7 && new Set(quest.slots).size === 2 &&
-      quest.slots.every(k => ["plain","drift","twin","pulsar"].includes(k)) &&
-      quest.slots.filter(k => specialKinds.includes(k)).length <= 2 &&
-      quest.slots.includes("plain") &&
-      quest.slots.length !== quest.last.slots.length && quest.lit.length === quest.slots.length && !quest.lit.some(Boolean)
-    `), "each new goal mixes two known kinds and changes length");
-    run('quest.slots.slice().forEach(light)');
+      (() => {
+        const expectedNeeds = levelNeeds(quest.done + 1);
+        const specials = quest.slots.filter(k => specialKinds.includes(k));
+        const eligible = quest.needs.filter(n => n === 1 || (n === 2 && quest.done + 1 > 4)).length;
+        return quest.needs.join() === expectedNeeds.join() &&
+          quest.slots.length === quest.needs.length &&
+          quest.lit.length === quest.slots.length && !quest.lit.some(Boolean) &&
+          quest.slots.every((k, j) => ["plain","drift","twin","pulsar"].includes(k) && (quest.needs[j] < 4 || k === "plain")) &&
+          (quest.needs.length > 1 || specials.length === 0) &&
+          quest.slots.includes("plain") &&
+          new Set(specials).size <= 1 && specials.length <= 2 &&
+          (quest.needs.length <= 1 || !eligible || specials.length >= 1);
+      })()
+    `), "each new binary level preserves needs, keeps long streaks plain, and mixes known kinds");
+    run('quest.slots.map((k, j) => [k, quest.needs[j]]).sort((a, b) => a[1] - b[1]).forEach(([k, n]) => { for (let c = 0; c < n; c++) light(k); })');
   }
-  assert(run("quest.done === 26 && quest.earned === 26 && w.ra === sky"), "random quests never consume daily sky randomness");
+  assert(run("quest.done === 47 && quest.earned === 37 && w.ra === sky"), "random quests never consume daily sky randomness");
   assert.strictEqual(reload(), run("saved()"), "the full level and new goal survive reload before death");
 }
 
@@ -433,28 +523,32 @@ function starQuests() {
     return run;
   };
   const ctx = game(), run = start(ctx);
-  assert(run('!quest.done && quest.slots.join() === "plain,plain,plain,plain" && !quest.lit.some(Boolean)'));
+  assert(run('!quest.done && quest.slots.join() === "plain" && quest.needs.join() === "1" && !quest.lit.some(Boolean)'));
   assert(run("!quest.best && !quest.signs && !w.p.hops"), "the starting star is free");
   run("[0,0,2,1,0].forEach(touch)");
   assert(run("w.sign.lit === 3 && w.p.hops === 3 && quest.best === 3 && !quest.done && !quest.signs && !quest.lit.some(Boolean)"),
     "revisiting or relighting a star after a restart gives no extra credit");
+  run("plains(2); reset(); beginSigns()");
+  assert(run("!w.p.hops && quest.done === 1 && !quest.streak && !quest.lit.some(Boolean)"),
+    "an unfinished dash streak resets on the next flight");
   run("plains(3); reset(); beginSigns()");
-  assert(run("!w.p.hops && quest.lit.filter(Boolean).length === 3"), "a near miss carries three lights to the next flight");
+  assert(run("!w.p.hops && quest.done === 2 && quest.lit.filter(Boolean).length === 1"),
+    "a completed group carries across flights while an unfinished streak resets");
   run("best = 9999; plains(1); finishSign()");
-  assert(run("quest.best === 6 && quest.done >= 1 && quest.earned === quest.done && quest.signs === 1 && quest.added === 1"));
+  assert(run("quest.best === 5 && quest.done >= 3 && quest.earned >= 1 && quest.signs === 1 && quest.added === 1"));
   const reload = () => start(game("", "", { localStorage: ctx.localStorage }));
-  assert(reload()("quest.done >= 1 && !quest.earned && !quest.last && quest.signs === 1 && !quest.added"),
-    "the fourth star and Aries survive closing the page before death");
+  assert(reload()("quest.done >= 3 && !quest.earned && !quest.last && quest.signs === 1 && !quest.added"),
+    "the earned levels and Aries survive closing the page before death");
   run(`
     bounceOff(0, -1, 100);
-    for (let i = 0; i < 5; i++) brush(mkNode(0, -600, 20), 0, 1, 0);
+    for (let i = 0; i < 4; i++) brush(mkNode(0, -600, 20), 0, 1, 0);
     die("test");
   `);
-  assert(run("best === 9999 && quest.best === 10 && quest.done >= 1 && w.p.hops === 10"),
+  assert(run("best === 9999 && quest.best === 9 && quest.done >= 4 && w.p.hops === 9"),
     "a bounce keeps progress, comet lights count and a lower score can earn a level");
   const again = reload();
   again('DAY = "2030-01-01"; loadBest(); reset(); beginSigns(); finishSign()');
-  assert(again("quest.best === 10 && quest.done >= 1 && quest.signs === 1 && !quest.added"),
+  assert(again("quest.best === 9 && quest.done >= 4 && quest.signs === 1 && !quest.added"),
     "a new sky keeps the next goal and repeating Aries grants nothing new");
   again("for (let i = 1; i < 12; i++) { addSign(); finishSign(); }");
   assert(again("quest.signs === 4095 && quest.added === 4094"), "each of the other eleven signs lights once");
@@ -474,8 +568,8 @@ function starQuests() {
   }
   const denied = () => { throw Error("storage blocked"); };
   const offline = start(game("", "", { localStorage: { getItem: denied, setItem: denied } }));
-  offline("finishSign(); plains(4); reset()");
-  assert(offline("quest.signs === 1 && quest.done === 1 && !quest.earned"), "storage denial keeps session progress");
+  offline("finishSign(); plains(3); reset()");
+  assert(offline("quest.signs === 1 && quest.done === 2 && !quest.earned"), "storage denial keeps session progress");
   const legacy = game().localStorage;
   legacy.setItem("moth.bestHops", "6");
   legacy.setItem("moth.open.dailyHops.2020-01-01.v119", "20");
@@ -488,9 +582,9 @@ function starQuests() {
   assert(migrated("quest.best === 20 && !quest.done && !quest.signs && !quest.lit.some(Boolean)"), "legacy light records give no unearned levels");
   legacy.setItem("moth.quest.level", '{"done":3,"slots":["any","any","sign"],"lit":["drift","",""]}');
   const carry = start(game("", "", { localStorage: legacy }));
-  assert(carry('quest.done === 3 && quest.slots.join() === "drift,plain,sign" && quest.lit.join() === "drift,,"'),
-    "old wildcards keep caught colors and empty ones become blue");
-  carry("plains(1); touch(0)");
+  assert(carry('quest.done === 3 && quest.needs.join() === "1,2" && !quest.slots.includes("any") && !quest.lit.some(Boolean)'),
+    "valid legacy levels migrate to the matching binary level without wildcards");
+  carry("plains(2); touch(0)");
   assert(carry("quest.done === 4 && !quest.slots.includes('any')"), "migrated goals can still level up");
 }
 
@@ -1125,6 +1219,117 @@ const post = (port, body) =>
     assert(run('!menuOn() && !menu.hits.length && !pad'), "room controls cannot intercept the next global tap");
   }
 
+  // Localization: browser/query detection, live toggle, canvas labels, ASCII room names, and Spanish song fallback.
+  {
+    const mkCanvas = (ink) => {
+      const attrs = {};
+      const pen = new Proxy(function () {}, {
+        get: (_, key) => {
+          if (key === "measureText") return (s) => ({ width: String(s).length * 7 });
+          if (key === "fillText") return (s) => ink.push(String(s));
+          return pen;
+        },
+        apply: () => pen, set: () => true,
+      });
+      return {
+        attrs,
+        canvas: {
+          getContext: (k) => (/webgl/.test(k) ? null : pen),
+          addEventListener() {},
+          focus() {},
+          setAttribute: (k, v) => { attrs[k] = v; },
+        },
+      };
+    };
+
+    assert.strictEqual(vm.runInContext("lang", game()), "en", "headless default language is English");
+
+    const inkEs = [];
+    const { attrs: esAttrs, canvas: esCanvas } = mkCanvas(inkEs);
+    const docEs = { documentElement: { lang: "en" }, getElementById: () => esCanvas, querySelector: () => ({ content: "" }) };
+    const host = "https://sapi.blazium.online/v1/test";
+    const moths = { rank: 8, total: 9, best: 24, top: Array.from({ length: 5 }, (_, i) => ({ name: "Pilot " + i, score: 50 - i })) };
+    const seat = { name: "sky-006", rank: 6, level: 12, capacity: 8,
+      worlds: [{ name: "sky-006", here: 1 }], top: [{ name: "Moth 0", score: 60 }], moths };
+    const esDoc = { documentElement: { lang: "en" }, getElementById: () => esCanvas, querySelector: (q) => /moth:board/.test(q) ? { content: host } : null };
+    const esGame = game("", "", {
+      navigator: { language: "es-ES" },
+      document: esDoc,
+      fetch: async (url) => {
+        if (url === host + "/board") return { json: async () => ({ day, top: [], moths }) };
+        return { ok: true, status: 200, json: async () => seat };
+      },
+    });
+    const runEs = (src) => vm.runInContext(src, esGame);
+    assert.strictEqual(runEs("lang"), "es", "Spanish browser language is auto-detected");
+    assert.strictEqual(esDoc.documentElement.lang, "es");
+    assert(esAttrs["aria-label"].includes("Pulsa espacio"));
+    assert.strictEqual(runEs('signName({ name: "Taurus" }) + "," + signName({ name: "Scorpius" })'), "Tauro,Escorpio");
+    assert.match(runEs("newWorldName()"), /^[a-z]+-[1-9][0-9]$/, "world names stay ASCII in Spanish");
+
+    runEs("scrT = 2; drawTitle(W / 2, 1)");
+    assert(inkEs.includes("TOCA PARA SALTAR"));
+    await new Promise(setImmediate);
+    runEs('die("test"); w.p.deadT = 1; scrT = 2');
+    inkEs.length = 0;
+    runEs("menu.hits = []; drawRankings(W / 2)");
+    assert(inkEs.includes("MUNDOS") && inkEs.includes("RÉCORD GLOBAL  L"));
+    runEs('(([x,y,r,b]) => menuAt((x+r)/2,(y+b)/2))(menu.hits.find(h => h[5] === "Worlds"))');
+    await new Promise(setImmediate);
+    inkEs.length = 0;
+    runEs("scrT = 2; menu.hits = []; drawRankings(W / 2)");
+    assert(inkEs.some((s) => s.includes("Tú #6")));
+    runEs('inPublicWorld = true; WORLD = "sky-006"; draw()');
+    assert(inkEs.includes("Salir del Mundo"));
+    runEs('inPublicWorld = false; results.worlds = false; WORLD = ""; boardMsg = "Flight not verified"; scrT = 2; drawRankings(W / 2)');
+    assert(inkEs.includes("Vuelo no verificado"));
+    assert.strictEqual(runEs("boardMsg"), "Flight not verified", "canonical error state stays intact");
+
+    runEs("toggleLang()");
+    assert.strictEqual(runEs("lang"), "en");
+    assert.strictEqual(esDoc.documentElement.lang, "en");
+    assert.strictEqual(esGame.localStorage.getItem("moth.lang"), "en");
+    inkEs.length = 0;
+    runEs("scrT = 2; drawRankings(W / 2)");
+    assert(inkEs.includes("Flight not verified"));
+
+    assert.strictEqual(vm.runInContext("lang", game("?lang=es", "", { navigator: { language: "en-US" } })), "es", "?lang=es overrides English");
+    assert.strictEqual(vm.runInContext("lang", game("?lang=en", "", { navigator: { language: "es-MX" } })), "en", "?lang=en overrides Spanish");
+
+    // Spanish theme song random selection and fallback when a Spanish file is missing.
+    const audioFor = (search, rand = 0) => {
+      const created = [];
+      class FakeAudio {
+        constructor() { this.paused = true; created.push(this); }
+        play() { this.paused = false; return Promise.resolve(); }
+        pause() { this.paused = true; }
+      }
+      class FakeAC {
+        constructor() { this.currentTime = 0; this.state = "running"; this.destination = {}; }
+        createGain() { return { gain: { cancelScheduledValues() {}, setValueAtTime() {}, setTargetAtTime() {} }, connect() { return this; } }; }
+        createMediaElementSource() { return { connect() { return this; } }; }
+        resume() { return Promise.resolve(); }
+      }
+      const c = game(search, "", {
+        Audio: FakeAudio,
+        AudioContext: FakeAC,
+        Math: Object.assign(Object.create(Math), { random: () => rand }),
+        document: { ...docEs, hidden: false },
+      });
+      vm.runInContext('sound(); w.p.pot.zoneTop = 1; music(true)', c);
+      return { c, el: created[0] };
+    };
+    const esAudio1 = audioFor("?lang=es", 0);
+    assert.strictEqual(esAudio1.el.src, "songs/5-es-1.m4a");
+    const esAudio2 = audioFor("?lang=es", 0.9);
+    assert.strictEqual(esAudio2.el.src, "songs/5-es-2.m4a");
+    esAudio1.el.onerror();
+    assert.strictEqual(esAudio1.el.src, "songs/5.m4a");
+    assert.strictEqual(vm.runInContext("esSongMissing", esAudio1.c), true);
+    const enAudio = audioFor("?lang=en", 0);
+    assert.strictEqual(enAudio.el.src, "songs/5.m4a");
+  }
+
   await new Promise((r) => server.listen(0, r));
   const port = server.address().port;
 
@@ -1331,6 +1536,14 @@ const post = (port, body) =>
   const end = await song("bytes=-100");
   assert.strictEqual((await end.arrayBuffer()).byteLength, 100);
   assert.strictEqual((await song(`bytes=${size}-`)).status, 416);
+  for (const name of ["5-es-1", "5-es-2"]) {
+    const r = await fetch(`http://127.0.0.1:${port}/songs/${name}.m4a`);
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.headers.get("content-type"), "audio/mp4");
+  }
+  const esRange = await fetch(`http://127.0.0.1:${port}/songs/5-es-1.m4a`, { headers: { range: "bytes=0-1" } });
+  assert.strictEqual(esRange.status, 206);
+  assert.strictEqual((await esRange.arrayBuffer()).byteLength, 2);
 
   server.close();
   console.log("ok", {
