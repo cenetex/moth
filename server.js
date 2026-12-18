@@ -255,9 +255,14 @@ function send(res, code, body, type = "application/json") {
 
 // Safari only plays a song it can ask for in parts.
 function sendSong(req, res, n) {
-  const file = path.join(__dirname, "songs", n + ".m4a"),
-    size = fs.statSync(file).size,
-    m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || ""),
+  const file = path.join(__dirname, "songs", n + ".m4a");
+  let size;
+  try {
+    size = fs.statSync(file).size;
+  } catch (e) {
+    return send(res, 404, { error: "not found" });
+  }
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || ""),
     part = m && (m[1] || m[2]);
   let a = 0,
     b = size - 1;
@@ -373,7 +378,7 @@ const server = http.createServer((req, res) => {
       "text/html; charset=utf-8",
     );
   }
-  const song = /^\/songs\/([1-5])\.m4a$/.exec(url.pathname);
+  const song = /^\/songs\/([1-5]|5-es-[12])\.m4a$/.exec(url.pathname);
   if (req.method === "GET" && song) return sendSong(req, res, song[1]);
   if (req.method === "GET" && url.pathname === "/api/board") {
     const day = url.searchParams.get("day");
