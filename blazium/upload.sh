@@ -12,7 +12,7 @@ if [ -z "$BLAZIUM_ACCESS_TOKEN" ] || [ -z "$BLAZIUM_SECRET_KEY" ]; then
   exit 1
 fi
 export BLAZIUM_ACCESS_TOKEN BLAZIUM_SECRET_KEY
-c() { npx --yes @blazium-games/cli@0.1.36 "$@"; }
+c() { npx --yes @blazium-games/cli@0.1.42 "$@"; }
 c info > /dev/null || { echo "That key did not work. Nothing was uploaded."; exit 1; }
 echo "The key works. Uploading Moth."
 c addfiles --asset addfiles.yml 2>&1 | tee ../upload.log
