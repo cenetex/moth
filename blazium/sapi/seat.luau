@@ -3,7 +3,7 @@ return {
     auth = "anonymous",
     methods = { "POST" },
     uses = { "http" },
-    http = { allow = { "moth-lanterns.fly.dev" } },
+    http = { allow = { "moth.ratimics.com" } },
     rate = { per_ip = 12, window = 60 },
     handler = function(req)
         local m = req.body
@@ -15,7 +15,7 @@ return {
         end
         local r = api.http({
             method = "POST",
-            url = "https://moth-lanterns.fly.dev/api/seat",
+            url = "https://moth.ratimics.com/api/seat",
             headers = { ["Content-Type"] = "application/json" },
             body = req.raw,
         })

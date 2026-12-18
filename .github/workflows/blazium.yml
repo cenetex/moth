@@ -80,7 +80,7 @@ jobs:
           sim=$(sed -nE 's/^[[:space:]]*const SIM = ([0-9]+);.*/\1/p' index.html)
           [[ "$sim" =~ ^[0-9]+$ ]]
           query="day=$(date -u +%F)&v=$sim"
-          for base in https://moth-lanterns.fly.dev/api https://sapi.blazium.online/v1/8e4a77a7-0bad-4fef-934c-633a855d296d; do
+          for base in https://moth.ratimics.com/api https://sapi.blazium.online/v1/8e4a77a7-0bad-4fef-934c-633a855d296d; do
             echo "$base"
             curl -sS --max-time 15 --output /dev/null -w 'HTTP %{http_code} %{content_type} %{time_total}s\n' "$base/board?$query" || echo "Board unreachable"
           done
