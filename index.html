@@ -392,10 +392,7 @@
         store("moth.lang", lang);
         applyLang();
         if (board?.local) localBoard();
-        if (queue[0] === 5 && el && loaded !== songFile(5) && playing) {
-          playing = false;
-          music();
-        }
+        if (queue[0] === 5 && el && loaded !== songFile(5) && playing) crossfadeTo(songFile(5));
         redraw = true;
       }
       function toggleLang() {
@@ -928,6 +925,8 @@
       const songs = [5, 1, 2, 3, 4];
       const esThemes = ["5-es-1", "5-es-2"];
       const pickEsTheme = () => esThemes[Math.floor(Math.random() * esThemes.length)];
+      const XFADE = 1.5,
+        MUSIC_VOL = 0.35;
       let el,
         vol,
         loaded = "",
@@ -936,8 +935,104 @@
         queue = [],
         songTop = 0,
         playing = false,
+        fading = [],
+        xfading = false,
         musicOn = store("moth.music") !== "off";
       const songFile = (s) => (s === 5 && lang === "es" && !esSongMissing ? esTheme : String(s));
+      function makeDeck(file) {
+        const a = new Audio();
+        a.src = "songs/" + file + ".m4a";
+        a.onended = () => {
+          if (el !== a) return;
+          const ended = queue.shift();
+          if (ended === 5) esTheme = pickEsTheme();
+          playing = false;
+          music();
+        };
+        a.onerror = () => {
+          if (el !== a) return;
+          if (esThemes.includes(loaded)) {
+            esSongMissing = true;
+            loaded = "5";
+            a.src = "songs/5.m4a";
+            if (playing) a.play().catch(() => {});
+          }
+        };
+        const gNode = ac.createGain();
+        gNode.gain.setValueAtTime(0, ac.currentTime);
+        ac.createMediaElementSource(a).connect(gNode).connect(ac.destination);
+        return { el: a, vol: gNode };
+      }
+      function fadeOutDeck(oldEl, oldVol, dur = XFADE) {
+        if (!oldEl || !oldVol) return;
+        oldEl.onended = oldEl.onerror = oldEl.onplaying = null;
+        try {
+          const now = ac.currentTime;
+          const cur = typeof oldVol.gain.value === "number" ? oldVol.gain.value : MUSIC_VOL;
+          oldVol.gain.cancelScheduledValues(now);
+          oldVol.gain.setValueAtTime(cur, now);
+          if (oldVol.gain.linearRampToValueAtTime) oldVol.gain.linearRampToValueAtTime(0, now + dur);
+          else oldVol.gain.setTargetAtTime(0, now, dur / 3);
+        } catch (e) {}
+        const item = { el: oldEl, vol: oldVol, timer: 0 };
+        item.timer = setTimeout(() => {
+          fading = fading.filter((x) => x !== item);
+          try {
+            oldEl.pause();
+            oldVol.disconnect?.();
+          } catch (e) {}
+        }, Math.round(dur * 1000) + 80);
+        fading.push(item);
+      }
+      function stopFading() {
+        for (const item of fading) {
+          clearTimeout(item.timer);
+          try {
+            item.el.pause();
+            item.vol.disconnect?.();
+          } catch (e) {}
+        }
+        fading = [];
+      }
+      function crossfadeTo(file) {
+        if (!ac || !musicOn || document.hidden || !playing) return;
+        const prevEl = el,
+          prevVol = vol;
+        try {
+          const next = makeDeck(file);
+          el = next.el;
+          vol = next.vol;
+          loaded = file;
+          xfading = true;
+          let started = false;
+          const go = () => {
+            if (started) return;
+            started = true;
+            next.el.onplaying = null;
+            xfading = false;
+            if (el !== next.el || !playing) {
+              try {
+                if (!playing) { prevEl.pause(); prevVol.disconnect?.(); next.el.pause(); }
+              } catch (e) {}
+              return;
+            }
+            fadeOutDeck(prevEl, prevVol, XFADE);
+            try {
+              const now = ac.currentTime;
+              next.vol.gain.cancelScheduledValues(now);
+              next.vol.gain.setValueAtTime(0, now);
+              if (next.vol.gain.linearRampToValueAtTime) next.vol.gain.linearRampToValueAtTime(MUSIC_VOL, now + XFADE);
+              else next.vol.gain.setTargetAtTime(MUSIC_VOL, now, XFADE / 3);
+            } catch (e) {}
+          };
+          next.el.onplaying = go;
+          next.el.play().then(go, () => {
+            xfading = false;
+          });
+        } catch (e) {
+          xfading = false;
+        }
+      }
       function music(touch) {
         songTop = Math.min(songTop, w.p.pot.zoneTop);
         while (songTop < w.p.pot.zoneTop) {
@@ -946,37 +1041,26 @@
         }
         const on = !!(ac && queue.length && musicOn && !document.hidden);
         // A browser may refuse a song until the next touch.
-        if (on === playing && !(touch && on && el && el.paused)) return;
+        if (on === playing && !(touch && on && el && el.paused && !xfading)) return;
         playing = on;
         try {
-          if (!on) return el && el.pause();
-          if (!el) {
-            el = new Audio();
-            el.onended = () => {
-              const ended = queue.shift();
-              if (ended === 5) esTheme = pickEsTheme();
-              playing = false;
-              music();
-            };
-            el.onerror = () => {
-              if (esThemes.includes(loaded)) {
-                esSongMissing = true;
-                loaded = "5";
-                el.src = "songs/5.m4a";
-                if (playing) el.play().catch(() => {});
-              }
-            };
-            vol = ac.createGain();
-            ac.createMediaElementSource(el).connect(vol).connect(ac.destination);
+          if (!on) {
+            stopFading();
+            return el && el.pause();
           }
           const file = songFile(queue[0]);
-          if (loaded !== file) {
+          if (!el) {
+            const deck = makeDeck(file);
+            el = deck.el;
+            vol = deck.vol;
+            loaded = file;
+          } else if (loaded !== file) {
             loaded = file;
             el.src = "songs/" + file + ".m4a";
           }
           vol.gain.cancelScheduledValues(ac.currentTime);
           vol.gain.setValueAtTime(0, ac.currentTime);
-          vol.gain.setTargetAtTime(0.35, ac.currentTime, 0.6);
+          vol.gain.setTargetAtTime(MUSIC_VOL, ac.currentTime, 0.6);
           el.play().catch(() => {});
         } catch (e) {}
       }
