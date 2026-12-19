@@ -4,9 +4,9 @@ A moth, a black hole, and one button. Leap between falling stars, light the twel
 
 [![Play Moth](docs/cover.jpg)](https://moth-lanterns.fly.dev/)
 
-**[Play on Fly](https://moth-lanterns.fly.dev/) · [Play on itch.io](https://ratimics.itch.io/moth) · [Play on Blazium](https://ratimics.blazium.games/moth)**
+**[Play on Fly](https://moth-lanterns.fly.dev/) · [Play on itch.io](https://ratimics.itch.io/moth) · [Play on Blazium](https://ratimics.blazium.games/moth) · [Play on Bitrir](https://games.bitrir.com/en/game/moth)**
 
-Fly and itch.io share scores and live Worlds. For multiplayer and verified scores, use either of those while [Blazium issue #73](https://github.com/cenetex/moth/issues/73) is open. Blazium saves solo bests on your device when browser storage is available. Reloading retries today’s unverified best.
+Fly and itch.io share scores and live Worlds. For multiplayer and verified scores, use either of those while [Blazium issue #73](https://github.com/cenetex/moth/issues/73) is open. Blazium saves solo bests on your device when browser storage is available. Reloading retries today’s unverified best. Bitrir hosts a community adaptation of Moth.
 
 ## How to play
 
