@@ -1327,9 +1327,9 @@ const post = (port, body) =>
     assert.strictEqual(vm.runInContext("lang", game("?lang=es", "", { navigator: { language: "en-US" } })), "es", "?lang=es overrides English");
     assert.strictEqual(vm.runInContext("lang", game("?lang=en", "", { navigator: { language: "es-MX" } })), "en", "?lang=en overrides Spanish");
 
-    // Spanish theme song random selection and fallback when a Spanish file is missing.
+    // Spanish theme song random selection, crossfade on language switch, and fallback when missing.
     const audioFor = (search, rand = 0) => {
-      const created = [];
+      const created = [], gains = [];
       class FakeAudio {
         constructor() { this.paused = true; created.push(this); }
         play() { this.paused = false; return Promise.resolve(); }
@@ -1337,7 +1337,19 @@ const post = (port, body) =>
       }
       class FakeAC {
         constructor() { this.currentTime = 0; this.state = "running"; this.destination = {}; }
-        createGain() { return { gain: { cancelScheduledValues() {}, setValueAtTime() {}, setTargetAtTime() {} }, connect() { return this; } }; }
+        createGain() {
+          const gain = {
+            value: 0,
+            ramps: [],
+            cancelScheduledValues() {},
+            setValueAtTime(v) { this.value = v; },
+            setTargetAtTime() {},
+            linearRampToValueAtTime(v, t) { this.ramps.push([v, t]); },
+          };
+          const node = { gain, connect() { return this; }, disconnect() {} };
+          gains.push(node);
+          return node;
+        }
         createMediaElementSource() { return { connect() { return this; } }; }
         resume() { return Promise.resolve(); }
       }
@@ -1348,7 +1360,7 @@ const post = (port, body) =>
         document: { ...docEs, hidden: false },
       });
       vm.runInContext('sound(); w.p.pot.zoneTop = 1; music(true)', c);
-      return { c, el: created[0] };
+      return { c, el: created[0], created, gains };
     };
     const esAudio1 = audioFor("?lang=es", 0);
     assert.strictEqual(esAudio1.el.src, "songs/5-es-1.m4a");
@@ -1359,6 +1371,18 @@ const post = (port, body) =>
     assert.strictEqual(vm.runInContext("esSongMissing", esAudio1.c), true);
     const enAudio = audioFor("?lang=en", 0);
     assert.strictEqual(enAudio.el.src, "songs/5.m4a");
+    vm.runInContext('setLang("es")', enAudio.c);
+    assert.strictEqual(enAudio.created.length, 2, "switching to Spanish opens a second deck instead of restarting");
+    assert.strictEqual(enAudio.created[0].src, "songs/5.m4a");
+    assert.strictEqual(enAudio.created[1].src, "songs/5-es-1.m4a");
+    await new Promise(setImmediate);
+    assert.strictEqual(enAudio.created[0].paused, false);
+    assert.strictEqual(enAudio.created[1].paused, false);
+    assert(enAudio.gains[0].gain.ramps.some(([v]) => v === 0), "previous English deck fades out to 0");
+    assert(enAudio.gains[1].gain.ramps.some(([v]) => v === 0.35), "Spanish deck fades in to 0.35");
+    vm.runInContext("toggleMusic()", enAudio.c);
+    assert.strictEqual(enAudio.created[0].paused, true, "muting stops fading deck");
+    assert.strictEqual(enAudio.created[1].paused, true, "muting stops active deck");
   }
 
   await new Promise((r) => server.listen(0, r));
