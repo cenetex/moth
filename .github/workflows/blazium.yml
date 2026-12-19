@@ -32,7 +32,7 @@ jobs:
         env:
           BLAZIUM_ACCESS_TOKEN: ${{ secrets.BLAZIUM_ACCESS_TOKEN }}
           BLAZIUM_SECRET_KEY: ${{ secrets.BLAZIUM_SECRET_KEY }}
-        run: npx --yes @blazium-games/cli@0.1.36 sapi publish --dir blazium/sapi --channel stable --activate
+        run: npx --yes @blazium-games/cli@0.1.42 sapi publish --dir blazium/sapi --channel stable --activate
       - name: Upload
         working-directory: dist/blazium/web
         env:
@@ -42,13 +42,13 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           sed -i -e "s/^  version: .*/  version: $version/" -e "s/^  title: .*/  title: \"Moth $version\"/" -e "/^  description: /d" addfiles.yml
           cat addfiles.yml
-          npx --yes @blazium-games/cli@0.1.36 addfiles --asset addfiles.yml
+          npx --yes @blazium-games/cli@0.1.42 addfiles --asset addfiles.yml
       - name: Publish the Scripted lobby pack
         env:
           BLAZIUM_ACCESS_TOKEN: ${{ secrets.BLAZIUM_ACCESS_TOKEN }}
           BLAZIUM_SECRET_KEY: ${{ secrets.BLAZIUM_SECRET_KEY }}
         run: |
-          npx --yes @blazium-games/cli@0.1.36 lobby publish --dir blazium/lobby --type scripted
+          npx --yes @blazium-games/cli@0.1.42 lobby publish --dir blazium/lobby --type scripted
           echo "Confirm Scripted mode and pin this browser build in the owner dashboard." >> "$GITHUB_STEP_SUMMARY"
 
   # A manual run defaults to read-only. It never uploads the web build or API routes.
@@ -74,7 +74,7 @@ jobs:
         env:
           BLAZIUM_ACCESS_TOKEN: ${{ secrets.BLAZIUM_ACCESS_TOKEN }}
           BLAZIUM_SECRET_KEY: ${{ secrets.BLAZIUM_SECRET_KEY }}
-        run: npx --yes @blazium-games/cli@0.1.36 lobby publish --dir blazium/lobby --type scripted
+        run: npx --yes @blazium-games/cli@0.1.42 lobby publish --dir blazium/lobby --type scripted
       - name: Compare public board responses without logging player data
         run: |
           sim=$(sed -nE 's/^[[:space:]]*const SIM = ([0-9]+);.*/\1/p' index.html)
@@ -93,7 +93,7 @@ jobs:
           failed=0
           inspect() {
             echo "Checking $1 $2"
-            npx --yes @blazium-games/cli@0.1.36 "$1" "$2" --json |
+            npx --yes @blazium-games/cli@0.1.42 "$1" "$2" --json |
               jq '[.. | objects | with_entries(select(
                 (.key | test("^(total_)?(enabled|anonymous|anonymous_enabled|allow_anonymous|active|calls|requests|errors|refusals|outbound_calls|timeouts|failures|rate_limited|successes|outbound_per_hour|outbound_used|over_plan_limit|used|limit|status_code|count|error_code|p95_ms|max_players|lobbies_opened|peak_open|peak_players|script_errors|joins)$")) and
                 (.value | type == "number" or type == "boolean")
