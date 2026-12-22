@@ -607,7 +607,6 @@
         t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
         return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
       }
-      let CATCH = 20;
       let pid = store("moth.pid");
       if (!pid) {
         const A =
@@ -1662,6 +1661,36 @@
         out.y = (y + x * turn) * scale - y;
         return out;
       }
+      const catchMargin = () => Math.max(10, 20 - climb() * 0.25);
+      const fallSpeed = () => 36 + Math.min(climb(), 60) * 1.5;
+      function skyDrop(m, holding, pull, dt) {
+        const gap = far(m.x, m.y) - w.hz;
+        return pull + Math.max(0, gap - (holding ? LEASH + 220 : LEASH)) * 4 * dt;
+      }
+      function carry(b, q, side) {
+        spiral(b.x, b.y, q, side, bodyShift);
+        b.x += bodyShift.x;
+        b.y += bodyShift.y;
+      }
+      function attract(m, hx, hy, d2, dt) {
+        if (d2 < 78400) {
+          const k = ((GM / Math.max(d2, 900)) * dt) / Math.sqrt(d2);
+          m.vx += hx * k;
+          m.vy += hy * k;
+        }
+      }
+      function moveStar(body, n, t) {
+        if (n.type === "drift") body.x = body.bx + dsin(t * n.sp + n.ph) * n.amp;
+        else if (n.type === "twin") {
+          const a = t * 0.9 + n.ph;
+          body.x = body.bx + dcos(a) * n.tw;
+          body.y = body.by + dsin(a) * n.tw;
+        }
+      }
+      function starRadius(n, d, t) {
+        const r = n.base * shrink(d);
+        return n.type === "pulsar" && !n.seen ? r * (1 + 0.28 * dsin(t * 4 + n.ph)) : r;
+      }
       function fall(q, side) {
         // A sign moves as one until it breaks up near the hole.
         const c = w.sign,
@@ -1676,17 +1705,12 @@
           const delta = whole && n.con === c ? shift : spiral(n.bx, n.by, q, side, bodyShift);
           shiftStar(n, delta.x, delta.y);
         }
-        function carry(b) {
-          spiral(b.x, b.y, q, side, bodyShift);
-          b.x += bodyShift.x;
-          b.y += bodyShift.y;
-        }
-        for (const h of w.holes) carry(h);
+        for (const h of w.holes) carry(h, q, side);
         if (!ghosting)
           for (const v of novas)
-            for (const p of v.gas) carry(p);
+            for (const p of v.gas) carry(p, q, side);
         // Carry a flying moth with its targets without steering its launch velocity.
-        for (const m of w.moths) if (!m.node && (!inPublicWorld || m.state === "play")) carry(m);
+        for (const m of w.moths) if (!m.node && (!inPublicWorld || m.state === "play")) carry(m, q, side);
       }
       // Move the anchor too, so the next drift or orbit step keeps the nudge.
       function shiftStar(n, x, y) {
@@ -1791,36 +1815,97 @@
         for (let i = 0; i < 3; i++)
           if (!separateNeighbours(limit, bounds)) break;
       }
-      // Where a leap made now would go, bent by any black hole nearby.
+      // Fly in a small, reusable copy of the nearby sky. Never advance the real
+      // clock, spawn stars or resolve a landing just to paint a reflection.
+      const aimStars = [], aimHoles = [], dust = [];
+      const probe = {}, offset = {}, figure = {};
       function aimPath() {
-        const v = speed() * 2.5,
-          pts = [w.p.x, w.p.y];
-        let x = w.p.x,
-          y = w.p.y,
-          vx = -dsin(w.p.ang) * w.p.dir * v,
-          vy = dcos(w.p.ang) * w.p.dir * v,
-          len = 0,
-          near = false;
-        for (const h of w.holes)
-          if ((h.x - x) * (h.x - x) + (h.y - y) * (h.y - y) < 90000)
-            near = true;
-        for (let i = 0; i < 40 && len < (near ? 230 : 62); i++) {
-          for (const h of w.holes) {
-            const hx = h.x - x,
-              hy = h.y - y,
-              d2 = hx * hx + hy * hy;
-            if (d2 < 78400) {
-              const k = ((GM / Math.max(d2, 900)) * STEP) / Math.sqrt(d2);
-              vx += hx * k;
-              vy += hy * k;
+        dust.length = 0;
+        const m = w.p, speedNow = speed() * 2.5, margin = catchMargin();
+        probe.x = m.x;
+        probe.y = m.y;
+        probe.vx = -dsin(m.ang) * m.dir * speedNow;
+        probe.vy = dcos(m.ang) * m.dir * speedNow;
+        const holding = w.sign && w.sign.lit && !w.sign.done;
+        let count = 0, holes = 0, left = false;
+        // Allow for moving targets and the sky closing up during the leap.
+        const range = speedNow * FLY + 230;
+        if (!m.charged) for (const n of w.nodes) {
+          if (n.gone || !within(n.x - m.x, n.y - m.y, range)) continue;
+          const a = aimStars[count++] ??= {};
+          a.star = n;
+          a.x = n.x; a.y = n.y;
+          a.bx = n.bx; a.by = n.by;
+          a.gone = false;
+        }
+        for (const h of w.holes) {
+          if (!within(h.x - m.x, h.y - m.y, range + 280)) continue;
+          const b = aimHoles[holes++] ??= {};
+          b.x = h.x; b.y = h.y; b.r = h.r; b.gone = false;
+        }
+        let x = m.x, y = m.y, length = 0, next = 14;
+        let elapsed = 0, rate = w.timeK, push = w.push;
+        let cx = w.sign?.cx, cy = w.sign?.cy;
+        while (elapsed < FLY) {
+          rate += ((w.slow > 0 ? 0.6 : 1) - rate) * Math.min(1, STEP * 6);
+          const dt = STEP * rate;
+          elapsed += dt;
+          if (elapsed > FLY) break;
+          const pull = fallSpeed() * (holding ? 0.4 : 1) * dt,
+            kick = Math.min(push, 300 * dt),
+            q = skyDrop(probe, holding, pull, dt) - kick, side = pull * 0.24;
+          push -= kick;
+          carry(probe, q, side);
+          for (let j = 0; j < holes; j++) {
+            const h = aimHoles[j];
+            if (h.gone) continue;
+            carry(h, q, side);
+            const hx = h.x - probe.x, hy = h.y - probe.y, d2 = hx * hx + hy * hy;
+            if (d2 < h.r * h.r) return null; // A bounce needs another decision.
+            attract(probe, hx, hy, d2, dt);
+            h.gone = far(h.x, h.y) <= w.hz;
+          }
+          probe.x += probe.vx * dt;
+          probe.y += probe.vy * dt;
+          if (within(probe.x, probe.y, w.hz + 6)) return null;
+
+          // Draw in the falling sky's frame. Space dots by distance so slow
+          // time doesn't bunch them up. The eye fills in the last few steps.
+          x += probe.vx * dt;
+          y += probe.vy * dt;
+          length += far(probe.vx, probe.vy) * dt;
+          if (length >= next && next <= 224) {
+            dust.push(x, y);
+            next += 10 + next * 0.065;
+          }
+          if (!count && next > 224) break;
+          const whole = w.sign && far(cx, cy) > w.hz + 180;
+          if (whole) {
+            spiral(cx, cy, q, side, figure);
+            cx += figure.x; cy += figure.y;
+          }
+          for (let j = 0; j < count; j++) {
+            const a = aimStars[j], n = a.star;
+            if (a.gone || (n.burn && elapsed >= n.fade * 0.875)) continue;
+            const shift = whole && n.con === w.sign ? figure : spiral(a.bx, a.by, q, side, offset);
+            shiftStar(a, shift.x, shift.y);
+            const d = far(a.x, a.y), t = w.runT + elapsed;
+            moveStar(a, n, t);
+            const r = starRadius(n, d, t), reach = r + (n.con ? 9 : margin);
+            const dx = probe.x - a.x, dy = probe.y - a.y, d2 = dx * dx + dy * dy;
+            a.gone = within(a.x, a.y, w.hz + r * 0.2);
+            if (n === m.node && !left) {
+              left = d2 > (reach + 4) * (reach + 4);
+              continue;
+            }
+            if (d2 <= reach * reach) {
+              if (a.gone || n === m.node || (inPublicWorld && n.rev)) return null;
+              probe.angle = Math.atan2(dy, dx);
+              return n;
             }
           }
-          x += vx * STEP;
-          y += vy * STEP;
-          len += Math.sqrt(vx * vx + vy * vy) * STEP;
-          if (len > 10) pts.push(x, y);
         }
-        return pts.slice(2);
+        return null;
       }
       let banner = 0,
         hueCur = 232,
@@ -3479,7 +3564,7 @@
 
       // One moth for one step: circling, flying, catching stars and bouncing off holes.
       function flyMoth(dt, real, lead) {
-        CATCH = Math.max(10, 20 - climb() * 0.25);
+        const margin = catchMargin();
         if (w.p.state === "cocoon") {
           moveCocoon(w.p, real);
           if (lead && !ghosting) {
@@ -3547,11 +3632,7 @@
               }
               continue;
             }
-            if (d2 < 78400) {
-              const k = ((GM / Math.max(d2, 900)) * dt) / Math.sqrt(d2);
-              w.p.vx += hx * k;
-              w.p.vy += hy * k;
-            }
+            attract(w.p, hx, hy, d2, dt);
           }
           // Miss, and the hole reels the moth back in: the leap bends, then falls.
           if (w.p.fly > FLY) {
@@ -3574,7 +3655,7 @@
             if (n.gone || (w.p.boostTo && n !== w.p.boostTo)) continue;
             const dx = w.p.x - n.x,
               dy = w.p.y - n.y,
-              cat = n.con ? Math.min(CATCH, 9) : CATCH;
+              cat = n.con ? 9 : margin;
             if (n === w.p.from && !w.p.left) {
               if (dx * dx + dy * dy > (n.r + cat + 4) * (n.r + cat + 4))
                 w.p.left = true;
@@ -3686,14 +3767,12 @@
         }
         if (w.p.state === "play") w.runT += dt;
         if (w.p.state === "play") {
-          const v = 36 + Math.min(climb(), 60) * 1.5,
-            gap = far(w.p.x, w.p.y) - w.hz;
           // The sky falls as fast as the dark used to rise, and the hole is never far behind.
           // A sign you have begun holds the sky up while you finish it.
           const holding = w.sign && w.sign.lit && !w.sign.done;
           // Only the steady fall drives the spiral. Catch-up and pushes stay radial.
-          const pull = v * (holding ? 0.4 : 1) * dt;
-          let q = pull + Math.max(0, gap - (holding ? LEASH + 220 : LEASH)) * 4 * dt;
+          const pull = fallSpeed() * (holding ? 0.4 : 1) * dt;
+          let q = skyDrop(w.p, holding, pull, dt);
           if (w.push > 0) {
             const k = Math.min(w.push, 300 * dt);
             w.push -= k;
@@ -3706,22 +3785,15 @@
         const ease = Math.min(1, dt * 9);
         for (const n of w.nodes) {
           n.d = far(n.x, n.y);
-          if (!(n.type === "pulsar" && !n.seen)) n.r = n.base * shrink(n.d);
+          n.r = starRadius(n, n.d, w.runT);
           if (!n.seen) n.ot = n.r;
           else if (n.ot > n.r) n.ot = n.r;
           if (!ghosting) {
             if (n.pulse) n.pulse = Math.max(0, n.pulse - dt * 2.5);
             n.o += (n.ot - n.o) * ease;
           }
-          if (n.type === "drift") n.x = n.bx + dsin(w.runT * n.sp + n.ph) * n.amp;
-          else if (n.type === "twin") {
-            const a = w.runT * 0.9 + n.ph;
-            n.x = n.bx + dcos(a) * n.tw;
-            n.y = n.by + dsin(a) * n.tw;
-          } else if (n.type === "pulsar" && !n.seen) {
-            n.r = n.base * shrink(n.d) * (1 + 0.28 * dsin(w.runT * 4 + n.ph));
-            n.o = n.ot = n.r;
-          }
+          moveStar(n, n, w.runT);
+          if (n.type === "pulsar" && !n.seen) n.o = n.ot = n.r;
           if (n.type === "fade" && n.burn && !n.gone && (n.fade -= dt / 0.875) <= 0) (spent ??= []).push(n);
         }
         if (w.p.state === "play") jostle(7 * dt / STEP);
@@ -4269,6 +4341,39 @@ void main(){
         return true;
       }
 
+      // A star catches a little of the moth's light before it catches the moth.
+      function drawAim() {
+        const star = aimPath(), count = dust.length / 2;
+        g.save();
+        g.fillStyle = "#fff";
+        for (let i = 0; i < count; i++) {
+          const a = 1 - i / count;
+          g.globalAlpha = 0.12 + 0.62 * a * a;
+          g.beginPath();
+          g.arc(dust[i * 2], dust[i * 2 + 1], 1 + 1.3 * a, 0, TAU);
+          g.fill();
+        }
+        if (star) {
+          g.translate(star.x, star.y);
+          g.rotate(probe.angle);
+          const r = star.seen ? star.r : star.o;
+          g.lineCap = "round";
+          g.strokeStyle = "#ffcf80";
+          g.globalAlpha = 0.32;
+          g.lineWidth = 7;
+          g.beginPath();
+          g.arc(0, 0, r, -0.57, 0.57);
+          g.stroke();
+          g.globalAlpha = 1;
+          g.fillStyle = "#fff4ce";
+          g.beginPath();
+          g.arc(0, 0, r + 2, -0.72, 0.72);
+          g.quadraticCurveTo(r * 1.25 - 6, 0, (r + 2) * Math.cos(0.72), -(r + 2) * Math.sin(0.72));
+          g.fill();
+        }
+        g.restore();
+      }
+
       // The gold arrow replaces the ordinary aim dots for exactly the taps that boost.
       function drawBoostAim(n) {
         const dx = n.x - w.p.x, dy = n.y - w.p.y,
@@ -4642,19 +4747,7 @@ void main(){
 
         const target = w.p.state !== "dead" && signTarget();
         if (w.p.state !== "dead" && w.p.state !== "cocoon") {
-          if (!target && w.p.node) {
-            const path = aimPath(),
-              m = path.length / 2;
-            g.fillStyle = "#fff";
-            for (let i = 0; i < m; i += 2) {
-              const a = 1 - i / m;
-              g.globalAlpha = 0.15 + 0.55 * a;
-              g.beginPath();
-              g.arc(path[i * 2], path[i * 2 + 1], 1 + 1.3 * a, 0, TAU);
-              g.fill();
-            }
-            g.globalAlpha = 1;
-          }
+          if (!target && w.p.node) drawAim();
           const hot = w.p.comet
             ? POWER.comet[1]
             : w.p.combo >= 5

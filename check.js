@@ -781,7 +781,9 @@ function play(aim, roll = 0) {
     run.ghost = JSON.stringify([flown.xy.slice(0, 600), flown.xy.length]);
     ghostCache.clear();
     reset();
-    run.rebuilt = JSON.stringify([ghosts[0].xy.slice(0, 600), ghosts[0].xy.length]);
+    // Some daily skies defeat the looser bot on its first leap.
+    if (!run.score && ghosts.length) throw new Error("a zero-point flight saved a ghost");
+    if (run.score) run.rebuilt = JSON.stringify([ghosts[0].xy.slice(0, 600), ghosts[0].xy.length]);
     return run;
   })`,
     ctx,
