@@ -1653,30 +1653,33 @@
       
       // A sideways step in the direction of the disc turns through a larger angle
       // near the rim. Normalize it so the radius still decreases by exactly q.
-      function spiral(x, y, q, side) {
+      const bodyShift = { x: 0, y: 0 }, signShift = { x: 0, y: 0 };
+      function spiral(x, y, q, side, out) {
         const d = far(x, y) || 1,
           turn = side / d,
           scale = (d - q) / far(d, side);
-        return [(x - y * turn) * scale - x, (y + x * turn) * scale - y];
+        out.x = (x - y * turn) * scale - x;
+        out.y = (y + x * turn) * scale - y;
+        return out;
       }
       function fall(q, side) {
         // A sign moves as one until it breaks up near the hole.
         const c = w.sign,
           whole = c && far(c.cx, c.cy) > w.hz + 180,
-          shift = whole && spiral(c.cx, c.cy, q, side);
+          shift = whole && spiral(c.cx, c.cy, q, side, signShift);
         if (whole) {
-          c.cx += shift[0];
-          c.cy += shift[1];
+          c.cx += shift.x;
+          c.cy += shift.y;
         }
         w.front -= q;
         for (const n of w.nodes) {
-          const [dx, dy] = whole && n.con === c ? shift : spiral(n.bx, n.by, q, side);
-          shiftStar(n, dx, dy);
+          const delta = whole && n.con === c ? shift : spiral(n.bx, n.by, q, side, bodyShift);
+          shiftStar(n, delta.x, delta.y);
         }
         function carry(b) {
-          const [dx, dy] = spiral(b.x, b.y, q, side);
-          b.x += dx;
-          b.y += dy;
+          spiral(b.x, b.y, q, side, bodyShift);
+          b.x += bodyShift.x;
+          b.y += bodyShift.y;
         }
         for (const h of w.holes) carry(h);
         if (!ghosting)
@@ -3726,17 +3729,17 @@
         if (spent) for (const n of spent) blow(n);
         if (!ghosting) {
           const damp = Math.pow(0.96, dt * 60);
-          parts = parts.filter((q) => (q.t += dt) < q.life);
+          if (parts.length) parts = parts.filter((q) => (q.t += dt) < q.life);
           for (const q of parts) {
             q.x += q.vx * dt;
             q.y += q.vy * dt;
             q.vx *= damp;
             q.vy *= damp;
           }
-          pops = pops.filter((q) => (q.t += dt / (q.life || 1)) < 1);
-          picks = picks.filter((k) => (k.t += dt) < 0.9);
-          novas = novas.filter((v) => (v.t += dt) < NOVA_LIFE);
-          for (const v of novas) v.gas = v.gas.filter((q) => moveGas(q, dt));
+          if (pops.length) pops = pops.filter((q) => (q.t += dt / (q.life || 1)) < 1);
+          if (picks.length) picks = picks.filter((k) => (k.t += dt) < 0.9);
+          if (novas.length) novas = novas.filter((v) => (v.t += dt) < NOVA_LIFE);
+          for (const v of novas) if (v.gas.length) v.gas = v.gas.filter((q) => moveGas(q, dt));
         }
         // The view follows your moth.
         const first = WORLD ? viewMoth() : w.p;
