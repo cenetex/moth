@@ -4440,6 +4440,13 @@ void main(){
         g.restore();
       }
 
+      function skyTransform() {
+        g.translate(W / 2 + shX, H * 0.52 + shY);
+        g.scale(S, S);
+        g.rotate(camRot);
+        g.translate(-camX, -camY);
+      }
+
       function draw() {
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
         const rc = Math.cos(camRot), rs = Math.sin(camRot);
@@ -4478,10 +4485,7 @@ void main(){
         g.globalAlpha = 1;
 
         g.save();
-        g.translate(W / 2 + shX, H * 0.52 + shY);
-        g.scale(S, S);
-        g.rotate(camRot);
-        g.translate(-camX, -camY);
+        skyTransform();
 
         drawGhosts();
         // The sign: a figure drawn in dotted lines, violet, then amber where both stars are lit.
@@ -4773,7 +4777,7 @@ void main(){
 
         const target = w.p.state !== "dead" && signTarget();
         if (w.p.state !== "dead" && w.p.state !== "cocoon") {
-          if (!target && w.p.node) drawAim();
+          if (!target && w.p.node && (WORLD || w.p.state === "play")) drawAim();
           const hot = w.p.comet
             ? POWER.comet[1]
             : w.p.combo >= 5
@@ -4984,7 +4988,18 @@ void main(){
           g.globalAlpha = 1;
         }
         menu.hits = [];
-        if (w.p.state === "ready" && !inPublicWorld) drawTitle(cx, u);
+        if (w.p.state === "ready" && !inPublicWorld) {
+          if (!WORLD) {
+            // Let the first leap show through the dark veil behind the zodiac.
+            g.save();
+            g.globalAlpha = eOut(seg(scrT, 0, 0.5));
+            drawZodiac(cx);
+            skyTransform();
+            if (w.p.node && !target) drawAim();
+            g.restore();
+          }
+          drawTitle(cx, u);
+        }
         if (w.p.state === "dead" && !inPublicWorld) drawResults(cx, u);
         if (!inPublicWorld && w.p.state !== "play") {
           drawNote();
@@ -5669,7 +5684,6 @@ void main(){
         const u = Math.min(full, H / 560);
         g.save();
         g.globalAlpha = eOut(seg(scrT, 0, 0.5));
-        if (!WORLD) drawZodiac(cx);
         drawMoth(cx, H * 0.165 + (RM ? 0 : Math.sin(time * 1.6) * 3 * u), -HPI,
           wingBeat(time * 4, 0.84, 0.16), "#fff3cf", 4.5 * u, "#ffb02e");
         if (!WORLD) {
