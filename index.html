@@ -1663,6 +1663,11 @@
       }
       const catchMargin = () => Math.max(10, 20 - climb() * 0.25);
       const fallSpeed = () => 36 + Math.min(climb(), 60) * 1.5;
+      const timeRate = (rate, dt) => rate + ((w.slow > 0 ? 0.6 : 1) - rate) * Math.min(1, dt * 6);
+      function tangent(body, m, v) {
+        body.vx = -dsin(m.ang) * m.dir * v;
+        body.vy = dcos(m.ang) * m.dir * v;
+      }
       function skyDrop(m, holding, pull, dt) {
         const gap = far(m.x, m.y) - w.hz;
         return pull + Math.max(0, gap - (holding ? LEASH + 220 : LEASH)) * 4 * dt;
@@ -1824,34 +1829,39 @@
         const m = w.p, speedNow = speed() * 2.5, margin = catchMargin();
         probe.x = m.x;
         probe.y = m.y;
-        probe.vx = -dsin(m.ang) * m.dir * speedNow;
-        probe.vy = dcos(m.ang) * m.dir * speedNow;
+        tangent(probe, m, speedNow);
         const holding = w.sign && w.sign.lit && !w.sign.done;
+        const fallRate = fallSpeed() * (holding ? 0.4 : 1);
         let count = 0, holes = 0, left = false;
         // Allow for moving targets and the sky closing up during the leap.
         const range = speedNow * FLY + 230;
-        if (!m.charged) for (const n of w.nodes) {
-          if (n.gone || !within(n.x - m.x, n.y - m.y, range)) continue;
-          const a = aimStars[count++] ??= {};
-          a.star = n;
-          a.x = n.x; a.y = n.y;
-          a.bx = n.bx; a.by = n.by;
-          a.gone = false;
+        // Comets pass through stars. Another player leading the fall can
+        // change its speed mid-leap. In either case, show only the dust.
+        if (!m.charged && (w.moths.length === 1 || m === lead())) {
+          for (const n of w.nodes) {
+            if (n.gone || !within(n.x - m.x, n.y - m.y, range)) continue;
+            const a = aimStars[count++] ??= {};
+            a.star = n;
+            a.x = n.x; a.y = n.y;
+            a.bx = n.bx; a.by = n.by;
+            a.gone = false;
+          }
         }
         for (const h of w.holes) {
           if (!within(h.x - m.x, h.y - m.y, range + 280)) continue;
           const b = aimHoles[holes++] ??= {};
           b.x = h.x; b.y = h.y; b.r = h.r; b.gone = false;
         }
+        const dustLimit = 224;
         let x = m.x, y = m.y, length = 0, next = 14;
         let elapsed = 0, rate = w.timeK, push = w.push;
         let cx = w.sign?.cx, cy = w.sign?.cy;
         while (elapsed < FLY) {
-          rate += ((w.slow > 0 ? 0.6 : 1) - rate) * Math.min(1, STEP * 6);
+          rate = timeRate(rate, STEP);
           const dt = STEP * rate;
           elapsed += dt;
           if (elapsed > FLY) break;
-          const pull = fallSpeed() * (holding ? 0.4 : 1) * dt,
+          const pull = fallRate * dt,
             kick = Math.min(push, 300 * dt),
             q = skyDrop(probe, holding, pull, dt) - kick, side = pull * 0.24;
           push -= kick;
@@ -1874,32 +1884,49 @@
           x += probe.vx * dt;
           y += probe.vy * dt;
           length += far(probe.vx, probe.vy) * dt;
-          if (length >= next && next <= 224) {
+          if (length >= next && next <= dustLimit) {
             dust.push(x, y);
             next += 10 + next * 0.065;
           }
-          if (!count && next > 224) break;
-          const whole = w.sign && far(cx, cy) > w.hz + 180;
+          if (!count && next > dustLimit) break;
+          const t = w.runT + elapsed, whole = w.sign && far(cx, cy) > w.hz + 180;
           if (whole) {
             spiral(cx, cy, q, side, figure);
             cx += figure.x; cy += figure.y;
           }
           for (let j = 0; j < count; j++) {
             const a = aimStars[j], n = a.star;
-            if (a.gone || (n.burn && elapsed >= n.fade * 0.875)) continue;
+            if (a.gone) continue;
+            if (n.burn && elapsed >= n.fade * 0.875) {
+              a.gone = true;
+              continue;
+            }
             const shift = whole && n.con === w.sign ? figure : spiral(a.bx, a.by, q, side, offset);
             shiftStar(a, shift.x, shift.y);
-            const d = far(a.x, a.y), t = w.runT + elapsed;
+            const d = far(a.x, a.y);
             moveStar(a, n, t);
-            const r = starRadius(n, d, t), reach = r + (n.con ? 9 : margin);
+            a.r = starRadius(n, d, t);
+            a.gone = within(a.x, a.y, w.hz + a.r * 0.2);
+          }
+          for (let j = 0; j < count; j++) {
+            const a = aimStars[j], n = a.star;
+            if (a.gone) continue;
+            const reach = a.r + (n.con ? 9 : margin);
             const dx = probe.x - a.x, dy = probe.y - a.y, d2 = dx * dx + dy * dy;
-            a.gone = within(a.x, a.y, w.hz + r * 0.2);
             if (n === m.node && !left) {
               left = d2 > (reach + 4) * (reach + 4);
               continue;
             }
             if (d2 <= reach * reach) {
-              if (a.gone || n === m.node || (inPublicWorld && n.rev)) return null;
+              if (n === m.node || (inPublicWorld && n.rev)) return null;
+              // Skip marginal grazes if neighbours will jostle the target.
+              const miss = Math.abs(dx * probe.vy - dy * probe.vx) / far(probe.vx, probe.vy);
+              if (!n.con && miss > reach - 6) {
+                for (let k = 0; k < count; k++) {
+                  const b = aimStars[k];
+                  if (a !== b && !b.gone && within(a.x - b.x, a.y - b.y, a.r + b.r + 20)) return null;
+                }
+              }
               probe.angle = Math.atan2(dy, dx);
               return n;
             }
@@ -2213,8 +2240,7 @@
           steerBoost(v);
           spring();
         } else {
-          w.p.vx = -dsin(w.p.ang) * w.p.dir * v;
-          w.p.vy = dcos(w.p.ang) * w.p.dir * v;
+          tangent(w.p, w.p, v);
         }
         w.p.from = w.p.node;
         w.p.node = null;
@@ -3755,7 +3781,7 @@
         const real = dt;
         // One moth leads: the sky falls, and new stars and signs come, by where it is.
         w.p = lead();
-        w.timeK += ((w.slow > 0 ? 0.6 : 1) - w.timeK) * Math.min(1, dt * 6);
+        w.timeK = timeRate(w.timeK, dt);
         dt *= w.timeK;
         // A replay works out the rules only: what is only seen is skipped.
         if (!ghosting) {

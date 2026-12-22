@@ -254,6 +254,61 @@ function spacing() {
   assert(run("b.x - a.x > 80 && Number.isFinite(a.y + b.y)"), "coincident stars separate deterministically");
 }
 
+// Compare a reflection with a real tap from the same orbit.
+function mothlight() {
+  const ctx = game();
+  const run = src => vm.runInContext(src, ctx);
+  run(`
+    w.nodes = [w.p.node];
+    w.front = 3000;
+    const farStar = mkNode(-235, w.p.y, 30);
+    const nearStar = mkNode(-135, w.p.y, 25, { seen: true });
+    const snapshot = JSON.stringify(skySnapshot());
+    const follows = () => {
+      const predicted = aimPath();
+      act();
+      for (let i = 0; i < 80 && !w.p.node && w.p.state === "play"; i++) step();
+      return predicted && w.p.node === predicted;
+    };
+  `);
+  assert(run("aimPath() === nearStar && aimPath() === nearStar && JSON.stringify(skySnapshot()) === snapshot"),
+    "preview leaves the sky untouched and respects an already lit blocker");
+  assert(run("follows()"), "the first contact wins even when the far star spawned first");
+  run("restoreSky(JSON.parse(snapshot)); w.nodes[2].gone = true");
+  assert(run("aimPath() === w.nodes[1] && dust.length > 10 && follows()"), "dust reaches beyond the old stub");
+  run(`
+    restoreSky(JSON.parse(snapshot));
+    Object.assign(w.nodes[2], { type: "drift", amp: 40, sp: 1.5, seen: false });
+    w.slow = 2;
+    w.timeK = 0.6;
+  `);
+  assert(run("follows()"), "slow time and drift use the same clock as the tap");
+  run(`
+    restoreSky(JSON.parse(snapshot));
+    w.p.state = "play";
+    w.moths.push({ ...w.p, y: -120 });
+  `);
+  assert(run("!aimPath() && dust.length"), "a different moth leading the sky leaves just the dust");
+  run("restoreSky(JSON.parse(snapshot)); w.p.charged = 1");
+  assert(run("!aimPath() && dust.length"), "comets brush stars without promising a landing");
+  run("w.p.charged = 0; w.holes.push({ x: -55, y: w.p.y + 55, r: 15, free: true }); aimPath()");
+  assert(run("dust.at(-1) > w.p.y + 3"), "gravity bends the trace toward a small hole");
+  run("w.holes[0].y = w.p.y");
+  assert(run("!aimPath() && dust.every(Number.isFinite) && dust.length < 10"), "the trace stops at a small hole");
+  run(`
+    restoreSky(JSON.parse(snapshot));
+    Object.assign(w.nodes[2], { type: "fade", burn: true, fade: 0.05 });
+    w.nodes[1].gone = true;
+  `);
+  assert(run("!aimPath()"), "a dying ember cannot promise a catch after its fuse runs out");
+  run(`
+    restoreSky(JSON.parse(snapshot));
+    Object.assign(w.p, { x: 0, y: -95, ang: 0 });
+    w.nodes = [mkNode(0, 80, 24)];
+  `);
+  assert(run("!aimPath() && dust.length < 10"), "no reflection across the main horizon");
+}
+
 function spiralAndDensity() {
   const ctx = game();
   const run = (src) => vm.runInContext(src, ctx);
@@ -826,6 +881,7 @@ const post = (port, body) =>
   starTypes();
   spacing();
   spiralAndDensity();
+  mothlight();
   frameWork();
   flightAnimation();
 

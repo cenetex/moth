@@ -10,7 +10,7 @@ Fly and itch.io share scores and live Worlds. For multiplayer and verified score
 
 ## How to play
 
-Tap, click, or press **Space** or **Enter** to launch. Your moth circles the star it lands on. Time the next leap to catch another star.
+Tap, click, or press **Space** or **Enter** to launch. Your moth circles the star it lands on. Time the next leap to catch another star. Faint dots trace your launch. A warm crescent on a star’s rim shows where a tap now is likely to land. Moving stars can still slip away.
 
 - Land dead centre to build a combo. Stars near the black hole are worth double or triple points.
 - Follow the gold arrow after a centred landing on a new constellation star. Tap at each star to chain boosts. Finishing a sign raises your multiplier until you pay for a bounce.
