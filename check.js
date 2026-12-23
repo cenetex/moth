@@ -302,6 +302,29 @@ function mothlight() {
   `);
   assert(run("!aimPath()"), "a dying ember cannot promise a catch after its fuse runs out");
   run(`
+    function chain(distance) {
+      restoreSky(JSON.parse(snapshot));
+      w.nodes = [w.p.node];
+      const target = mkNode(-distance, w.p.y, 30, { type: "fade" });
+      mkNode(-distance, w.p.y - 130, 30, { type: "fade", burn: true, fade: 0.05 });
+      return target;
+    }
+    const late = chain(185);
+    const beforeChain = JSON.stringify(skySnapshot());
+  `);
+  assert(run("!aimPath() && JSON.stringify(skySnapshot()) === beforeChain"),
+    "the preview sees a chain ignition without lighting the real fuse");
+  run("act(); for (let i = 0; i < 45; i++) step()");
+  assert(run("late.gone && !w.p.node"), "the second ember really does burn out before contact");
+  assert(run("chain(100) === aimPath() && follows()"), "a short leap beats the same chain reaction");
+  run(`
+    DAY = "2026-12-03"; reset();
+    for (let i = 0; i < 72; i++) step();
+  `);
+  assert(run("!aimPath() && dust.length"), "a hairline miss in the falling sky leaves only dust");
+  run("act(); for (let i = 0; i < 45; i++) step()");
+  assert(run("!w.p.node"), "the grazing leap misses in the live simulation");
+  run(`
     restoreSky(JSON.parse(snapshot));
     Object.assign(w.p, { x: 0, y: -95, ang: 0 });
     w.nodes = [mkNode(0, 80, 24)];

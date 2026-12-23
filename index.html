@@ -1662,6 +1662,7 @@
         return out;
       }
       const catchMargin = () => Math.max(10, 20 - climb() * 0.25);
+      const catchReach = (star, radius, margin) => radius + (star.con ? 9 : margin);
       const fallSpeed = () => 36 + Math.min(climb(), 60) * 1.5;
       const timeRate = (rate, dt) => rate + ((w.slow > 0 ? 0.6 : 1) - rate) * Math.min(1, dt * 6);
       function tangent(body, m, v) {
@@ -1822,8 +1823,26 @@
       }
       // Fly in a small, reusable copy of the nearby sky. Never advance the real
       // clock, spawn stars or resolve a landing just to paint a reflection.
-      const aimStars = [], aimHoles = [], dust = [];
+      const aimStars = [], aimHoles = [], aimSpent = [], dust = [];
       const probe = {}, offset = {}, figure = {};
+      function advanceAimStars(count, whole, q, side, t, dt) {
+        for (let j = 0; j < count; j++) {
+          const a = aimStars[j], n = a.star;
+          if (a.gone) continue;
+          const shift = whole && n.con === w.sign ? figure : spiral(a.bx, a.by, q, side, offset);
+          shiftStar(a, shift.x, shift.y);
+          const d = far(a.x, a.y);
+          moveStar(a, n, t);
+          a.r = starRadius(n, d, t);
+          a.gone = tickFuse(a, dt) || within(a.x, a.y, w.hz + a.r * 0.2);
+          if (a.gone && a.type === "fade") aimSpent.push(a);
+        }
+        // Tick the whole wave before its sparks can start the next one.
+        if (aimSpent.length) {
+          for (const a of aimSpent) igniteNear(a, aimStars, count);
+          aimSpent.length = 0;
+        }
+      }
       function aimPath() {
         dust.length = 0;
         const m = w.p, speedNow = speed() * 2.5, margin = catchMargin();
@@ -1842,6 +1861,9 @@
             if (n.gone || !within(n.x - m.x, n.y - m.y, range)) continue;
             const a = aimStars[count++] ??= {};
             a.star = n;
+            a.type = n.type;
+            a.burn = n.burn;
+            a.fade = n.fade;
             a.x = n.x; a.y = n.y;
             a.bx = n.bx; a.by = n.by;
             a.gone = false;
@@ -1894,24 +1916,11 @@
             spiral(cx, cy, q, side, figure);
             cx += figure.x; cy += figure.y;
           }
+          advanceAimStars(count, whole, q, side, t, dt);
           for (let j = 0; j < count; j++) {
             const a = aimStars[j], n = a.star;
             if (a.gone) continue;
-            if (n.burn && elapsed >= n.fade * 0.875) {
-              a.gone = true;
-              continue;
-            }
-            const shift = whole && n.con === w.sign ? figure : spiral(a.bx, a.by, q, side, offset);
-            shiftStar(a, shift.x, shift.y);
-            const d = far(a.x, a.y);
-            moveStar(a, n, t);
-            a.r = starRadius(n, d, t);
-            a.gone = within(a.x, a.y, w.hz + a.r * 0.2);
-          }
-          for (let j = 0; j < count; j++) {
-            const a = aimStars[j], n = a.star;
-            if (a.gone) continue;
-            const reach = a.r + (n.con ? 9 : margin);
+            const reach = catchReach(n, a.r, margin);
             const dx = probe.x - a.x, dy = probe.y - a.y, d2 = dx * dx + dy * dy;
             if (n === m.node && !left) {
               left = d2 > (reach + 4) * (reach + 4);
@@ -1919,8 +1928,10 @@
             }
             if (d2 <= reach * reach) {
               if (n === m.node || (inPublicWorld && n.rev)) return null;
-              // Skip marginal grazes if neighbours will jostle the target.
+              // The preview omits horizon growth and neighbour nudges.
+              // Leave a half-unit edge for drift, more in a crowded sky.
               const miss = Math.abs(dx * probe.vy - dy * probe.vx) / far(probe.vx, probe.vy);
+              if (!n.con && miss > reach - 0.5) return null;
               if (!n.con && miss > reach - 6) {
                 for (let k = 0; k < count; k++) {
                   const b = aimStars[k];
@@ -2253,14 +2264,21 @@
 
       // An ember's shock lights nearby embers on a short fuse. Never lengthen a lit fuse.
       const NOVA_REACH = 160;
-      function blow(n) {
-        if (n.gone) return;
-        n.gone = true;
-        for (const k of w.nodes) {
+      function tickFuse(n, dt) {
+        return n.type === "fade" && n.burn && !n.gone && (n.fade -= dt / 0.875) <= 0;
+      }
+      function igniteNear(n, nodes, count) {
+        for (let i = 0; i < count; i++) {
+          const k = nodes[i];
           if (k.type !== "fade" || k.gone || !within(k.x - n.x, k.y - n.y, NOVA_REACH)) continue;
           k.burn = true;
           k.fade = Math.min(k.fade, 0.3);
         }
+      }
+      function blow(n) {
+        if (n.gone) return;
+        n.gone = true;
+        igniteNear(n, w.nodes, w.nodes.length);
         if (!ghosting) {
           // One deep note per wave. Keep big impacts for a moth thrown off its star.
           const riding = held(n);
@@ -3681,13 +3699,13 @@
             if (n.gone || (w.p.boostTo && n !== w.p.boostTo)) continue;
             const dx = w.p.x - n.x,
               dy = w.p.y - n.y,
-              cat = n.con ? 9 : margin;
+              reach = catchReach(n, n.r, margin);
             if (n === w.p.from && !w.p.left) {
-              if (dx * dx + dy * dy > (n.r + cat + 4) * (n.r + cat + 4))
+              if (dx * dx + dy * dy > (reach + 4) * (reach + 4))
                 w.p.left = true;
               continue;
             }
-            if (dx * dx + dy * dy <= (n.r + cat) * (n.r + cat)) {
+            if (dx * dx + dy * dy <= reach * reach) {
               const cr = (dx * w.p.vy - dy * w.p.vx) / v;
               // A comet flies through stars, lighting them.
               if (w.p.comet) {
@@ -3820,7 +3838,7 @@
           }
           moveStar(n, n, w.runT);
           if (n.type === "pulsar" && !n.seen) n.o = n.ot = n.r;
-          if (n.type === "fade" && n.burn && !n.gone && (n.fade -= dt / 0.875) <= 0) (spent ??= []).push(n);
+          if (tickFuse(n, dt)) (spent ??= []).push(n);
         }
         if (w.p.state === "play") jostle(7 * dt / STEP);
         // Tick every fuse before lighting the next wave, regardless of star order.
