@@ -62,6 +62,47 @@ function worldGame(search = "", extra = {}) {
   return game(search, "/api", { fetch: () => new Promise(() => {}), WebSocket: undefined, ...extra });
 }
 
+function dailySaves() {
+  const first = game(), localStorage = first.localStorage;
+  const second = game("", "", { localStorage });
+  const run = (ctx, src) => vm.runInContext(src, ctx);
+  run(first, 'w.p.taps = [2]; w.p.pot.peak = 20; w.p.hops = 8; die("first")');
+  run(second, 'w.p.taps = [7]; w.p.pot.peak = 7; w.p.hops = 3; die("second")');
+  assert(run(second, 'best === 20 && bestEver === 20 && savedCount(keys()[1]) === 8'),
+    "a stale tab cannot replace a better flight");
+  const calls = [];
+  const fetch = (url, opts) => { calls.push([url, JSON.parse(opts.body)]); return new Promise(() => {}); };
+  const reload = game("", "", { localStorage, fetch }, "https://example.test");
+  assert.deepStrictEqual(calls[0][1].taps, [2], "the better score still matches the replay on reload");
+  run(reload, "markChecked(20)");
+  run(second, "markChecked(7)");
+  assert(run(first, "savedCount(checkedKey()) === 20"), "a late reply cannot undo verification");
+
+  let now = Date.parse("2026-12-21T23:59:59Z");
+  class Clock extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  }
+  const ctx = game("", "", { Date: Clock });
+  run(ctx, "press(); step()");
+  now += 2000;
+  run(ctx, 'press(); w.p.pot.peak = 5; die("end")');
+  assert(run(ctx, 'DAY === "2026-12-21" && best === 5 && ownGhosts().length === 1'),
+    "a flight crossing midnight keeps its launch seed");
+  run(ctx, 'w.p.deadT = 1; press()');
+  assert(run(ctx, `
+    DAY === "2026-12-22" && w.p.state === "ready" && best === 0 && bestEver === 5 &&
+    !ghosts.length && !rivals.length && !ghostCache.size && !board.top.length
+  `), "retry opens the new day without carrying over ghosts");
+  now += 86400000;
+  run(ctx, "draw = () => {}; frame(0)");
+  assert(run(ctx, 'DAY === "2026-12-23" && w.p.state === "ready"'), "an idle title refreshes before launch");
+  run(ctx, 'enterWorld("lanterns")');
+  now += 86400000;
+  run(ctx, 'enterWorld("")');
+  assert(run(ctx, 'DAY === "2026-12-24" && daily'), "leaving a room refreshes the solo sky");
+}
+
 function questStars(reduced) {
   const ctx = game("", "", { matchMedia: () => ({ matches: reduced }) });
   const run = src => vm.runInContext(src, ctx);
@@ -893,6 +934,7 @@ const post = (port, body) =>
   // A ghost recorded in flight must match the same run worked out from its taps.
   assert.strictEqual(good.ghost, good.rebuilt, "ghosts must match");
 
+  dailySaves();
   questStars(false);
   questStars(true);
   foundSigns();

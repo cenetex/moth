@@ -216,7 +216,9 @@
       let best = 0,
         bestEver = 0,
         daily = !WORLD;
-      let DAY = new Date().toISOString().slice(0, 10);
+      const utcDay = () => new Date().toISOString().slice(0, 10);
+      let DAY = utcDay(), nextDay = Date.parse(DAY) + 86400000;
+      const staleTitle = () => daily && w.p.state === "ready" && Date.now() >= nextDay;
       const store = (k, v) => {
         try {
           if (v === undefined) return localStorage.getItem(k);
@@ -576,10 +578,10 @@
       }
       function loadBest() {
         const k = keys();
-        best = +store(k[0]) || 0;
+        best = savedCount(k[0]);
         const previous = savedCount(questBest);
         quest.best = Math.max(quest.best, previous, savedCount("moth.bestHops"), savedCount(k[1]));
-        bestEver = +store("moth.bestEver") || 0;
+        bestEver = Math.max(bestEver, savedCount("moth.bestEver"));
         const recoverScore = !bestEver;
         if (recoverScore || !previous)
           try {
@@ -593,7 +595,6 @@
           } catch (e) {}
         bestEver = Math.max(bestEver, best);
       }
-      loadBest();
       function seeded(str) {
         let a = 2166136261;
         for (let i = 0; i < str.length; i++)
@@ -658,7 +659,7 @@
           const r = await fetch(BOARD + "/seat", {
             method: "POST",
             headers: { "content-type": API ? "text/plain" : "application/json" },
-            body: JSON.stringify({ id: pid, day: new Date().toISOString().slice(0, 10), v: SIM, worldSim: WORLD_SIM, name, taps }),
+            body: JSON.stringify({ id: pid, day: utcDay(), v: SIM, worldSim: WORLD_SIM, name, taps }),
             signal: AbortSignal.timeout(12000),
           });
           if (request !== results.request) return;
@@ -699,13 +700,12 @@
         results.worlds = true;
         WORLD = "";
         daily = true;
-        loadBest();
         Object.assign(net, { n: 1, r: 0, me: 0, phase: "", here: 0, msg: "", names: [] });
         net.changes.clear();
         net.ins.clear();
         net.snaps.clear();
         net.pend.clear();
-        reset();
+        startDaily(false);
         w.p.state = "dead";
         w.p.deadT = 1;
         w.p.pot.score = score;
@@ -717,6 +717,7 @@
         if (w.p.deadT <= 0.45) return;
         if (!results.worlds) {
           if (WORLD) return enterWorld("");
+          if (Date.now() >= nextDay) return startDaily();
           return tap();
         }
         if (results.pending) {
@@ -735,6 +736,21 @@
           reset();
           changePlayer(0, "join");
         } else enterWorld(results.seat.name, "", true);
+      }
+      // Only a fresh solo sky takes the wall-clock date. Flights and replays
+      // keep the seed they launched with, even across UTC midnight.
+      function startDaily(refreshBoard = true) {
+        const today = utcDay(), changed = DAY !== today;
+        if (changed) {
+          DAY = today;
+          nextDay = Date.parse(DAY) + 86400000;
+          ownMem = "[]";
+          serverGhosts = [];
+        }
+        loadBest();
+        setRivals();
+        reset();
+        if (changed || refreshBoard) loadBoard();
       }
       function gotBoard(b) {
         if (!b || !Array.isArray(b.top) || b.day !== DAY) throw new Error("Invalid board");
@@ -762,6 +778,10 @@
       }
       let boardRequest = 0;
       const checkedKey = () => ghostKey() + ".checked." + pid;
+      function markChecked(score) {
+        const key = checkedKey();
+        if (score > savedCount(key)) store(key, score);
+      }
       function loadBoard() {
         board = null;
         boardMsg = "";
@@ -771,7 +791,7 @@
         // includes the whole board, so recovery costs just one hosted call.
         if (!API) {
           const saved = ownGhosts()[0];
-          if (saved?.score === best && best > (+store(checkedKey()) || 0) && saved.taps.length)
+          if (saved?.score === best && best > savedCount(checkedKey()) && saved.taps.length)
             return requestBoard(saved.taps, best);
         }
         return requestBoard();
@@ -830,7 +850,7 @@
             }
             if (response.ok === false || b.error) throw new Error("Rejected");
             gotBoard(b);
-            if (!API && taps) store(checkedKey(), score);
+            if (!API && taps) markChecked(score);
             boardMsg = "";
             return;
           } catch {
@@ -838,7 +858,7 @@
             localBoard();
             if (!API && taps && response?.status === 400) {
               // An invalid replay cannot be repaired by sending it again.
-              store(checkedKey(), score);
+              markChecked(score);
               boardMsg = "Flight not verified";
               return;
             }
@@ -2711,13 +2731,19 @@
         if (ghosting) return;
         results.worlds = false;
         if (WORLD) return;
-        if (w.p.pot.score > bestEver) store("moth.bestEver", (bestEver = w.p.pot.score));
+        // Another tab may have finished a better flight since this one began.
+        const [scoreKey, hopsKey] = keys();
+        best = Math.max(best, savedCount(scoreKey));
+        bestEver = Math.max(bestEver, best, savedCount("moth.bestEver"));
         const improved = w.p.pot.score > best;
         if (improved) {
           best = w.p.pot.score;
-          const k = keys();
-          store(k[0], best);
-          store(k[1], w.p.hops);
+          store(scoreKey, best);
+          store(hopsKey, w.p.hops);
+          if (best > bestEver) {
+            bestEver = best;
+            store("moth.bestEver", best);
+          }
         }
         saveOwnGhost();
         if (!BOARD || board?.local) localBoard();
@@ -2738,6 +2764,7 @@
         redraw = true;
         if (inPublicWorld && mine()?.state !== "play") return;
         if (w.p.state === "dead" && !WORLD) return playResults();
+        if (staleTitle()) return startDaily();
         if (!WORLD || !onlineSky()) return tap();
         sound();
         netPress();
@@ -3397,16 +3424,14 @@
         netWait = 2000;
         WORLD = name;
         daily = !WORLD;
-        if (daily) loadBest();
         Object.assign(net, { n: 1, me: 0, r: 0, phase: WORLD ? "open" : "", t0: 0, here: 0, deadAt: -1, sent: false, agree: null, msg: "", names: [], lv: 0, pin, locked: false, lockMine: false });
         net.pend.clear();
         net.ins.clear();
         net.snaps.clear();
+        if (daily) return startDaily();
         reset();
-        if (WORLD) {
-          window.mothNet = net;
-          netConnect();
-        } else loadBoard();
+        window.mothNet = net;
+        netConnect();
       }
 
       function openWorldSocket() {
@@ -4759,7 +4784,6 @@ void main(){
             }
             g.restore();
           }
-          if (false) text("your best", n.x, n.y - n.r - 18, 12, RATI.mint, 600);
           if (n.type === "fade" && !lit) {
             if (n.burn) {
               g.strokeStyle = "#ff9d52";
@@ -5738,28 +5762,13 @@ void main(){
         );
         let y = top + 34 * u;
         g.globalAlpha = seg(tt, 1, 0.2);
-        if (!newBest && !WORLD) {
-          const bw = 180 * u,
-            k = clamp01(w.p.pot.score / Math.max(1, best)) * eOut(seg(tt, 0.2, 0.8));
-          panel(
-            cx - bw / 2,
-            y - 10 * u,
-            bw,
-            6 * u,
-            3 * u,
-            "rgba(255,255,255,.14)",
-          );
-          if (k > 0.03)
-            panel(cx - bw / 2, y - 10 * u, bw * k, 6 * u, 3 * u, RATI.flare);
-          text(roman(best), cx + bw / 2, y + 14 * u, 13 * u, RATI.flare, 700, "right");
-        }
         if (boardMsg) {
           y += 36 * u;
           text(t(boardMsg), cx, y, 13 * u, RATI.warning, 600);
         }
         g.globalAlpha = 1;
         drawPlaces(cx, y + 40 * u, u);
-        if (w.p.deadT > 0.45 && (!WORLD || net.phase === "open")) {
+        if (w.p.deadT > 0.45 && net.phase === "open") {
           g.globalAlpha =
             (RM ? 0.85 : 0.6 + 0.3 * Math.sin(time * 5)) * seg(tt, 0.45, 0.3);
           spaced("0.14em");
@@ -5815,6 +5824,7 @@ void main(){
         let d = Math.min(0.1, (t - last) / 1000 || 0);
         last = t;
         scrT += d;
+        if (staleTitle()) startDaily();
         // Between 60 Hz steps the solo sky is unchanged on fast displays.
         // Always paint new input, resizes, menus, camera turns and network frames.
         let paint = redraw || !!WORLD || w.p.state !== "play" || w.freeze > 0;
@@ -5841,10 +5851,12 @@ void main(){
         }
         requestAnimationFrame(frame);
       }
-      setRivals();
-      reset();
-      loadBoard();
-      netConnect();
+      if (daily) startDaily();
+      else {
+        loadBest();
+        reset();
+        netConnect();
+      }
       if (!API && window.mothLive) {
         const refresh = window.mothLive.onchange = (ok) => {
           scriptedAvailable = !!ok;
