@@ -761,7 +761,13 @@
           store("moth.name", myName);
         }
         setRivals();
-        if (daily && w.p.state === "ready") reset();
+        if (daily && w.p.state === "ready") {
+          // Rebuild rival flights without moving the first leap under the player.
+          const { stepN, p } = w;
+          reset();
+          w.stepN = stepN;
+          Object.assign(w.p, { x: p.x, y: p.y, ang: p.ang });
+        }
       }
       function localBoard() {
         const top = ownGhosts().map((run, i) => ({ name: i ? t("Run {n}", { n: i + 1 }) : t("Your best"), score: run.score }));
@@ -2764,7 +2770,7 @@
         redraw = true;
         if (inPublicWorld && mine()?.state !== "play") return;
         if (w.p.state === "dead" && !WORLD) return playResults();
-        if (staleTitle()) return startDaily();
+        if (staleTitle()) startDaily();
         if (!WORLD || !onlineSky()) return tap();
         sound();
         netPress();
@@ -5783,6 +5789,12 @@ void main(){
         const on = w.p.state !== "dead";
         update(STEP);
         w.stepN++;
+        // Three title orbits take almost exactly 473 steps. Loop only this
+        // idle animation so a long wait never consumes the replay budget.
+        if (daily && w.p.state === "ready" && w.p.ang >= HPI + 3 * TAU) {
+          w.p = w.moths[0] = mkMoth(w.p.node);
+          w.stepN = 0;
+        }
         if (on && w.startStep >= 0 && !inPublicWorld) {
           flown.xy.push(w.p.x, w.p.y);
           flown.sc.push(w.p.pot.score);

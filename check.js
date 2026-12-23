@@ -101,6 +101,34 @@ function dailySaves() {
   now += 86400000;
   run(ctx, 'enterWorld("")');
   assert(run(ctx, 'DAY === "2026-12-24" && daily'), "leaving a room refreshes the solo sky");
+  now += 86400000;
+  run(ctx, "press()");
+  assert(run(ctx, 'DAY === "2026-12-25" && w.p.state === "play" && w.p.taps.length === 1'),
+    "a launch arriving before the first new frame still fires");
+}
+
+function titleOrbit() {
+  const ctx = game();
+  const run = src => vm.runInContext(src, ctx);
+  run(`
+    DAY = "2026-12-23"; reset();
+    for (let i = 0; i < 53; i++) step();
+    const orbit = () => [w.stepN, w.p.x, w.p.y, w.p.ang, aimPath()?.i].join();
+    const beforeReply = orbit(), predicted = aimPath()?.i;
+    gotBoard({ day: DAY, top: [], ghosts: [{ name: "rival", taps: [3] }] });
+  `);
+  assert(run("ghosts.length === 1 && orbit() === beforeReply"), "a slow board preserves the launch and its preview");
+  run("for (let i = 0; i < 473; i++) step()");
+  assert(run("orbit() === beforeReply"), "idle orbits loop without accumulating replay steps");
+  run("press(); for (let i = 0; i < 45 && !w.p.node; i++) step()");
+  assert(run("w.p.node && w.p.node.i === predicted"), "the first tap still reaches the highlighted star");
+  const { day, taps, score, lights } = run(`
+    while (w.p.state !== "dead" && w.stepN < 3000) step();
+    ({ day: DAY, taps: w.p.taps, score: w.p.pot.score, lights: w.p.hops })
+  `);
+  const verified = replay(day, taps);
+  assert(verified.dead && verified.score === score && verified.lights === lights,
+    "a leap after an idle loop still replays on the server");
 }
 
 function questStars(reduced) {
@@ -935,6 +963,7 @@ const post = (port, body) =>
   assert.strictEqual(good.ghost, good.rebuilt, "ghosts must match");
 
   dailySaves();
+  titleOrbit();
   questStars(false);
   questStars(true);
   foundSigns();
