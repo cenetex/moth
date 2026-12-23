@@ -832,7 +832,7 @@ function play(aim, roll = 0) {
       }
       step();
     }
-    const run = { taps: w.p.taps.slice(), score: w.p.pot.score, lights: w.p.hops, dead: w.p.state === 'dead' };
+    const run = { aim, taps: w.p.taps.slice(), score: w.p.pot.score, lights: w.p.hops, dead: w.p.state === 'dead' };
     run.ghost = JSON.stringify([flown.xy.slice(0, 600), flown.xy.length]);
     ghostCache.clear();
     reset();
@@ -852,10 +852,11 @@ const post = (port, body) =>
   }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
 
 (async () => {
-  const good = play(0.995),
-    poor = play(0.9);
+  // Either aiming threshold can win on a given daily sky. Submit the
+  // higher score first so the ranking and ghost checks have a known leader.
+  const [good, poor] = [play(0.995), play(0.9)].sort((a, b) => b.score - a.score);
   assert(good.dead && poor.dead && good.score > 0, "bot runs must finish");
-  const back = play(0.995, 41);
+  const back = play(good.aim, 41);
   assert.strictEqual(
     JSON.stringify([back.score, back.taps]),
     JSON.stringify([good.score, good.taps]),
