@@ -62,6 +62,75 @@ function worldGame(search = "", extra = {}) {
   return game(search, "/api", { fetch: () => new Promise(() => {}), WebSocket: undefined, ...extra });
 }
 
+function dailySaves() {
+  const first = game(), localStorage = first.localStorage;
+  const second = game("", "", { localStorage });
+  const run = (ctx, src) => vm.runInContext(src, ctx);
+  run(first, 'w.p.taps = [2]; w.p.pot.peak = 20; w.p.hops = 8; die("first")');
+  run(second, 'w.p.taps = [7]; w.p.pot.peak = 7; w.p.hops = 3; die("second")');
+  assert(run(second, 'best === 20 && bestEver === 20 && savedCount(keys()[1]) === 8'),
+    "a stale tab cannot replace a better flight");
+  const calls = [];
+  const fetch = (url, opts) => { calls.push([url, JSON.parse(opts.body)]); return new Promise(() => {}); };
+  const reload = game("", "", { localStorage, fetch }, "https://example.test");
+  assert.deepStrictEqual(calls[0][1].taps, [2], "the better score still matches the replay on reload");
+  run(reload, "markChecked(20)");
+  run(second, "markChecked(7)");
+  assert(run(first, "savedCount(checkedKey()) === 20"), "a late reply cannot undo verification");
+
+  let now = Date.parse("2026-12-21T23:59:59Z");
+  class Clock extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  }
+  const ctx = game("", "", { Date: Clock });
+  run(ctx, "press(); step()");
+  now += 2000;
+  run(ctx, 'press(); w.p.pot.peak = 5; die("end")');
+  assert(run(ctx, 'DAY === "2026-12-21" && best === 5 && ownGhosts().length === 1'),
+    "a flight crossing midnight keeps its launch seed");
+  run(ctx, 'w.p.deadT = 1; press()');
+  assert(run(ctx, `
+    DAY === "2026-12-22" && w.p.state === "ready" && best === 0 && bestEver === 5 &&
+    !ghosts.length && !rivals.length && !ghostCache.size && !board.top.length
+  `), "retry opens the new day without carrying over ghosts");
+  now += 86400000;
+  run(ctx, "draw = () => {}; frame(0)");
+  assert(run(ctx, 'DAY === "2026-12-23" && w.p.state === "ready"'), "an idle title refreshes before launch");
+  run(ctx, 'enterWorld("lanterns")');
+  now += 86400000;
+  run(ctx, 'enterWorld("")');
+  assert(run(ctx, 'DAY === "2026-12-24" && daily'), "leaving a room refreshes the solo sky");
+  now += 86400000;
+  run(ctx, "press()");
+  assert(run(ctx, 'DAY === "2026-12-25" && w.p.state === "play" && w.p.taps.length === 1'),
+    "a launch arriving before the first new frame still fires");
+}
+
+function titleOrbit() {
+  const ctx = game();
+  const run = src => vm.runInContext(src, ctx);
+  run(`
+    DAY = "2026-12-23"; reset();
+    for (let i = 0; i < 53; i++) step();
+    const orbit = () => [w.stepN, w.p.x, w.p.y, w.p.ang, aimPath()?.i].join();
+    const beforeReply = orbit(), predicted = aimPath()?.i;
+    gotBoard({ day: DAY, top: [], ghosts: [{ name: "rival", taps: [3] }] });
+  `);
+  assert(run("ghosts.length === 1 && orbit() === beforeReply"), "a slow board preserves the launch and its preview");
+  run("for (let i = 0; i < 473; i++) step()");
+  assert(run("orbit() === beforeReply"), "idle orbits loop without accumulating replay steps");
+  run("press(); for (let i = 0; i < 45 && !w.p.node; i++) step()");
+  assert(run("w.p.node && w.p.node.i === predicted"), "the first tap still reaches the highlighted star");
+  const { day, taps, score, lights } = run(`
+    while (w.p.state !== "dead" && w.stepN < 3000) step();
+    ({ day: DAY, taps: w.p.taps, score: w.p.pot.score, lights: w.p.hops })
+  `);
+  const verified = replay(day, taps);
+  assert(verified.dead && verified.score === score && verified.lights === lights,
+    "a leap after an idle loop still replays on the server");
+}
+
 function questStars(reduced) {
   const ctx = game("", "", { matchMedia: () => ({ matches: reduced }) });
   const run = src => vm.runInContext(src, ctx);
@@ -301,6 +370,29 @@ function mothlight() {
     w.nodes[1].gone = true;
   `);
   assert(run("!aimPath()"), "a dying ember cannot promise a catch after its fuse runs out");
+  run(`
+    function chain(distance) {
+      restoreSky(JSON.parse(snapshot));
+      w.nodes = [w.p.node];
+      const target = mkNode(-distance, w.p.y, 30, { type: "fade" });
+      mkNode(-distance, w.p.y - 130, 30, { type: "fade", burn: true, fade: 0.05 });
+      return target;
+    }
+    const late = chain(185);
+    const beforeChain = JSON.stringify(skySnapshot());
+  `);
+  assert(run("!aimPath() && JSON.stringify(skySnapshot()) === beforeChain"),
+    "the preview sees a chain ignition without lighting the real fuse");
+  run("act(); for (let i = 0; i < 45; i++) step()");
+  assert(run("late.gone && !w.p.node"), "the second ember really does burn out before contact");
+  assert(run("chain(100) === aimPath() && follows()"), "a short leap beats the same chain reaction");
+  run(`
+    DAY = "2026-12-03"; reset();
+    for (let i = 0; i < 72; i++) step();
+  `);
+  assert(run("!aimPath() && dust.length"), "a hairline miss in the falling sky leaves only dust");
+  run("act(); for (let i = 0; i < 45; i++) step()");
+  assert(run("!w.p.node"), "the grazing leap misses in the live simulation");
   run(`
     restoreSky(JSON.parse(snapshot));
     Object.assign(w.p, { x: 0, y: -95, ang: 0 });
@@ -832,7 +924,7 @@ function play(aim, roll = 0) {
       }
       step();
     }
-    const run = { taps: w.p.taps.slice(), score: w.p.pot.score, lights: w.p.hops, dead: w.p.state === 'dead' };
+    const run = { aim, taps: w.p.taps.slice(), score: w.p.pot.score, lights: w.p.hops, dead: w.p.state === 'dead' };
     run.ghost = JSON.stringify([flown.xy.slice(0, 600), flown.xy.length]);
     ghostCache.clear();
     reset();
@@ -852,10 +944,11 @@ const post = (port, body) =>
   }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
 
 (async () => {
-  const good = play(0.995),
-    poor = play(0.9);
+  // Either aiming threshold can win on a given daily sky. Submit the
+  // higher score first so the ranking and ghost checks have a known leader.
+  const [good, poor] = [play(0.995), play(0.9)].sort((a, b) => b.score - a.score);
   assert(good.dead && poor.dead && good.score > 0, "bot runs must finish");
-  const back = play(0.995, 41);
+  const back = play(good.aim, 41);
   assert.strictEqual(
     JSON.stringify([back.score, back.taps]),
     JSON.stringify([good.score, good.taps]),
@@ -869,6 +962,8 @@ const post = (port, body) =>
   // A ghost recorded in flight must match the same run worked out from its taps.
   assert.strictEqual(good.ghost, good.rebuilt, "ghosts must match");
 
+  dailySaves();
+  titleOrbit();
   questStars(false);
   questStars(true);
   foundSigns();

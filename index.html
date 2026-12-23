@@ -216,7 +216,9 @@
       let best = 0,
         bestEver = 0,
         daily = !WORLD;
-      let DAY = new Date().toISOString().slice(0, 10);
+      const utcDay = () => new Date().toISOString().slice(0, 10);
+      let DAY = utcDay(), nextDay = Date.parse(DAY) + 86400000;
+      const staleTitle = () => daily && w.p.state === "ready" && Date.now() >= nextDay;
       const store = (k, v) => {
         try {
           if (v === undefined) return localStorage.getItem(k);
@@ -576,10 +578,10 @@
       }
       function loadBest() {
         const k = keys();
-        best = +store(k[0]) || 0;
+        best = savedCount(k[0]);
         const previous = savedCount(questBest);
         quest.best = Math.max(quest.best, previous, savedCount("moth.bestHops"), savedCount(k[1]));
-        bestEver = +store("moth.bestEver") || 0;
+        bestEver = Math.max(bestEver, savedCount("moth.bestEver"));
         const recoverScore = !bestEver;
         if (recoverScore || !previous)
           try {
@@ -593,7 +595,6 @@
           } catch (e) {}
         bestEver = Math.max(bestEver, best);
       }
-      loadBest();
       function seeded(str) {
         let a = 2166136261;
         for (let i = 0; i < str.length; i++)
@@ -658,7 +659,7 @@
           const r = await fetch(BOARD + "/seat", {
             method: "POST",
             headers: { "content-type": API ? "text/plain" : "application/json" },
-            body: JSON.stringify({ id: pid, day: new Date().toISOString().slice(0, 10), v: SIM, worldSim: WORLD_SIM, name, taps }),
+            body: JSON.stringify({ id: pid, day: utcDay(), v: SIM, worldSim: WORLD_SIM, name, taps }),
             signal: AbortSignal.timeout(12000),
           });
           if (request !== results.request) return;
@@ -699,13 +700,12 @@
         results.worlds = true;
         WORLD = "";
         daily = true;
-        loadBest();
         Object.assign(net, { n: 1, r: 0, me: 0, phase: "", here: 0, msg: "", names: [] });
         net.changes.clear();
         net.ins.clear();
         net.snaps.clear();
         net.pend.clear();
-        reset();
+        startDaily(false);
         w.p.state = "dead";
         w.p.deadT = 1;
         w.p.pot.score = score;
@@ -717,6 +717,7 @@
         if (w.p.deadT <= 0.45) return;
         if (!results.worlds) {
           if (WORLD) return enterWorld("");
+          if (Date.now() >= nextDay) return startDaily();
           return tap();
         }
         if (results.pending) {
@@ -736,6 +737,21 @@
           changePlayer(0, "join");
         } else enterWorld(results.seat.name, "", true);
       }
+      // Only a fresh solo sky takes the wall-clock date. Flights and replays
+      // keep the seed they launched with, even across UTC midnight.
+      function startDaily(refreshBoard = true) {
+        const today = utcDay(), changed = DAY !== today;
+        if (changed) {
+          DAY = today;
+          nextDay = Date.parse(DAY) + 86400000;
+          ownMem = "[]";
+          serverGhosts = [];
+        }
+        loadBest();
+        setRivals();
+        reset();
+        if (changed || refreshBoard) loadBoard();
+      }
       function gotBoard(b) {
         if (!b || !Array.isArray(b.top) || b.day !== DAY) throw new Error("Invalid board");
         board = b;
@@ -745,7 +761,13 @@
           store("moth.name", myName);
         }
         setRivals();
-        if (daily && w.p.state === "ready") reset();
+        if (daily && w.p.state === "ready") {
+          // Rebuild rival flights without moving the first leap under the player.
+          const { stepN, p } = w;
+          reset();
+          w.stepN = stepN;
+          Object.assign(w.p, { x: p.x, y: p.y, ang: p.ang });
+        }
       }
       function localBoard() {
         const top = ownGhosts().map((run, i) => ({ name: i ? t("Run {n}", { n: i + 1 }) : t("Your best"), score: run.score }));
@@ -762,6 +784,10 @@
       }
       let boardRequest = 0;
       const checkedKey = () => ghostKey() + ".checked." + pid;
+      function markChecked(score) {
+        const key = checkedKey();
+        if (score > savedCount(key)) store(key, score);
+      }
       function loadBoard() {
         board = null;
         boardMsg = "";
@@ -771,7 +797,7 @@
         // includes the whole board, so recovery costs just one hosted call.
         if (!API) {
           const saved = ownGhosts()[0];
-          if (saved?.score === best && best > (+store(checkedKey()) || 0) && saved.taps.length)
+          if (saved?.score === best && best > savedCount(checkedKey()) && saved.taps.length)
             return requestBoard(saved.taps, best);
         }
         return requestBoard();
@@ -830,7 +856,7 @@
             }
             if (response.ok === false || b.error) throw new Error("Rejected");
             gotBoard(b);
-            if (!API && taps) store(checkedKey(), score);
+            if (!API && taps) markChecked(score);
             boardMsg = "";
             return;
           } catch {
@@ -838,7 +864,7 @@
             localBoard();
             if (!API && taps && response?.status === 400) {
               // An invalid replay cannot be repaired by sending it again.
-              store(checkedKey(), score);
+              markChecked(score);
               boardMsg = "Flight not verified";
               return;
             }
@@ -1460,9 +1486,6 @@
         if (c.done || c.lost) return [];
         return c.lit ? o.filter((k, i) => i === c.lo - 1 || i === c.hi + 1) : o;
       }
-      // Stars shrink as they near the hole.
-      const shrink = (d) =>
-        0.5 + 0.5 * clamp01((d - w.hz) / 130);
       const POWER = {
         comet: ["COMET", RATI.mint],
         slow: ["SLOW TIME", RATI.mint],
@@ -1662,14 +1685,15 @@
         return out;
       }
       const catchMargin = () => Math.max(10, 20 - climb() * 0.25);
+      const catchReach = (star, radius, margin) => radius + (star.con ? 9 : margin);
       const fallSpeed = () => 36 + Math.min(climb(), 60) * 1.5;
       const timeRate = (rate, dt) => rate + ((w.slow > 0 ? 0.6 : 1) - rate) * Math.min(1, dt * 6);
       function tangent(body, m, v) {
         body.vx = -dsin(m.ang) * m.dir * v;
         body.vy = dcos(m.ang) * m.dir * v;
       }
-      function skyDrop(m, holding, pull, dt) {
-        const gap = far(m.x, m.y) - w.hz;
+      function skyDrop(m, holding, pull, dt, hz = w.hz) {
+        const gap = far(m.x, m.y) - hz;
         return pull + Math.max(0, gap - (holding ? LEASH + 220 : LEASH)) * 4 * dt;
       }
       function carry(b, q, side) {
@@ -1692,8 +1716,10 @@
           body.y = body.by + dsin(a) * n.tw;
         }
       }
-      function starRadius(n, d, t) {
-        const r = n.base * shrink(d);
+      const growHorizon = hz => Math.sqrt(hz * hz + EAT);
+      // Stars shrink as they near the hole.
+      function starRadius(n, d, t, hz = w.hz) {
+        const r = n.base * (0.5 + 0.5 * clamp01((d - hz) / 130));
         return n.type === "pulsar" && !n.seen ? r * (1 + 0.28 * dsin(t * 4 + n.ph)) : r;
       }
       function fall(q, side) {
@@ -1822,11 +1848,38 @@
       }
       // Fly in a small, reusable copy of the nearby sky. Never advance the real
       // clock, spawn stars or resolve a landing just to paint a reflection.
-      const aimStars = [], aimHoles = [], dust = [];
+      const aimStars = [], aimHoles = [], aimSpent = [], dust = [];
       const probe = {}, offset = {}, figure = {};
+      function advanceAimStars(count, whole, q, side, t, dt) {
+        // All radii use the horizon at the start of this step. Each star
+        // swallowed in spawn order changes the fall on the next step.
+        let nextHz = probe.hz;
+        for (let j = 0; j < count; j++) {
+          const a = aimStars[j], n = a.star;
+          if (a.gone) continue;
+          const shift = whole && n.con === w.sign ? figure : spiral(a.bx, a.by, q, side, offset);
+          shiftStar(a, shift.x, shift.y);
+          const d = far(a.x, a.y);
+          moveStar(a, n, t);
+          a.r = starRadius(n, d, t, probe.hz);
+          a.gone = tickFuse(a, dt);
+          if (within(a.x, a.y, nextHz + a.r * 0.2)) {
+            a.gone = true;
+            nextHz = growHorizon(nextHz);
+          }
+          if (a.gone && a.type === "fade") aimSpent.push(a);
+        }
+        probe.hz = nextHz;
+        // Tick the whole wave before its sparks can start the next one.
+        if (aimSpent.length) {
+          for (const a of aimSpent) igniteNear(a, aimStars, count);
+          aimSpent.length = 0;
+        }
+      }
       function aimPath() {
         dust.length = 0;
         const m = w.p, speedNow = speed() * 2.5, margin = catchMargin();
+        probe.hz = w.hz;
         probe.x = m.x;
         probe.y = m.y;
         tangent(probe, m, speedNow);
@@ -1842,6 +1895,9 @@
             if (n.gone || !within(n.x - m.x, n.y - m.y, range)) continue;
             const a = aimStars[count++] ??= {};
             a.star = n;
+            a.type = n.type;
+            a.burn = n.burn;
+            a.fade = n.fade;
             a.x = n.x; a.y = n.y;
             a.bx = n.bx; a.by = n.by;
             a.gone = false;
@@ -1863,7 +1919,7 @@
           if (elapsed > FLY) break;
           const pull = fallRate * dt,
             kick = Math.min(push, 300 * dt),
-            q = skyDrop(probe, holding, pull, dt) - kick, side = pull * 0.24;
+            q = skyDrop(probe, holding, pull, dt, probe.hz) - kick, side = pull * 0.24;
           push -= kick;
           carry(probe, q, side);
           for (let j = 0; j < holes; j++) {
@@ -1873,11 +1929,11 @@
             const hx = h.x - probe.x, hy = h.y - probe.y, d2 = hx * hx + hy * hy;
             if (d2 < h.r * h.r) return null; // A bounce needs another decision.
             attract(probe, hx, hy, d2, dt);
-            h.gone = far(h.x, h.y) <= w.hz;
+            h.gone = far(h.x, h.y) <= probe.hz;
           }
           probe.x += probe.vx * dt;
           probe.y += probe.vy * dt;
-          if (within(probe.x, probe.y, w.hz + 6)) return null;
+          if (within(probe.x, probe.y, probe.hz + 6)) return null;
 
           // Draw in the falling sky's frame. Space dots by distance so slow
           // time doesn't bunch them up. The eye fills in the last few steps.
@@ -1889,29 +1945,16 @@
             next += 10 + next * 0.065;
           }
           if (!count && next > dustLimit) break;
-          const t = w.runT + elapsed, whole = w.sign && far(cx, cy) > w.hz + 180;
+          const t = w.runT + elapsed, whole = w.sign && far(cx, cy) > probe.hz + 180;
           if (whole) {
             spiral(cx, cy, q, side, figure);
             cx += figure.x; cy += figure.y;
           }
+          advanceAimStars(count, whole, q, side, t, dt);
           for (let j = 0; j < count; j++) {
             const a = aimStars[j], n = a.star;
             if (a.gone) continue;
-            if (n.burn && elapsed >= n.fade * 0.875) {
-              a.gone = true;
-              continue;
-            }
-            const shift = whole && n.con === w.sign ? figure : spiral(a.bx, a.by, q, side, offset);
-            shiftStar(a, shift.x, shift.y);
-            const d = far(a.x, a.y);
-            moveStar(a, n, t);
-            a.r = starRadius(n, d, t);
-            a.gone = within(a.x, a.y, w.hz + a.r * 0.2);
-          }
-          for (let j = 0; j < count; j++) {
-            const a = aimStars[j], n = a.star;
-            if (a.gone) continue;
-            const reach = a.r + (n.con ? 9 : margin);
+            const reach = catchReach(n, a.r, margin);
             const dx = probe.x - a.x, dy = probe.y - a.y, d2 = dx * dx + dy * dy;
             if (n === m.node && !left) {
               left = d2 > (reach + 4) * (reach + 4);
@@ -2253,14 +2296,21 @@
 
       // An ember's shock lights nearby embers on a short fuse. Never lengthen a lit fuse.
       const NOVA_REACH = 160;
-      function blow(n) {
-        if (n.gone) return;
-        n.gone = true;
-        for (const k of w.nodes) {
+      function tickFuse(n, dt) {
+        return n.type === "fade" && n.burn && !n.gone && (n.fade -= dt / 0.875) <= 0;
+      }
+      function igniteNear(n, nodes, count) {
+        for (let i = 0; i < count; i++) {
+          const k = nodes[i];
           if (k.type !== "fade" || k.gone || !within(k.x - n.x, k.y - n.y, NOVA_REACH)) continue;
           k.burn = true;
           k.fade = Math.min(k.fade, 0.3);
         }
+      }
+      function blow(n) {
+        if (n.gone) return;
+        n.gone = true;
+        igniteNear(n, w.nodes, w.nodes.length);
         if (!ghosting) {
           // One deep note per wave. Keep big impacts for a moth thrown off its star.
           const riding = held(n);
@@ -2693,13 +2743,19 @@
         if (ghosting) return;
         results.worlds = false;
         if (WORLD) return;
-        if (w.p.pot.score > bestEver) store("moth.bestEver", (bestEver = w.p.pot.score));
+        // Another tab may have finished a better flight since this one began.
+        const [scoreKey, hopsKey] = keys();
+        best = Math.max(best, savedCount(scoreKey));
+        bestEver = Math.max(bestEver, best, savedCount("moth.bestEver"));
         const improved = w.p.pot.score > best;
         if (improved) {
           best = w.p.pot.score;
-          const k = keys();
-          store(k[0], best);
-          store(k[1], w.p.hops);
+          store(scoreKey, best);
+          store(hopsKey, w.p.hops);
+          if (best > bestEver) {
+            bestEver = best;
+            store("moth.bestEver", best);
+          }
         }
         saveOwnGhost();
         if (!BOARD || board?.local) localBoard();
@@ -2720,6 +2776,7 @@
         redraw = true;
         if (inPublicWorld && mine()?.state !== "play") return;
         if (w.p.state === "dead" && !WORLD) return playResults();
+        if (staleTitle()) startDaily();
         if (!WORLD || !onlineSky()) return tap();
         sound();
         netPress();
@@ -3379,16 +3436,14 @@
         netWait = 2000;
         WORLD = name;
         daily = !WORLD;
-        if (daily) loadBest();
         Object.assign(net, { n: 1, me: 0, r: 0, phase: WORLD ? "open" : "", t0: 0, here: 0, deadAt: -1, sent: false, agree: null, msg: "", names: [], lv: 0, pin, locked: false, lockMine: false });
         net.pend.clear();
         net.ins.clear();
         net.snaps.clear();
+        if (daily) return startDaily();
         reset();
-        if (WORLD) {
-          window.mothNet = net;
-          netConnect();
-        } else loadBoard();
+        window.mothNet = net;
+        netConnect();
       }
 
       function openWorldSocket() {
@@ -3681,13 +3736,13 @@
             if (n.gone || (w.p.boostTo && n !== w.p.boostTo)) continue;
             const dx = w.p.x - n.x,
               dy = w.p.y - n.y,
-              cat = n.con ? 9 : margin;
+              reach = catchReach(n, n.r, margin);
             if (n === w.p.from && !w.p.left) {
-              if (dx * dx + dy * dy > (n.r + cat + 4) * (n.r + cat + 4))
+              if (dx * dx + dy * dy > (reach + 4) * (reach + 4))
                 w.p.left = true;
               continue;
             }
-            if (dx * dx + dy * dy <= (n.r + cat) * (n.r + cat)) {
+            if (dx * dx + dy * dy <= reach * reach) {
               const cr = (dx * w.p.vy - dy * w.p.vx) / v;
               // A comet flies through stars, lighting them.
               if (w.p.comet) {
@@ -3820,7 +3875,7 @@
           }
           moveStar(n, n, w.runT);
           if (n.type === "pulsar" && !n.seen) n.o = n.ot = n.r;
-          if (n.type === "fade" && n.burn && !n.gone && (n.fade -= dt / 0.875) <= 0) (spent ??= []).push(n);
+          if (tickFuse(n, dt)) (spent ??= []).push(n);
         }
         if (w.p.state === "play") jostle(7 * dt / STEP);
         // Tick every fuse before lighting the next wave, regardless of star order.
@@ -3866,7 +3921,7 @@
           if (far(n.x, n.y) > w.hz + n.r * 0.2) return true;
           if (n.type === "fade") blow(n);
           else if (held(n)) return true;
-          w.hz = Math.sqrt(w.hz * w.hz + EAT);
+          w.hz = growHorizon(w.hz);
           burst(n.x, n.y, 6, n.seen ? "#ff9d1f" : "#2fe6ff", 110);
           if (w.eatT <= 0) {
             w.eatT = 0.35;
@@ -4741,7 +4796,6 @@ void main(){
             }
             g.restore();
           }
-          if (false) text("your best", n.x, n.y - n.r - 18, 12, RATI.mint, 600);
           if (n.type === "fade" && !lit) {
             if (n.burn) {
               g.strokeStyle = "#ff9d52";
@@ -5720,28 +5774,13 @@ void main(){
         );
         let y = top + 34 * u;
         g.globalAlpha = seg(tt, 1, 0.2);
-        if (!newBest && !WORLD) {
-          const bw = 180 * u,
-            k = clamp01(w.p.pot.score / Math.max(1, best)) * eOut(seg(tt, 0.2, 0.8));
-          panel(
-            cx - bw / 2,
-            y - 10 * u,
-            bw,
-            6 * u,
-            3 * u,
-            "rgba(255,255,255,.14)",
-          );
-          if (k > 0.03)
-            panel(cx - bw / 2, y - 10 * u, bw * k, 6 * u, 3 * u, RATI.flare);
-          text(roman(best), cx + bw / 2, y + 14 * u, 13 * u, RATI.flare, 700, "right");
-        }
         if (boardMsg) {
           y += 36 * u;
           text(t(boardMsg), cx, y, 13 * u, RATI.warning, 600);
         }
         g.globalAlpha = 1;
         drawPlaces(cx, y + 40 * u, u);
-        if (w.p.deadT > 0.45 && (!WORLD || net.phase === "open")) {
+        if (w.p.deadT > 0.45 && net.phase === "open") {
           g.globalAlpha =
             (RM ? 0.85 : 0.6 + 0.3 * Math.sin(time * 5)) * seg(tt, 0.45, 0.3);
           spaced("0.14em");
@@ -5756,6 +5795,12 @@ void main(){
         const on = w.p.state !== "dead";
         update(STEP);
         w.stepN++;
+        // Three title orbits take almost exactly 473 steps. Loop only this
+        // idle animation so a long wait never consumes the replay budget.
+        if (daily && w.p.state === "ready" && w.p.ang >= HPI + 3 * TAU) {
+          w.p = w.moths[0] = mkMoth(w.p.node);
+          w.stepN = 0;
+        }
         if (on && w.startStep >= 0 && !inPublicWorld) {
           flown.xy.push(w.p.x, w.p.y);
           flown.sc.push(w.p.pot.score);
@@ -5797,6 +5842,7 @@ void main(){
         let d = Math.min(0.1, (t - last) / 1000 || 0);
         last = t;
         scrT += d;
+        if (staleTitle()) startDaily();
         // Between 60 Hz steps the solo sky is unchanged on fast displays.
         // Always paint new input, resizes, menus, camera turns and network frames.
         let paint = redraw || !!WORLD || w.p.state !== "play" || w.freeze > 0;
@@ -5823,10 +5869,12 @@ void main(){
         }
         requestAnimationFrame(frame);
       }
-      setRivals();
-      reset();
-      loadBoard();
-      netConnect();
+      if (daily) startDaily();
+      else {
+        loadBest();
+        reset();
+        netConnect();
+      }
       if (!API && window.mothLive) {
         const refresh = window.mothLive.onchange = (ok) => {
           scriptedAvailable = !!ok;
