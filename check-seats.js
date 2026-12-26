@@ -142,6 +142,10 @@ async function campaignChecks(game) {
   await boot();
   assert.equal((await resume(pilot)).cleared, 5);
   assert.equal((await resume(partner)).stage, 1);
+  const board = await fetch(api + "/board", {
+    method: "POST", body: JSON.stringify({ day: dayOf(now), v: SIM, id: pilot }),
+  });
+  assert.equal((await board.json()).campaignCleared, 5, "the solo campaign can import existing clears");
 }
 
 async function main() {

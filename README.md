@@ -6,7 +6,7 @@ A moth, a black hole, and one button. Leap between falling stars, light the twel
 
 **[Play on Fly](https://moth-lanterns.fly.dev/) · [Play on itch.io](https://ratimics.itch.io/moth) · [Play on Blazium](https://ratimics.blazium.games/moth) · [Play on Bitrir](https://games.bitrir.com/en/game/moth)**
 
-Fly and itch.io share scores and live Worlds. For multiplayer and verified scores, use either of those while [Blazium issue #73](https://github.com/cenetex/moth/issues/73) is open. Blazium saves solo bests on your device when browser storage is available. Reloading retries today’s unverified best. Bitrir hosts a community adaptation of Moth.
+Fly and itch.io share scores and Friends rooms. For multiplayer and verified scores, use either of those while [Blazium issue #73](https://github.com/cenetex/moth/issues/73) is open. Blazium saves solo bests on your device when browser storage is available. Reloading retries today’s unverified best. Bitrir hosts a community adaptation of Moth.
 
 ## How to play
 
@@ -17,28 +17,26 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 - Bounce out of the hole for 1, 3, 5, … points. Tap just before or after impact for a boost. New zones bank up to two free bounces, shown by rings around the hole.
 - Each small black hole offers one free bounce shared by everyone. Its mint ring goes dark when used.
 - Watch an ember’s fuse. When it runs out or the big hole swallows the ember, the blast throws off riders and can ignite nearby embers.
-- Music starts in zone 2. Press **M** to toggle it.
+- Music starts in zone 2 or on arrival in Jungle. Press **M** to toggle it.
 - Moth supports English and Spanish, detected from your browser language (or `?lang=en` / `?lang=es`). Off the sky, tap **EN · ES** in the top-right corner to switch.
 
 ![A flight in Moth](docs/play.jpg)
 
 ## Choose a flight
 
-After a flight, select **Moth** or **Worlds** with a tap or the left and right arrow keys. Press **Space** to play again.
+**Worlds** is selected when you open Moth. Tap to leap straight into your solo campaign.
 
-| Mode | How to join | How scores work |
+| Mode | How to start | How scores work |
 | --- | --- | --- |
-| Moth | Start from the title or choose **Moth** | Everyone flies the same daily sky. Ghosts reset daily. The global board shows the top four and your rank. It keeps each moth’s best verified flight across days under the same rules. |
-| Worlds | Choose **Join World** to resume, or use the chevrons or up and down keys to replay earlier stages | Earn points together to open a wormhole. Each moth pays for its own bounces. |
-| Friends | Open a [room link](https://moth-lanterns.fly.dev/?world=lanterns) with `?world=name` | The room shares a score, bounce costs and free bounces. Each moth keeps its own combo and sign multiplier. These rounds are unranked. |
+| Worlds | Tap to continue, or use the chevrons or up and down keys to revisit unlocked stages. | New stars and completed signs charge the wormhole. Bounces and falls keep your charge. |
+| Solo | Select **Solo** for classic Moth. | Everyone flies the same daily sky. Ghosts reset daily. The global board keeps your best verified flight across days under the same rules. |
+| Friends | Select **Friends** to join or create a room, or open a [room link](https://moth-lanterns.fly.dev/?world=lanterns). | The room shares a score, bounce costs and free bounces. Each moth keeps its own combo and sign multiplier. These rounds are unranked. |
 
-### Public Worlds
+### Worlds
 
-Fly alone or with up to seven other moths through two Night Sky stages and three Jungle stages. New stars and completed signs charge the wormhole. A bounce or a death leaves the shared total intact. Tap when your wings spread and glow mint near the top of a leap for one extra push away from the hole.
+Fly through two Night Sky stages and three Jungle stages. Tap when your wings spread and glow mint at the top of a leap for one extra push away from the hole. A fallen moth hatches again. When you reach the target, the wormhole carries you to the next perch.
 
-Each arriving or fallen moth wakes on a cocoon. Land on another moth’s cocoon to wake it early. Earn points after your first tap or rescue a teammate to share the clear. When the wormhole opens, tap to cross or leave to resume later. Each player chooses when to cross.
-
-The server saves completed stages for your browser’s player ID. Keep the same browser and site to resume. Browsing takes no spot. **Escape** or **Leave World** frees your spot. A full flight without input returns you to the menu. When the last moth leaves, unfinished stage points reset.
+Completed stages are saved in this browser on this site when storage is available. Press **Escape** or tap the stage name to return to the title. Leaving resets the current stage’s charge.
 
 ### Friends rooms
 
@@ -54,12 +52,12 @@ Use [Node.js](https://nodejs.org/) 24. The game and server use built-in modules,
 npm start
 ```
 
-Open <http://localhost:8080/>. To try multiplayer, use two separate browser profiles so each moth has its own player ID. Finish a solo flight in both, then join the same World.
+Open <http://localhost:8080/>. To try multiplayer, use two separate browser profiles so each moth has its own player ID. Choose **Friends** and join the same room.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `PORT` | `8080` | HTTP and WebSocket port |
-| `MOTH_DATA` | `data/` | Daily replays, solo records, campaign checkpoints, historical World standings and Friends room history |
+| `MOTH_DATA` | `data/` | Daily replays, solo records, previous campaign checkpoints, historical World standings and Friends room history |
 | `MOTH_COUNT_MS` | `3000` | Friends round countdown in milliseconds |
 
 Fly mounts the persistent `moth_data` volume at `/data`. Use a separate directory for local experiments. The automated checks use temporary data.
@@ -82,7 +80,7 @@ lua5.4 blazium/check-lobby.lua
 
 ## How it works
 
-[index.html](index.html) contains the simulation, drawing, controls and sound. [server.js](server.js) serves the game, handles connections and stores scores. [replay.js](replay.js) runs the same game code in a worker thread to verify solo, hosted World and Friends scores from taps. Public Worlds run on the server and send a snapshot plus recent inputs to each new arrival.
+[index.html](index.html) contains the simulation, drawing, controls and sound. [server.js](server.js) serves the game, handles connections and stores scores. [replay.js](replay.js) runs the same game code in a worker thread to verify solo, hosted World and Friends scores from taps. The solo campaign runs locally. The server still supports older public Worlds clients.
 
 The server reads both simulation versions from `index.html`. Change `SIM` for solo or Friends rule changes that invalidate old replays. This starts a fresh solo board. Change `WORLD_SIM` for public World rule changes. Keep both versions unchanged for visual or documentation edits.
 

@@ -163,6 +163,7 @@ function view(day, id) {
     day,
     total: rows.length,
     moths: globalMoths(id),
+    campaignCleared: id ? clearedBy(id) : 0,
     rank,
     top: rows
       .slice(0, TOP)
