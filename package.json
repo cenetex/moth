@@ -5,7 +5,7 @@
   "type": "commonjs",
   "scripts": {
     "start": "node server.js",
-    "check": "node check.js && node check-campaign.js && node check-seats.js && node blazium/check-live.js",
+    "check": "node --test --test-concurrency=3 check.js check-campaign.js check-seats.js blazium/check-live.js",
     "blazium": "node blazium/build.js"
   }
 }

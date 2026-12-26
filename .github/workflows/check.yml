@@ -1,12 +1,18 @@
 name: Check
 on:
   pull_request:
+    types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]
   push:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
+    name: ${{ github.event.pull_request.draft && 'Draft (awaiting review)' || 'check' }}
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -14,10 +20,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - run: npm run check
-      - run: npm run blazium
-      - name: Exercise Blazium callbacks offline
+      - name: Check the game, web pack and offline Blazium callbacks
         run: |
+          npm run check &
+          game=$!
+          npm run blazium
           sudo apt-get update -qq && sudo apt-get install -y lua5.4
           lua5.4 blazium/check-routes.lua
           lua5.4 blazium/check-lobby.lua
+          wait "$game"
