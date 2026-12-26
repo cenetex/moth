@@ -404,7 +404,16 @@
       // Bump SIM whenever the rules change. Old taps no longer fit.
       const SIM = 119;
       // Public Worlds have their own rules. Solo ghosts and Friends keep their original simulation.
-      const WORLD_SIM = 1;
+      const WORLD_SIM = 2;
+      const STAGES = [
+        { id: "night-1", name: "NIGHT SKY", number: 1, target: 40, mix: [] },
+        { id: "night-2", name: "NIGHT SKY", number: 2, target: 60, mix: ["fade"] },
+        { id: "jungle-1", name: "JUNGLE", number: 1, target: 40, mix: ["drift"] },
+        { id: "jungle-2", name: "JUNGLE", number: 2, target: 60, mix: ["twin", "drift"] },
+        { id: "jungle-3", name: "JUNGLE", number: 3, target: 75, mix: ["pulsar", "drift"] },
+      ];
+      let campaignStage = -1;
+      const stageName = i => t(STAGES[i].name) + " " + roman(STAGES[i].number);
       const keys = () =>
         daily
           ? ["moth.open.daily." + DAY + ".v" + SIM, "moth.open.dailyHops." + DAY + ".v" + SIM]
@@ -1599,13 +1608,14 @@
             ph = rr(0, TAU),
             pw = rnd();
           if (!clearOf(x, y, 120)) continue;
-          const type =
+          const mix = STAGES[w.stage]?.mix;
+          const type = mix ? (mix.length && roll < 0.44 ? mix[Math.floor(roll * mix.length / 0.44)] : "plain") :
             z === 0 || z === 5 || roll > 0.6
               ? "plain"
               : z < 5
                 ? kinds[z - 1]
                 : kinds[Math.min(3, Math.floor((roll / 0.6) * 4))];
-          if ((z === 5 && roll < 0.2) || (z > 5 && roll > 0.93)) {
+          if (!mix && ((z === 5 && roll < 0.2) || (z > 5 && roll > 0.93))) {
             w.holes.push({ x, y, r: 15, free: true });
             continue;
           }
@@ -2125,7 +2135,9 @@
         if (soloFlight()) beginQuest();
         w.startStep = -1;
         if (!ghosting) flown = { xy: [], sc: [] };
-        w.ra = WORLD ? seeded("moth world " + WORLD) : daily ? seeded("moth " + DAY) : null;
+        w.stage = inPublicWorld ? campaignStage : -1;
+        w.charge = 0;
+        w.ra = w.stage >= 0 ? seeded("moth campaign " + STAGES[w.stage].id) : WORLD ? seeded("moth world " + WORLD) : daily ? seeded("moth " + DAY) : null;
         w.nodes = [];
         w.zone = 0;
         w.holes = [];
@@ -2205,6 +2217,10 @@
           charged: 0,
           state: "ready",
           active: false,
+          contributed: false,
+          canLift: false,
+          apexAt: -99,
+          lift: 0,
           record: 0,
           deadT: 0,
           // The score and the hole's terms: the score, the most it held, bounces paid and banked,
@@ -2275,7 +2291,44 @@
         m.vy = dy * scale;
       }
 
-      function launch(target = null) {
+      function resetLift(m) {
+        m.canLift = false;
+        m.apexAt = -99;
+        m.lift = 0;
+      }
+      function canRecover(m) {
+        if (!m.canLift || m.node || m.apexAt < 0 || w.stepN - m.apexAt >= 14) return false;
+        const gap = far(m.x, m.y) - w.hz;
+        if (gap < 6 + (10 * STEP * Math.max(0, -(m.vx * m.x + m.vy * m.y) / (gap + w.hz)))) return false;
+        const x = m.x + m.vx * STEP, y = m.y + m.vy * STEP;
+        return !w.nodes.some(n => !n.gone && (n !== m.from || m.left) &&
+          within(x - n.x, y - n.y, catchReach(n, n.r, catchMargin()))) &&
+          !w.holes.some(h => within(x - h.x, y - h.y, h.r + 10));
+      }
+      function liftOff(m) {
+        const d = far(m.x, m.y) || 1, ux = m.x / d, uy = m.y / d;
+        let dx = ux, dy = uy, best = 210;
+        for (const n of w.nodes) {
+          if (n.gone || n === m.from) continue;
+          const x = n.x - m.x, y = n.y - m.y, r = far(x, y);
+          if (r < best && x * ux + y * uy > 0.5 * r) {
+            best = r;
+            dx = x / r;
+            dy = y / r;
+          }
+        }
+        const radial = ux * m.vx + uy * m.vy;
+        m.vx = 0.65 * (m.vx - radial * ux) + dx * 210;
+        m.vy = 0.65 * (m.vy - radial * uy) + dy * 210;
+        m.canLift = false;
+        m.lift = 0.3;
+        m.liftEnd = m.fly + m.lift;
+        m.buf = 0;
+        m.flyTap = -99;
+        burst(m.x, m.y, 12, RATI.mint, 145);
+        beep(620, 0.13, "triangle", 0.08);
+      }
+      function launch(target = null, manual = false) {
         const v = speed() * 2.5;
         w.p.signReady = false;
         w.p.boostTo = target;
@@ -2288,6 +2341,10 @@
         w.p.from = w.p.node;
         w.p.node = null;
         w.p.comet = w.p.charged ? 2 : 0;
+        if (inPublicWorld) {
+          resetLift(w.p);
+          w.p.canLift = manual && !target && !w.p.comet;
+        }
         w.p.charged = 0;
         w.p.fly = 0;
         w.p.left = false;
@@ -2388,6 +2445,7 @@
       function land(n, perfect, cr, dx, dy) {
         const was = w.p.pot.score;
         w.p.node = n;
+        if (inPublicWorld) resetLift(w.p);
         // A moth lights an ember, and once lit it burns down whether or not a moth stays.
         if (n.type === "fade") n.burn = true;
         w.p.landAt = w.stepN;
@@ -2487,6 +2545,11 @@
           }
         } else beep(196, 0.1, "sine", 0.07);
         w.p.signReady = !!inOrder && perfect && !c.done;
+        if (w.stage >= 0 && w.p.active) {
+          const earned = w.p.pot.score - was;
+          if (earned > 0 || (n.rev && w.moths[n.rev - 1]?.state === "cocoon")) w.p.contributed = true;
+          w.charge += Math.max(0, earned);
+        }
         if (n.rev) revive(n);
       }
 
@@ -2495,6 +2558,7 @@
       function cocoon(i, idle = false) {
         const m = w.moths[i], l = lead(), a = datan2(l.y, l.x) + (i % 2 ? 1 : -1) * (0.22 + 0.18 * (i >> 1));
         const d = w.hz + (idle ? 140 : 215);
+        resetLift(m);
         const n = mkNode(dcos(a) * d, dsin(a) * d, 25, { rev: i + 1, seen: true });
         Object.assign(m, { state: "cocoon", idle, node: n, from: null, boostTo: null, x: n.x, y: n.y,
           vx: 0, vy: 0, signReady: false, combo: 0, comet: 0, landAt: w.stepN });
@@ -2504,7 +2568,7 @@
         const a = datan2(n.y, n.x);
         const pos = rescued ? w.p.ang + Math.PI : a;
         // Keep this flight's input history for the hosted replay, but start a fresh score.
-        Object.assign(m, mkMoth(n), { record: m.record, taps: m.taps, state: "play",
+        Object.assign(m, mkMoth(n), { record: m.record, taps: m.taps, contributed: m.contributed, state: "play",
           rad: n.r, ang: pos, landAt: w.stepN, x: n.x + n.r * dcos(pos), y: n.y + n.r * dsin(pos) });
         if (!rescued) {
           n.gone = true;
@@ -2663,6 +2727,7 @@
       // A black hole throws the moth back, along (ux, uy) from its centre.
       // Each bounce costs more than the last: 1, 3, 5, 7 and so on.
       function bounceOff(ux, uy, v, hole) {
+        if (inPublicWorld) resetLift(w.p);
         w.p.boostTo = null;
         const was = w.p.pot.score,
           paid = !hole?.free && !w.p.pot.free;
@@ -2802,7 +2867,8 @@
           w.p.state = "play";
           w.startStep = w.stepN;
         }
-        if (w.p.node) launch(signTarget());
+        if (w.p.node) launch(signTarget(), true);
+        else if (inPublicWorld && canRecover(w.p)) liftOff(w.p);
         else {
           w.p.buf = 0.12;
           w.p.flyTap = w.stepN;
@@ -3663,7 +3729,7 @@
         w.p.buf -= dt;
         if (w.p.node && w.p.buf > 0 && w.p.state === "play") {
           w.p.buf = 0;
-          launch();
+          launch(null, true);
         }
 
         if (w.p.node) {
@@ -3716,9 +3782,10 @@
             attract(w.p, hx, hy, d2, dt);
           }
           // Miss, and the hole reels the moth back in: the leap bends, then falls.
-          if (w.p.fly > FLY) {
+          if (w.p.lift > 0) w.p.lift = Math.max(0, w.p.lift - dt);
+          else if (w.p.fly > FLY) {
             const fd = far(w.p.x, w.p.y) || 1,
-              pullK = Math.min(1, Math.min(4, (w.p.fly - FLY) * 5) * dt);
+              pullK = Math.min(1, Math.min(4, (w.p.fly - FLY - (w.p.apexAt >= 0 && !w.p.canLift ? w.p.liftEnd - FLY : 0)) * 5) * dt);
             if (w.p.fly - dt <= FLY) {
               w.p.combo = 0;
               w.p.comet = 0;
@@ -3846,6 +3913,8 @@
           freeT = Math.max(0, freeT - dt * 1.5);
           hueCur += (ZONES[w.zone][1] - hueCur) * Math.min(1, dt * 1.5);
         }
+        if (inPublicWorld)
+          for (const m of w.moths) if (m.canLift && m.apexAt < 0) m.lastGap = far(m.x, m.y) - w.hz;
         if (w.p.state === "play") w.runT += dt;
         if (w.p.state === "play") {
           // The sky falls as fast as the dark used to rise, and the hole is never far behind.
@@ -3899,6 +3968,8 @@
         for (const m of w.moths) {
           w.p = m;
           flyMoth(dt, real, m === first);
+          if (m.canLift && m.apexAt < 0 && m.fly > FLY && far(m.x, m.y) - w.hz <= m.lastGap)
+            m.apexAt = w.stepN + 1;
         }
         if (inPublicWorld) w.nodes = w.nodes.filter((n) => !n.gone || n.type === "fade");
         // A moth that has just caught a star knocks off any moth that was on it first.
@@ -5107,6 +5178,7 @@ void main(){
 
       // Pose around the hit point. Never ease the heading or delay a tap.
       function mothPose(m, gather = 0) {
+        if (inPublicWorld && m.canLift && canRecover(m)) return { ...wingBeat(0), fore: 1.22, hind: 1.14 };
         if (RM) return wingBeat(0);
         if (m.node) {
           const pose = wingBeat(time * 17);
@@ -5161,7 +5233,7 @@ void main(){
           tier = tierAt(m.pot.score, m.pot.bounceN),
           local = m === mine(),
           col = local ? TIERS[tier] : mothCol(w.moths.indexOf(m)),
-          glow = local ? HALOS[tier] : col;
+          glow = local && canRecover(m) ? RATI.mint : local ? HALOS[tier] : col;
         drawMoth(m.x, m.y, head, mothPose(m, gather), col, 1.25, glow, (m === w.p ? 7 + 1.5 * tier : 8) * S);
       }
 
