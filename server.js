@@ -412,7 +412,7 @@ const server = http.createServer((req, res) => {
       "text/html; charset=utf-8",
     );
   }
-  const song = /^\/songs\/([1-5]|5-es-[12])\.m4a$/.exec(url.pathname);
+  const song = /^\/songs\/([1-5]|5-es-[12]|amen-drift|tape-worn-momentum)\.m4a$/.exec(url.pathname);
   if (req.method === "GET" && song) return sendSong(req, res, song[1]);
   if (req.method === "GET" && url.pathname === "/api/board") {
     const day = url.searchParams.get("day");
