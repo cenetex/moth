@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const { once } = require("node:events");
+const { mock } = require("node:test");
 const { SIM, WORLD_SIM } = require("./replay");
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "moth-seats-"));
@@ -38,8 +39,9 @@ async function post(id, fields = {}, status = 200) {
   assert(!text.includes("moth-seat-player-"), "seat replies never return identifiers");
   return JSON.parse(text);
 }
-function dial(id, name, tab = "test-tab", worldSim = WORLD_SIM) {
+function dial(id, name, tab = "test-tab", worldSim = WORLD_SIM, stage) {
   const q = new URLSearchParams({ id, name, tab, v: SIM, worldSim });
+  if (stage !== undefined) q.set("stage", stage);
   return new WebSocket(api.replace("http:", "ws:") + "/world?" + q);
 }
 function event(ws, type) {
@@ -61,6 +63,85 @@ function message(ws, type) {
     }
     ws.addEventListener("message", receive);
   });
+}
+
+async function campaignChecks(game) {
+  const pilot = player(60), partner = player(61), spectator = player(62);
+  const resume = (id) => post(id, { stage: -1 });
+  const start = await resume(pilot);
+  assert.deepEqual([start.stage, start.cleared, start.top], [0, 0, []]);
+  for (const stage of [-2, "0", null, 1, 5]) await post(pilot, { stage }, 400);
+  await post(pilot, { stage: 0, taps: [165], name: start.name }, 400);
+  const connect = (id, stage) => dial(id, start.name, "campaign", WORLD_SIM, stage);
+  assert.equal((await event(connect(pilot, 1), "close")).reason, "Stage locked");
+  const previous = fs.readFileSync(levels, "utf8");
+  const save = path.join(dir, "campaign.v1.json");
+  mock.timers.enable({ apis: ["setInterval"] });
+  for (const stage of [0, 1, 2, 3, 4, 0]) {
+    const replay = stage === 0 && fs.existsSync(save);
+    assert.equal((await post(pilot, { stage })).stage, stage);
+    const ws = connect(pilot, stage);
+    const round = await message(ws, "round");
+    assert.deepEqual([round.stage, round.snapshot.stage, round.snapshot.charge], [stage, stage, 0]);
+    const room = game.rooms.get(start.name);
+    const clear = message(ws, "clear");
+    let teammate, passive, idleResult;
+    if (!stage && !replay) {
+      assert.equal((await event(connect(partner), "close")).reason, "World changed");
+      assert.equal((await resume(partner)).name, start.name);
+      teammate = connect(partner, stage);
+      await message(teammate, "round");
+      ws.send(JSON.stringify({ t: "clear", cleared: 5, charge: 10000 }));
+      fs.mkdirSync(save + ".tmp");
+    }
+    for (let s = 0; s < 12000 && !room.winners; s += 23) {
+      now = round.t0 + Math.floor(s * 1000 / 60) + 1;
+      const clients = teammate ? [ws, teammate] : [ws];
+      for (const client of clients) {
+        const echoes = clients.map((peer) => message(peer, "tap"));
+        client.send(JSON.stringify({ t: "tap", r: 1, s }));
+        for (const echo of await Promise.all(echoes)) assert.equal(echo.s, s);
+      }
+      mock.timers.tick(100);
+      const sky = room.sim.snapshot();
+      if (teammate && sky.charge >= 30 && sky.moths[1].contributed) {
+        const gone = message(ws, "presence");
+        teammate.close();
+        await gone;
+        teammate = null;
+        passive = connect(spectator, stage);
+        const joined = await message(passive, "round");
+        assert.equal(joined.seat, 1);
+        assert.equal(joined.snapshot.charge, sky.charge);
+        idleResult = message(passive, "clear");
+      }
+    }
+    assert(room.winners);
+    if (!stage && !replay) {
+      assert(room.retrying && passive);
+      assert.equal((await resume(pilot)).cleared, 0, "failed save cannot unlock a stage");
+      assert.notEqual((await resume(spectator)).name, start.name);
+      fs.rmdirSync(save + ".tmp");
+      mock.timers.tick(2000);
+      assert.equal((await idleResult).eligible, false, "seat reuse grants no credit");
+      assert.equal((await resume(partner)).cleared, 1, "a departed contributor earns the clear");
+      assert.equal((await resume(spectator)).cleared, 0);
+    }
+    const result = await clear;
+    assert.deepEqual([result.stage, result.eligible, result.cleared], [stage, true, replay ? 5 : stage + 1]);
+    assert(!game.rooms.has(start.name));
+    assert.equal((await resume(pilot)).stage, Math.min(result.cleared, 4));
+    now += 60001;
+  }
+  mock.timers.reset();
+  assert.equal(fs.readFileSync(levels, "utf8"), previous);
+  const data = fs.readFileSync(save, "utf8");
+  assert(!data.includes(pilot));
+  assert.deepEqual(Object.values(JSON.parse(data)).map((ids) => ids.length).sort(), [1, 5]);
+  server.close();
+  await boot();
+  assert.equal((await resume(pilot)).cleared, 5);
+  assert.equal((await resume(partner)).stage, 1);
 }
 
 async function main() {
@@ -215,12 +296,13 @@ async function main() {
   assert(!json.includes(first) && !json.includes("obsolete") && !json.includes("until"));
   assert.equal(JSON.parse(json)[name].level, 32);
   server.close();
-  await boot();
+  const restarted = await boot();
   assert.deepEqual((await post(first,{ name: second })).top, last.top);
+  await campaignChecks(restarted);
   now += 60001;
   for (let i = 0; i < 30; i++) await post(first);
   await post(first, {}, 429);
-  console.log("ok: drop-in Worlds, individual scores, top ten, persistence, joins, idle exits and replays");
+  console.log("ok: campaign clears, drop-in Worlds, individual scores, top ten, persistence, joins, idle exits and replays");
 }
 
 setTimeout(() => { throw new Error("seat test timed out"); }, 30000);
