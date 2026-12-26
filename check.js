@@ -1481,11 +1481,11 @@ const post = (port, body) =>
     assert.strictEqual(vm.runInContext("lang", game("?lang=en", "", { navigator: { language: "es-MX" } })), "en", "?lang=en overrides Spanish");
 
     // Spanish theme song random selection, crossfade on language switch, and fallback when missing.
-    const audioFor = (search, rand = 0) => {
+    const audioFor = (search, rand = 0, zone = 1) => {
       const created = [], gains = [];
       class FakeAudio {
         constructor() { this.paused = true; created.push(this); }
-        play() { this.paused = false; return Promise.resolve(); }
+        play() { this.paused = false; this.plays = (this.plays || 0) + 1; this.onplay?.(); return Promise.resolve(); }
         pause() { this.paused = true; }
       }
       class FakeAC {
@@ -1512,7 +1512,7 @@ const post = (port, body) =>
         Math: Object.assign(Object.create(Math), { random: () => rand }),
         document: { ...docEs, hidden: false },
       });
-      vm.runInContext('sound(); w.p.pot.zoneTop = 1; music(true)', c);
+      vm.runInContext(`sound(); w.p.pot.zoneTop = ${zone}; music(true)`, c);
       return { c, el: created[0], created, gains };
     };
     const esAudio1 = audioFor("?lang=es", 0);
@@ -1536,6 +1536,36 @@ const post = (port, body) =>
     vm.runInContext("toggleMusic()", enAudio.c);
     assert.strictEqual(enAudio.created[0].paused, true, "muting stops fading deck");
     assert.strictEqual(enAudio.created[1].paused, true, "muting stops active deck");
+
+    const jungle = audioFor("?lang=en", 0, 0);
+    const runMusic = src => vm.runInContext(src, jungle.c);
+    runMusic("inPublicWorld = true; w.stage = 1; music()");
+    assert.strictEqual(jungle.created.length, 0, "Night Sky keeps its quiet opening");
+    const first = runMusic("w.stage = 2; music(); el");
+    assert(first && !first.paused, "Jungle music starts at the first perch");
+    assert.strictEqual(first.src, "songs/amen-drift.m4a");
+    assert.strictEqual(runMusic("w.stage = 3; music(); w.stage = 4; music(); el"), first);
+    assert.strictEqual(first.plays, 1, "crossing between Jungle stages keeps the same playback");
+    assert.strictEqual(runMusic("el.onended(); el.src"), "songs/tape-worn-momentum.m4a");
+    assert(runMusic("document.hidden = true; music(); el.paused"));
+    assert(runMusic("document.hidden = false; music(); !el.paused"));
+    assert(runMusic("toggleMusic(); el.paused"));
+    assert(runMusic("toggleMusic(); !el.paused"));
+    assert.strictEqual(runMusic("el.onended(); el.src"), "songs/amen-drift.m4a");
+    assert(runMusic("w.p.pot.zoneTop = 2; music(); leaveSky(); music(); !playing"),
+      "Jungle flight never adds classic songs to a silent queue");
+
+    assert.strictEqual(runMusic("inPublicWorld = true; w.stage = 2; music(); el.src"), "songs/tape-worn-momentum.m4a",
+      "a short visit changes the opening song next time");
+    assert.strictEqual(runMusic("el.onerror(); el.src"), "songs/amen-drift.m4a");
+    assert(runMusic("el.onerror(); music(); !playing"), "two unavailable tracks stop without a request loop");
+
+    const mixed = audioFor("?lang=en").c;
+    vm.runInContext("inPublicWorld = true; w.stage = 2; w.p.pot.zoneTop = 0; music()", mixed);
+    await new Promise(setImmediate);
+    assert.strictEqual(vm.runInContext('setLang("es"); el.src', mixed), "songs/amen-drift.m4a");
+    assert.strictEqual(vm.runInContext("leaveSky(); music(); el.src", mixed), "songs/5-es-1.m4a",
+      "leaving Jungle restores the previous theme in the current language");
   }
 
   await new Promise((r) => server.listen(0, r));
@@ -1744,14 +1774,15 @@ const post = (port, body) =>
   const end = await song("bytes=-100");
   assert.strictEqual((await end.arrayBuffer()).byteLength, 100);
   assert.strictEqual((await song(`bytes=${size}-`)).status, 416);
-  for (const name of ["5-es-1", "5-es-2"]) {
+  for (const name of ["5-es-1", "5-es-2", "amen-drift", "tape-worn-momentum"]) {
     const r = await fetch(`http://127.0.0.1:${port}/songs/${name}.m4a`);
     assert.strictEqual(r.status, 200);
     assert.strictEqual(r.headers.get("content-type"), "audio/mp4");
+    await r.body.cancel();
+    const range = await fetch(`http://127.0.0.1:${port}/songs/${name}.m4a`, { headers: { range: "bytes=0-1" } });
+    assert.strictEqual(range.status, 206);
+    assert.strictEqual((await range.arrayBuffer()).byteLength, 2);
   }
-  const esRange = await fetch(`http://127.0.0.1:${port}/songs/5-es-1.m4a`, { headers: { range: "bytes=0-1" } });
-  assert.strictEqual(esRange.status, 206);
-  assert.strictEqual((await esRange.arrayBuffer()).byteLength, 2);
 
   server.close();
   console.log("ok", {

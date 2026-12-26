@@ -984,10 +984,11 @@
         } catch (e) {}
       }
 
-      // No music until zone 2. The first time a run reaches a zone, its song joins the queue, unless it
+      // Outside Jungle, no music until zone 2. The first time a run reaches a zone, its song joins the queue, unless it
       // is already there. The queue plays on through later runs, then falls silent.
       // File names never change, as browsers keep them.
-      const songs = [5, 1, 2, 3, 4];
+      const songs = [5, 1, 2, 3, 4], zoneQueue = [];
+      const jungleSongs = ["amen-drift", "tape-worn-momentum"];
       const esThemes = ["5-es-1", "5-es-2"];
       const pickEsTheme = () => esThemes[Math.floor(Math.random() * esThemes.length)];
       const XFADE = 1.5,
@@ -997,7 +998,7 @@
         loaded = "",
         esTheme = pickEsTheme(),
         esSongMissing = false,
-        queue = [],
+        queue = zoneQueue,
         songTop = 0,
         playing = false,
         fading = [],
@@ -1007,16 +1008,27 @@
       function makeDeck(file) {
         const a = new Audio();
         a.src = "songs/" + file + ".m4a";
+        a.onplay = () => {
+          if (el === a && queue !== zoneQueue && queue[1]) store("moth.jungleNext", queue[1]);
+        };
         a.onended = () => {
-          if (el !== a) return;
+          if (el !== a || !queue.length) return;
           const ended = queue.shift();
+          if (queue !== zoneQueue) queue.push(ended);
           if (ended === 5) esTheme = pickEsTheme();
           playing = false;
           music();
         };
         a.onerror = () => {
           if (el !== a) return;
-          if (esThemes.includes(loaded)) {
+          if (queue !== zoneQueue) {
+            queue.shift();
+            xfading = false;
+            a.onplaying = null;
+            loaded = "";
+            playing = false;
+            music();
+          } else if (esThemes.includes(loaded)) {
             esSongMissing = true;
             loaded = "5";
             a.src = "songs/5.m4a";
@@ -1030,7 +1042,7 @@
       }
       function fadeOutDeck(oldEl, oldVol, dur = XFADE) {
         if (!oldEl || !oldVol) return;
-        oldEl.onended = oldEl.onerror = oldEl.onplaying = null;
+        oldEl.onplay = oldEl.onended = oldEl.onerror = oldEl.onplaying = null;
         try {
           const now = ac.currentTime;
           const cur = typeof oldVol.gain.value === "number" ? oldVol.gain.value : MUSIC_VOL;
@@ -1068,20 +1080,16 @@
           el = next.el;
           vol = next.vol;
           loaded = file;
+          fadeOutDeck(prevEl, prevVol);
           xfading = true;
           let started = false;
           const go = () => {
             if (started) return;
             started = true;
             next.el.onplaying = null;
+            if (el !== next.el) return;
             xfading = false;
-            if (el !== next.el || !playing) {
-              try {
-                if (!playing) { prevEl.pause(); prevVol.disconnect?.(); next.el.pause(); }
-              } catch (e) {}
-              return;
-            }
-            fadeOutDeck(prevEl, prevVol, XFADE);
+            if (!playing) return;
             try {
               const now = ac.currentTime;
               next.vol.gain.cancelScheduledValues(now);
@@ -1092,20 +1100,37 @@
           };
           next.el.onplaying = go;
           next.el.play().then(go, () => {
-            xfading = false;
+            if (el === next.el) xfading = false;
           });
         } catch (e) {
           xfading = false;
         }
       }
       function music(touch) {
-        songTop = Math.min(songTop, w.p.pot.zoneTop);
-        while (songTop < w.p.pot.zoneTop) {
-          const s = songs[songTop++];
-          if (s && !queue.includes(s)) queue.push(s);
+        const jungle = inPublicWorld && w.stage >= 2;
+        const wasJungle = queue !== zoneQueue, changed = jungle !== wasJungle;
+        if (changed) {
+          queue = jungle ? jungleSongs.slice() : zoneQueue;
+          if (jungle && store("moth.jungleNext") === queue[1]) queue.reverse();
+          songTop = 0;
+        }
+        if (!jungle) {
+          songTop = Math.min(songTop, w.p.pot.zoneTop);
+          while (songTop < w.p.pot.zoneTop) {
+            const s = songs[songTop++];
+            if (s && !queue.includes(s)) queue.push(s);
+          }
         }
         const on = !!(ac && queue.length && musicOn && !document.hidden);
+        if (changed && playing && on) return crossfadeTo(songFile(queue[0]));
+        if (changed && playing && !queue.length && musicOn && !document.hidden) {
+          fadeOutDeck(el, vol, 0.5);
+          el = vol = null;
+          playing = xfading = false;
+          return;
+        }
         // A browser may refuse a song until the next touch.
+        if (!on && fading.length && (!musicOn || document.hidden)) stopFading();
         if (on === playing && !(touch && on && el && el.paused && !xfading)) return;
         playing = on;
         try {
