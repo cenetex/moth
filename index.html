@@ -2212,9 +2212,9 @@
             dy = y / r;
           }
         }
-        const radial = ux * m.vx + uy * m.vy;
-        m.vx = 0.65 * (m.vx - radial * ux) + dx * 210;
-        m.vy = 0.65 * (m.vy - radial * uy) + dy * 210;
+        const radial = ux * m.vx + uy * m.vy, push = soloCampaign ? 300 : 210;
+        m.vx = 0.65 * (m.vx - radial * ux) + dx * push;
+        m.vy = 0.65 * (m.vy - radial * uy) + dy * push;
         m.canLift = false;
         m.lift = 0.3;
         m.liftEnd = m.fly + m.lift;

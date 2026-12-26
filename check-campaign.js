@@ -131,6 +131,7 @@ vm.runInContext(`
     assert.equal(w.charge, 0);
     if (i === 0) {
       assert.equal(w.p.state, "ready");
+      for (let j = 0; j < 30; j++) frame(clock += 1000 / 60);
       press();
       assert(w.p.canLift);
     } else {
@@ -172,7 +173,15 @@ vm.runInContext(`
   assert(daily && !soloCampaign && results.worlds && campaignCleared() === 5);
   selectStage(2);
   assert.equal(campaignIndex(), 2);
-  press(); leaveSky();
+  press();
+  w.nodes = []; w.holes = [];
+  Object.assign(w.p, { x: 0, y: -300, vx: 0, vy: 0, fly: FLY + STEP, apexAt: w.stepN });
+  press();
+  assert.equal(w.p.vy, -300, "a solo apex tap gives a stronger outward push");
+  assert(!w.p.canLift && w.p.lift === 0.3);
+  for (let i = 0; i < 18; i++) flyMoth(STEP, STEP, false);
+  assert(Math.abs(w.p.y + 390) < 0.01, "90 units of unopposed lift");
+  leaveSky();
   assert.equal(campaignCleared(), 5);
   selectBoard(false); press();
   assert(w.stage === -1 && daily && !w.p.canLift);
