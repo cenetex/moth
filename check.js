@@ -1419,7 +1419,7 @@ const post = (port, body) =>
       panel = (x, y, width) => widths.push(width);
       w.stage = 1;
       for (const charge of [0, 15, 65]) { w.charge = charge; drawJourney(1); }
-      return widths;
+      return widths.slice();
     })()`, journey);
     assert(labels.length && labels.every(label => label === "‹  NIGHT SKY II"), "only the current stage needs text");
     assert.equal(vm.runInContext(`(() => {
