@@ -1061,7 +1061,21 @@ const post = (port, body) =>
     const restored = game("", "", { localStorage: c.localStorage });
     assert(vm.runInContext("campaignIndex() === 3 && w.stage === 3", restored));
     vm.runInContext("gotBoard({ day: DAY, top: [], campaignCleared: 1 }); press()", restored);
-    assert(vm.runInContext("soloCampaign && w.stage === 3", restored), "older progress cannot relock a stage");
+    const run = src => vm.runInContext(src, restored);
+    assert(run("soloCampaign && w.stage === 3"), "older progress cannot relock a stage");
+    const saved = run("best");
+    run(`
+      w.charge = w.p.pot.peak = 24;
+      Object.assign(w.p, { x: 0, y: -w.hz, vx: 0, vy: 30 });
+      step();
+      for (let i = 0; i < 360; i++) step();
+    `);
+    assert(run('w.p.state === "dead" && !soloCampaign && !inPublicWorld && !w.nodes.some(n => n.rev)'));
+    assert(run("results.worlds && campaignIndex() === 3 && campaignCleared() === 3"));
+    assert.equal(run("best"), saved, "a Worlds death leaves classic records alone");
+    run("press()");
+    assert(run('soloCampaign && w.stage === 3 && w.charge === 0 && w.p.state === "play" && !w.p.node && w.p.canLift'),
+      "only a tap starts a fresh attempt at the same stage");
   }
 
   // The packed build still uses the hosted daily board. Worlds never needs a seat or room.
@@ -1407,7 +1421,13 @@ const post = (port, body) =>
       for (const charge of [0, 15, 65]) { w.charge = charge; drawJourney(1); }
       return widths;
     })()`, journey);
-    assert(labels.includes("Light stars to open the wormhole") && !labels.includes("XV / LX"));
+    assert(labels.length && labels.every(label => label === "‹  NIGHT SKY II"), "only the current stage needs text");
+    assert.equal(vm.runInContext(`(() => {
+      const stops = [];
+      drawDestination = (x, y, u, next) => stops.push(next?.id || "finish");
+      for (let i = 0; i < STAGES.length; i++) { w.stage = i; drawJourney(1); }
+      return stops.join();
+    })()`, journey), "night-2,jungle-1,jungle-2,jungle-3,finish");
     assert.deepEqual([...bar], [bar[0], bar[0], bar[0] / 4, bar[0], bar[0]], "empty, quarter and capped wormhole charge");
 
     const trail = src => vm.runInContext(src, journey);
@@ -1477,7 +1497,7 @@ const post = (port, body) =>
     assert.strictEqual(vm.runInContext("lang", game("?lang=es", "", { navigator: { language: "en-US" } })), "es", "?lang=es overrides English");
     assert.strictEqual(vm.runInContext("lang", game("?lang=en", "", { navigator: { language: "es-MX" } })), "en", "?lang=en overrides Spanish");
 
-    // Spanish theme song random selection, crossfade on language switch, and fallback when missing.
+    // Spanish theme song random selection, queued language switch, and fallback when missing.
     const audioFor = (search, rand = 0, zone = 1) => {
       const created = [], gains = [];
       class FakeAudio {
@@ -1522,17 +1542,12 @@ const post = (port, body) =>
     const enAudio = audioFor("?lang=en", 0);
     assert.strictEqual(enAudio.el.src, "songs/5.m4a");
     vm.runInContext('setLang("es")', enAudio.c);
-    assert.strictEqual(enAudio.created.length, 2, "switching to Spanish opens a second deck instead of restarting");
-    assert.strictEqual(enAudio.created[0].src, "songs/5.m4a");
-    assert.strictEqual(enAudio.created[1].src, "songs/5-es-1.m4a");
-    await new Promise(setImmediate);
-    assert.strictEqual(enAudio.created[0].paused, false);
-    assert.strictEqual(enAudio.created[1].paused, false);
-    assert(enAudio.gains[0].gain.ramps.some(([v]) => v === 0), "previous English deck fades out to 0");
-    assert(enAudio.gains[1].gain.ramps.some(([v]) => v === 0.35), "Spanish deck fades in to 0.35");
-    vm.runInContext("toggleMusic()", enAudio.c);
-    assert.strictEqual(enAudio.created[0].paused, true, "muting stops fading deck");
-    assert.strictEqual(enAudio.created[1].paused, true, "muting stops active deck");
+    assert.strictEqual(enAudio.created.length, 1);
+    assert.strictEqual(enAudio.el.src, "songs/5.m4a", "changing language lets the current song finish");
+    vm.runInContext("toggleMusic(); toggleMusic()", enAudio.c);
+    assert.strictEqual(enAudio.el.src, "songs/5.m4a", "unmuting resumes the same track");
+    enAudio.el.onended();
+    assert.strictEqual(enAudio.el.src, "songs/5-es-1.m4a");
 
     const jungle = audioFor("?lang=en", 0, 0);
     const runMusic = src => vm.runInContext(src, jungle.c);
@@ -1549,20 +1564,26 @@ const post = (port, body) =>
     assert(runMusic("toggleMusic(); el.paused"));
     assert(runMusic("toggleMusic(); !el.paused"));
     assert.strictEqual(runMusic("el.onended(); el.src"), "songs/amen-drift.m4a");
-    assert(runMusic("w.p.pot.zoneTop = 2; music(); leaveSky(); music(); !playing"),
-      "Jungle flight never adds classic songs to a silent queue");
-
-    assert.strictEqual(runMusic("inPublicWorld = true; w.stage = 2; music(); el.src"), "songs/tape-worn-momentum.m4a",
-      "a short visit changes the opening song next time");
-    assert.strictEqual(runMusic("el.onerror(); el.src"), "songs/amen-drift.m4a");
+    assert(runMusic("w.p.pot.zoneTop = 2; music(); leaveSky(); music(); playing && !el.paused"));
+    assert.strictEqual(first.src, "songs/amen-drift.m4a");
+    assert.strictEqual(runMusic("el.onended(); el.src"), "songs/tape-worn-momentum.m4a");
+    assert(runMusic("el.onended(); !playing"), "the queue drains outside Jungle");
+    assert.strictEqual(runMusic("inPublicWorld = true; w.stage = 2; music(); el.src"), "songs/amen-drift.m4a");
+    assert.strictEqual(runMusic("el.onerror(); el.src"), "songs/tape-worn-momentum.m4a");
     assert(runMusic("el.onerror(); music(); !playing"), "two unavailable tracks stop without a request loop");
 
-    const mixed = audioFor("?lang=en").c;
-    vm.runInContext("inPublicWorld = true; w.stage = 2; w.p.pot.zoneTop = 0; music()", mixed);
-    await new Promise(setImmediate);
-    assert.strictEqual(vm.runInContext('setLang("es"); el.src', mixed), "songs/amen-drift.m4a");
-    assert.strictEqual(vm.runInContext("leaveSky(); music(); el.src", mixed), "songs/5-es-1.m4a",
-      "leaving Jungle restores the previous theme in the current language");
+    const mixed = audioFor("?lang=en", 0, 2);
+    const runMixed = src => vm.runInContext(src, mixed.c);
+    runMixed("inPublicWorld = true; w.stage = 2; w.p.pot.zoneTop = 0; music()");
+    assert.strictEqual(mixed.el.src, "songs/5.m4a");
+    assert.strictEqual(mixed.el.plays, 1);
+    assert.strictEqual(runMixed("el.onended(); el.src"), "songs/1.m4a", "earlier unlocks keep their place");
+    assert.strictEqual(runMixed("el.onended(); el.src"), "songs/amen-drift.m4a");
+    runMixed("leaveSky(); music(); inPublicWorld = true; w.stage = 2; music()");
+    assert.strictEqual(mixed.el.plays, 3, "leaving and re-entering never restarts a song");
+    assert.strictEqual(runMixed("queue.length"), 2);
+    assert.strictEqual(runMixed("el.onended(); el.src"), "songs/tape-worn-momentum.m4a");
+    assert.strictEqual(mixed.created.length, 1);
   }
 
   await new Promise((r) => server.listen(0, r));

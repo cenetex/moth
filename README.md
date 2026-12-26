@@ -17,7 +17,7 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 - Bounce out of the hole for 1, 3, 5, … points. Tap just before or after impact for a boost. New zones bank up to two free bounces, shown by rings around the hole.
 - Each small black hole offers one free bounce shared by everyone. Its mint ring goes dark when used.
 - Watch an ember’s fuse. When it runs out or the big hole swallows the ember, the blast throws off riders and can ignite nearby embers.
-- Music starts in zone 2 or on arrival in Jungle. Press **M** to toggle it.
+- Music starts in zone 2 or on arrival in Jungle. New songs queue behind the current track, even across wormholes and retries. Press **M** to toggle it.
 - Moth supports English and Spanish, detected from your browser language (or `?lang=en` / `?lang=es`). Off the sky, tap **EN · ES** in the top-right corner to switch.
 
 ![A flight in Moth](docs/play.jpg)
@@ -28,13 +28,13 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 
 | Mode | How to start | How scores work |
 | --- | --- | --- |
-| Worlds | Tap to continue. Pick a lit star on the trail or use the up and down keys to revisit a stage. | New stars and completed signs charge the wormhole. Bounces and falls keep your charge. |
+| Worlds | Tap to continue. Pick a lit star on the trail or use the up and down keys to revisit a stage. | New stars and completed signs charge the wormhole. Bounces keep your charge. A fall ends the attempt. |
 | Solo | Select **Solo** for classic Moth. | Everyone flies the same daily sky. Ghosts reset daily. The global board keeps your best verified flight across days under the same rules. |
 | Friends | Select **Friends** to join or create a room, or open a [room link](https://moth-lanterns.fly.dev/?world=lanterns). | The room shares a score, bounce costs and free bounces. Each moth keeps its own combo and sign multiplier. These rounds are unranked. |
 
 ### Worlds
 
-Fly through two Night Sky stages and three Jungle stages. Tap when your wings spread and glow mint at the top of a leap for one extra push away from the hole. A fallen moth hatches again. When the bar fills, the stars fall into the black hole. Your moth bounces once and dives through the wormhole to the next perch.
+Fly through two Night Sky stages and three Jungle stages. Tap when your wings spread and glow mint at the top of a leap for one extra push away from the hole. If you fall, tap to retry that stage with an empty bar. When the bar fills, the stars fall into the black hole. Your moth bounces once and dives through the wormhole. The next stage starts with a free bounce off the new hole toward the first star.
 
 Completed stages are saved in this browser on this site when storage is available. Press **Escape** or tap the stage name to return to the title. Leaving resets the current stage’s charge.
 

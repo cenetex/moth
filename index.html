@@ -269,7 +269,6 @@
         WORLDS: "MUNDOS",
         "NIGHT SKY": "CIELO NOCTURNO",
         JUNGLE: "SELVA",
-        "Light stars to open the wormhole": "Ilumina estrellas para abrir el agujero de gusano",
         "WORLDS COMPLETE": "MUNDOS COMPLETADOS",
         "World changed": "El mundo cambió",
         "Stage locked": "Etapa bloqueada",
@@ -384,7 +383,11 @@
         store("moth.lang", lang);
         applyLang();
         if (board?.local) localBoard();
-        if (queue[0] === 5 && el && loaded !== songFile(5) && playing) crossfadeTo(songFile(5));
+        if (loaded && isTheme(loaded)) {
+          const file = songFile(5);
+          for (let i = queue.length - 1; i > 0; i--) if (isTheme(queue[i])) queue.splice(i, 1);
+          if (file !== loaded) queue.push(file);
+        }
         redraw = true;
       }
       function toggleLang() {
@@ -680,6 +683,19 @@
           } else {
             selectedStage = campaignStage = next;
             reset();
+            Object.assign(w.p, { node: null, x: 0, y: 0, state: "play", active: true });
+            camY = -w.hz - 72;
+          }
+        }
+        if (p >= CROSS && soloCampaign) {
+          const arc = clamp01((p - 0.85) / 0.15);
+          w.p.y = -(w.hz + 7) * smooth((p - 0.78) / 0.07) - (RM ? 64 : 160) * arc * (1 - arc);
+          if (p === 1) {
+            w.startStep = w.stepN;
+            w.p.vy = 1;
+            rebound(0, -1, speed() * 2.5);
+            burst(w.p.x, w.p.y, 24, RATI.mint, 240);
+            beep(660, 0.3, "triangle", 0.12);
           }
         }
         drawTunnel(p);
@@ -903,169 +919,71 @@
         } catch (e) {}
       }
 
-      // Outside Jungle, no music until zone 2. The first time a run reaches a zone, its song joins the queue, unless it
-      // is already there. The queue plays on through later runs, then falls silent.
-      // File names never change, as browsers keep them.
-      const songs = [5, 1, 2, 3, 4], zoneQueue = [];
+      // The first entry owns the audio element until it ends. Stage changes only append songs.
+      const songs = [5, 1, 2, 3, 4], queue = [];
       const jungleSongs = ["amen-drift", "tape-worn-momentum"];
       const esThemes = ["5-es-1", "5-es-2"];
       const pickEsTheme = () => esThemes[Math.floor(Math.random() * esThemes.length)];
-      const XFADE = 1.5,
-        MUSIC_VOL = 0.35;
-      let el,
-        vol,
-        loaded = "",
-        esTheme = pickEsTheme(),
-        esSongMissing = false,
-        queue = zoneQueue,
-        songTop = 0,
-        playing = false,
-        fading = [],
-        xfading = false,
+      const isTheme = file => file === "5" || esThemes.includes(file);
+      const MUSIC_VOL = 0.35;
+      let el, vol, loaded = "", esTheme = pickEsTheme(), esSongMissing = false,
+        jungleActive = false, songTop = 0, playing = false,
         musicOn = store("moth.music") !== "off";
-      const songFile = (s) => (s === 5 && lang === "es" && !esSongMissing ? esTheme : String(s));
-      function makeDeck(file) {
-        const a = new Audio();
-        a.src = "songs/" + file + ".m4a";
-        a.onplay = () => {
-          if (el === a && queue !== zoneQueue && queue[1]) store("moth.jungleNext", queue[1]);
-        };
-        a.onended = () => {
-          if (el !== a || !queue.length) return;
-          const ended = queue.shift();
-          if (queue !== zoneQueue) queue.push(ended);
-          if (ended === 5) esTheme = pickEsTheme();
-          playing = false;
-          music();
-        };
-        a.onerror = () => {
-          if (el !== a) return;
-          if (queue !== zoneQueue) {
-            queue.shift();
-            xfading = false;
-            a.onplaying = null;
-            loaded = "";
-            playing = false;
-            music();
-          } else if (esThemes.includes(loaded)) {
-            esSongMissing = true;
-            loaded = "5";
-            a.src = "songs/5.m4a";
-            if (playing) a.play().catch(() => {});
-          }
-        };
-        const gNode = ac.createGain();
-        gNode.gain.setValueAtTime(0, ac.currentTime);
-        ac.createMediaElementSource(a).connect(gNode).connect(ac.destination);
-        return { el: a, vol: gNode };
+      const songFile = s => (s === 5 && lang === "es" && !esSongMissing ? esTheme : String(s));
+      function enqueue(file) {
+        if (!queue.includes(file)) queue.push(file);
       }
-      function fadeOutDeck(oldEl, oldVol, dur = XFADE) {
-        if (!oldEl || !oldVol) return;
-        oldEl.onplay = oldEl.onended = oldEl.onerror = oldEl.onplaying = null;
-        try {
-          const now = ac.currentTime;
-          const cur = typeof oldVol.gain.value === "number" ? oldVol.gain.value : MUSIC_VOL;
-          oldVol.gain.cancelScheduledValues(now);
-          oldVol.gain.setValueAtTime(cur, now);
-          if (oldVol.gain.linearRampToValueAtTime) oldVol.gain.linearRampToValueAtTime(0, now + dur);
-          else oldVol.gain.setTargetAtTime(0, now, dur / 3);
-        } catch (e) {}
-        const item = { el: oldEl, vol: oldVol, timer: 0 };
-        item.timer = setTimeout(() => {
-          fading = fading.filter((x) => x !== item);
-          try {
-            oldEl.pause();
-            oldVol.disconnect?.();
-          } catch (e) {}
-        }, Math.round(dur * 1000) + 80);
-        fading.push(item);
+      function advanceSong(failed) {
+        const file = queue.shift();
+        if (!failed && jungleActive && jungleSongs.includes(file)) enqueue(file);
+        if (isTheme(file)) esTheme = pickEsTheme();
+        loaded = "";
+        playing = false;
+        music();
       }
-      function stopFading() {
-        for (const item of fading) {
-          clearTimeout(item.timer);
-          try {
-            item.el.pause();
-            item.vol.disconnect?.();
-          } catch (e) {}
-        }
-        fading = [];
-      }
-      function crossfadeTo(file) {
-        if (!ac || !musicOn || document.hidden || !playing) return;
-        const prevEl = el,
-          prevVol = vol;
-        try {
-          const next = makeDeck(file);
-          el = next.el;
-          vol = next.vol;
-          loaded = file;
-          fadeOutDeck(prevEl, prevVol);
-          xfading = true;
-          let started = false;
-          const go = () => {
-            if (started) return;
-            started = true;
-            next.el.onplaying = null;
-            if (el !== next.el) return;
-            xfading = false;
-            if (!playing) return;
-            try {
-              const now = ac.currentTime;
-              next.vol.gain.cancelScheduledValues(now);
-              next.vol.gain.setValueAtTime(0, now);
-              if (next.vol.gain.linearRampToValueAtTime) next.vol.gain.linearRampToValueAtTime(MUSIC_VOL, now + XFADE);
-              else next.vol.gain.setTargetAtTime(MUSIC_VOL, now, XFADE / 3);
-            } catch (e) {}
-          };
-          next.el.onplaying = go;
-          next.el.play().then(go, () => {
-            if (el === next.el) xfading = false;
-          });
-        } catch (e) {
-          xfading = false;
-        }
+      function makeDeck() {
+        el = new Audio();
+        el.onplay = () => {
+          const i = jungleSongs.indexOf(loaded);
+          if (i >= 0) store("moth.jungleNext", jungleSongs[1 - i]);
+        };
+        el.onended = () => advanceSong(false);
+        el.onerror = () => {
+          if (!esThemes.includes(loaded)) return advanceSong(true);
+          esSongMissing = true;
+          loaded = queue[0] = "5";
+          el.src = "songs/5.m4a";
+          if (playing) el.play().catch(() => {});
+        };
+        vol = ac.createGain();
+        vol.gain.setValueAtTime(0, ac.currentTime);
+        ac.createMediaElementSource(el).connect(vol).connect(ac.destination);
       }
       function music(touch) {
         const jungle = inPublicWorld && w.stage >= 2;
-        const wasJungle = queue !== zoneQueue, changed = jungle !== wasJungle;
-        if (changed) {
-          queue = jungle ? jungleSongs.slice() : zoneQueue;
-          if (jungle && store("moth.jungleNext") === queue[1]) queue.reverse();
-          songTop = 0;
+        if (jungle && !jungleActive) {
+          const first = store("moth.jungleNext") === jungleSongs[1] ? 1 : 0;
+          enqueue(jungleSongs[first]);
+          enqueue(jungleSongs[1 - first]);
         }
-        if (!jungle) {
+        jungleActive = jungle;
+        if (w.stage >= 2) songTop = 0;
+        else {
           songTop = Math.min(songTop, w.p.pot.zoneTop);
           while (songTop < w.p.pot.zoneTop) {
             const s = songs[songTop++];
-            if (s && !queue.includes(s)) queue.push(s);
+            if (s && (s !== 5 || !queue.some(isTheme))) enqueue(songFile(s));
           }
         }
         const on = !!(ac && queue.length && musicOn && !document.hidden);
-        if (changed && playing && on) return crossfadeTo(songFile(queue[0]));
-        if (changed && playing && !queue.length && musicOn && !document.hidden) {
-          fadeOutDeck(el, vol, 0.5);
-          el = vol = null;
-          playing = xfading = false;
-          return;
-        }
-        // A browser may refuse a song until the next touch.
-        if (!on && fading.length && (!musicOn || document.hidden)) stopFading();
-        if (on === playing && !(touch && on && el && el.paused && !xfading)) return;
+        if (on === playing && !(touch && on && el?.paused)) return;
         playing = on;
         try {
-          if (!on) {
-            stopFading();
-            return el && el.pause();
-          }
-          const file = songFile(queue[0]);
-          if (!el) {
-            const deck = makeDeck(file);
-            el = deck.el;
-            vol = deck.vol;
-            loaded = file;
-          } else if (loaded !== file) {
-            loaded = file;
-            el.src = "songs/" + file + ".m4a";
+          if (!on) return el?.pause();
+          if (!el) makeDeck();
+          if (!loaded) {
+            loaded = queue[0];
+            el.src = "songs/" + loaded + ".m4a";
           }
           vol.gain.cancelScheduledValues(ac.currentTime);
           vol.gain.setValueAtTime(0, ac.currentTime);
@@ -2703,7 +2621,23 @@
         return TIERS[t];
       }
       // A black hole throws the moth back, along (ux, uy) from its centre.
-      // Each bounce costs more than the last: 1, 3, 5, 7 and so on.
+      function rebound(ux, uy, v) {
+        const k = w.p.vx * ux + w.p.vy * uy;
+        if (k < 0) {
+          w.p.vx -= 2 * k * ux;
+          w.p.vy -= 2 * k * uy;
+        }
+        const q = Math.sqrt(w.p.vx * w.p.vx + w.p.vy * w.p.vy) || 1;
+        w.p.vx *= v / q;
+        w.p.vy *= v / q;
+        w.p.fly = 0;
+        kickView(4, ux, uy);
+        w.p.bounceAt = w.stepN;
+        w.p.sprung = false;
+        if (w.stepN - w.p.flyTap <= SPRING) spring();
+      }
+
+      // Each paid bounce costs more than the last: 1, 3, 5, 7 and so on.
       function bounceOff(ux, uy, v, hole) {
         if (inPublicWorld) resetLift(w.p);
         w.p.boostTo = null;
@@ -2719,19 +2653,7 @@
           w.p.pot.free--;
           freeT = 1;
         }
-        const k = w.p.vx * ux + w.p.vy * uy;
-        if (k < 0) {
-          w.p.vx -= 2 * k * ux;
-          w.p.vy -= 2 * k * uy;
-        }
-        const q = Math.sqrt(w.p.vx * w.p.vx + w.p.vy * w.p.vy) || 1;
-        w.p.vx *= v / q;
-        w.p.vy *= v / q;
-        w.p.fly = 0;
-        kickView(4, ux, uy);
-        w.p.bounceAt = w.stepN;
-        w.p.sprung = false;
-        if (w.stepN - w.p.flyTap <= SPRING) spring();
+        rebound(ux, uy, v);
         if (!paid) {
           pops.push({ on: w.p, up: 40, text: t("FREE"), t: 0, life: 1.2, col: RATI.mint });
           burst(w.p.x, w.p.y, 30, RATI.mint, 300);
@@ -2762,13 +2684,13 @@
       }
 
       function die(reason) {
-        if (inPublicWorld) {
+        if (inPublicWorld && !soloCampaign) {
           const m = w.p;
           if (m.active && m.pot.peak > m.record) {
             m.record = m.pot.peak;
             m.recordLength = m.taps.length;
           }
-          cocoon(w.moths.indexOf(m), !m.active && !soloCampaign);
+          cocoon(w.moths.indexOf(m), !m.active);
           return;
         }
         w.p.state = "dead";
@@ -2783,6 +2705,14 @@
         danger = 0;
         burst(w.p.x, w.p.y, 40, "#ff3ca0", 320);
         beep(110, 0.5, "sawtooth", 0.12);
+        if (soloCampaign) {
+          selectedStage = w.stage;
+          campaignStage = w.startStep = -1;
+          soloCampaign = inPublicWorld = false;
+          daily = results.worlds = true;
+          menu.hits = [];
+          return;
+        }
         if (ghosting) return;
         results.worlds = false;
         if (WORLD) return;
@@ -3638,6 +3568,56 @@
         if (net.phase !== "open") text(t("waiting for the round to end"), cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, "rgba(255,255,255,.5)", 600);
         else if (net.agree === false) text(t("screens differ"), cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, RATI.danger, 600);
       }
+      function drawDestination(x, y, u, next) {
+        const jungle = next?.name === "JUNGLE";
+        g.save();
+        g.translate(x, y);
+        g.scale(u, u);
+        g.beginPath();
+        g.arc(0, 0, 16, 0, TAU);
+        const sky = g.createRadialGradient(0, -3, 0, 0, 0, 16);
+        sky.addColorStop(0, jungle ? "#248971" : "#4a407f");
+        sky.addColorStop(1, jungle ? "#03272e" : "#090d28");
+        g.fillStyle = sky;
+        g.fill();
+        g.shadowBlur = 0;
+        g.strokeStyle = !next ? RATI.gold : jungle ? RATI.mint : "#b7d6ff";
+        g.lineWidth = 1.25;
+        g.stroke();
+        g.clip();
+        if (!next) {
+          drawMoth(0, 0, -HPI, wingBeat(0), "#fff3cf", 1.05, "#ffb02e");
+        } else if (jungle) {
+          for (const side of [1, -1]) {
+            g.save();
+            g.scale(side, 1);
+            jungleLeaf(-15, 10, -1.15, 18, 8, true);
+            jungleLeaf(-13, 13, -0.55, 14, 7, true);
+            jungleLeaf(-12, -14, 0.58, 13, 6, false);
+            g.restore();
+          }
+          if (next.mix.includes("twin")) {
+            questStar(-4, -1, 3.1, "#fff0a5", true);
+            questStar(4, -5, 3.1, "#fff0a5", true);
+          } else {
+            if (next.mix.includes("pulsar")) {
+              g.beginPath();
+              g.arc(0, -3, 7.5, 0, TAU);
+              g.stroke();
+            }
+            questStar(0, -3, 4.5, "#ffdf87", true);
+          }
+        } else {
+          g.fillStyle = "#fff0bc";
+          g.beginPath();
+          g.arc(-2, 0, 9, -1.25, 1.12, true);
+          g.bezierCurveTo(-4, 6, -6, -3, 1, -8.55);
+          g.fill();
+          questStar(6, -3, 3.2, "#d7f5ff", true);
+          questStar(9, 4, 1.2, "#d7f5ff", true);
+        }
+        g.restore();
+      }
       function drawJourney(u) {
         const fraction = clamp01(w.charge / STAGES[w.stage].target);
         const stage = "‹  " + stageName(w.stage);
@@ -3647,15 +3627,8 @@
         text(stage, 16 * u, 29 * u, 13 * u, RATI.ink, 700, "left");
         const left = Math.max(132 * u, 24 * u + g.measureText(stage).width);
         menu.hits.push([0, 0, left, 48 * u, leaveSky, "Leave"]);
-        const width = Math.max(1, Math.min(260 * u, W - left - 24 * u)), x = W - 16 * u - width;
-        g.font = "600 " + Math.max(11, 12 * u) + "px " + FONT;
-        g.textAlign = "center";
-        const label = t("Light stars to open the wormhole");
-        const wrap = g.measureText(label).width > width * 1.1;
-        const cut = wrap ? label.lastIndexOf(" ", Math.ceil(label.length / 2)) : -1;
-        const y = (wrap ? 40 : 31) * u;
-        if (wrap) g.fillText(label.slice(0, cut), x + width / 2, 16 * u, width);
-        g.fillText(label.slice(cut + 1), x + width / 2, y - 10 * u, width);
+        const end = W - 30 * u, y = 22 * u;
+        const width = Math.max(1, Math.min(260 * u, end - 20 * u - left)), x = end - 20 * u - width;
         panel(x, y, width, 5 * u, 3 * u, "#10192bea", "#a9f5ff66");
         if (fraction > 0) {
           g.shadowColor = RATI.mint;
@@ -3663,6 +3636,7 @@
           panel(x, y, width * fraction, 5 * u, 3 * u, RATI.mint);
           questStar(x + width * fraction, y + 2.5 * u, 5 * u, "#f0fff8", true);
         }
+        drawDestination(end, y + 2.5 * u, u, STAGES[w.stage + 1]);
         g.restore();
       }
       function drawWorld(u) {
@@ -4797,7 +4771,7 @@ void main(){
       function drawCrossing(p) {
         drawThroat(p);
         const m = w.p, entering = p < CROSS;
-        const exit = smooth((p - 0.78) / 0.22);
+        const exit = soloCampaign ? 1 : smooth((p - 0.78) / 0.22);
         const depth = entering ? smooth((p - RETURN) / 0.09) : 1 - smooth((p - 0.78) / 0.09);
         const x = entering ? m.x : m.x * exit, y = entering ? m.y : m.y * exit;
         const rim = w.hz + 7;
@@ -4813,7 +4787,9 @@ void main(){
         const start = tunnel.start.head;
         const radial = Math.atan2(y, x);
         const turn = smooth((p - IMPACT + 0.01) / 0.04) - smooth((p - (IMPACT + RETURN) / 2 + 0.04) / 0.08);
-        const angle = entering ? radial + Math.PI * (1 - turn) : m.ang + m.dir * HPI;
+        const angle = entering ? radial + Math.PI * (1 - turn) :
+          soloCampaign ? -HPI + Math.PI * (smooth((p - 0.905) / 0.04) - smooth((p - 0.97) / 0.03)) :
+          m.ang + m.dir * HPI;
         const head = start + Math.atan2(Math.sin(angle - start), Math.cos(angle - start)) * smooth(p / 0.1);
         const pose = wingBeat(time * 23);
         pose.sweep = 0.65 * depth;
