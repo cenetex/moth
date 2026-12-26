@@ -267,6 +267,13 @@
         "ON THIS DEVICE": "EN ESTE DISPOSITIVO",
         "GLOBAL HIGH  {score}": "RÉCORD GLOBAL  {score}",
         WORLDS: "MUNDOS",
+        "NIGHT SKY": "CIELO NOCTURNO",
+        JUNGLE: "SELVA",
+        WORMHOLE: "AGUJERO DE GUSANO",
+        "WORLDS COMPLETE": "MUNDOS COMPLETADOS",
+        "World changed": "El mundo cambió",
+        "Stage locked": "Etapa bloqueada",
+        "Saving…": "Guardando…",
         "Finding Worlds…": "Buscando Mundos…",
         "Checking this sky…": "Comprobando este cielo…",
         "Standings unavailable": "Clasificación no disponible",
@@ -657,7 +664,8 @@
         name ||= worlds[0].name;
         return { name, worlds, top: [], rank: 0, local: true, capacity: SEATS };
       }
-      async function seatRequest(name = results.seat?.name, taps) {
+      async function seatRequest(name, taps, stage = results.seat?.stage ?? -1) {
+        if (!API) name ??= results.seat?.name;
         if (!BOARD || results.pending) return;
         if (!API && !results.seat) results.seat = localSky(name);
         const request = ++results.request;
@@ -668,7 +676,7 @@
           const r = await fetch(BOARD + "/seat", {
             method: "POST",
             headers: { "content-type": API ? "text/plain" : "application/json" },
-            body: JSON.stringify({ id: pid, day: utcDay(), v: SIM, worldSim: WORLD_SIM, name, taps }),
+            body: JSON.stringify({ id: pid, day: utcDay(), v: SIM, worldSim: WORLD_SIM, name, taps, stage: API ? stage : undefined }),
             signal: AbortSignal.timeout(12000),
           });
           if (request !== results.request) return;
@@ -679,6 +687,7 @@
           if (b.error === "version") return void (results.error = "New version · reload");
           if (!r.ok) throw new Error("Worlds unavailable");
           standings(b);
+          return b;
         } catch {
           if (request !== results.request) return;
           if (!API) results.seat = localSky(name);
@@ -689,7 +698,12 @@
       }
       function switchSky(delta) {
         if (!results.seat || results.pending) return;
-        const { worlds, name } = results.seat;
+        const { worlds, name, stage, cleared } = results.seat;
+        if (stage >= 0) {
+          const unlocked = Math.min(cleared + 1, STAGES.length);
+          if (unlocked > 1) seatRequest(undefined, undefined, (stage + delta + unlocked) % unlocked);
+          return;
+        }
         const index = worlds.findIndex((x) => x.name === name);
         seatRequest(worlds[(index + delta + worlds.length) % worlds.length].name);
       }
@@ -701,6 +715,13 @@
       function leaveSky(reason = "") {
         if (!inPublicWorld) return;
         const m = mine(), name = WORLD, hosted = !onlineSky();
+        const campaign = campaignStage >= 0;
+        if (campaign) {
+          campaignStage = -1;
+          results.request++;
+          results.pending = false;
+          results.seat = null;
+        }
         const taps = hosted && m?.record > 0 ? m.taps.slice(0, m.recordLength) : undefined;
         const score = m?.record || 0;
         netDrop();
@@ -719,8 +740,17 @@
         w.p.deadT = 1;
         w.p.pot.score = score;
         menu.hits = [];
-        if (reason) results.error = reason;
+        if (campaign && (!reason || reason === "World changed" || reason === "World full")) seatRequest();
+        else if (reason) results.error = reason;
         else if (API || taps) seatRequest(name, taps);
+      }
+      async function crossPortal() {
+        if (results.pending || scrT < 0.45) return;
+        const next = w.stage + 1;
+        if (!net.eligible || next === STAGES.length) return leaveSky();
+        const seat = await seatRequest(undefined, undefined, next);
+        if (net.phase !== "clear" || !seat || seat.stage !== next) return;
+        enterWorld(seat.name, "", true);
       }
       function playResults() {
         if (w.p.deadT <= 0.45) return;
@@ -2839,7 +2869,8 @@
       // A tap from the player: alone it acts at once; in a world it goes to everyone.
       function press() {
         redraw = true;
-        if (inPublicWorld && mine()?.state !== "play") return;
+        if (net.phase === "clear") return crossPortal();
+        if (net.phase === "saving" || (inPublicWorld && mine()?.state !== "play")) return;
         if (w.p.state === "dead" && !WORLD) return playResults();
         if (staleTitle()) startDaily();
         if (!WORLD || !onlineSky()) return tap();
@@ -3120,6 +3151,24 @@
         netSend({ t: "tap", r: net.r, s, q });
       }
       function netMsg(o) {
+        if (w.stage >= 0 && o.t === "saving") {
+          net.phase = "saving";
+          return;
+        }
+        if (w.stage >= 0 && o.t === "clear" && o.stage === w.stage) {
+          netDrop();
+          restoreSky(o.snapshot);
+          w.p = viewMoth();
+          net.phase = "clear";
+          net.eligible = o.eligible;
+          results.seat.cleared = o.cleared;
+          results.error = "";
+          pops = [];
+          picks = [];
+          trail = [];
+          scrT = 0;
+          return;
+        }
         if (o.t === "pong") {
           const now = performance.now(),
             rtt = now - o.c;
@@ -3138,7 +3187,10 @@
         }
         else if (o.t === "round") {
           // A round is about to start, or is under way and you watch it.
-          if (o.sky) inPublicWorld = true;
+          if (o.sky) {
+            inPublicWorld = true;
+            campaignStage = o.stage ?? -1;
+          }
           net.joinStep = o.joinStep || 0;
           results.worlds = inPublicWorld;
           net.r = o.r;
@@ -3489,6 +3541,7 @@
       // Moves this page into another world, or back to the daily sky, without a reload.
       function enterWorld(name, pin = "", publicWorld = false) {
         inPublicWorld = publicWorld;
+        campaignStage = publicWorld && API ? results.seat?.stage ?? -1 : -1;
         results.worlds = publicWorld;
         pad = null;
         menu.hits = [];
@@ -3527,6 +3580,7 @@
         const u = new URL(API + "/world", location.href);
         u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
         u.search = new URLSearchParams({ worldSim: WORLD_SIM, name: WORLD, tab, id: pid, v: SIM });
+        if (campaignStage >= 0) u.searchParams.set("stage", campaignStage);
         if (net.pin) u.searchParams.set("pin", net.pin);
         return new WebSocket(u);
       }
@@ -3590,6 +3644,7 @@
       }
       // Each frame in a world: catch the sky up to the shared clock.
       function netFrame(d) {
+        if (net.phase === "clear" || net.phase === "saving") return;
         if (net.phase === "open") {
           acc += d;
           while (acc >= STEP) {
@@ -3650,9 +3705,32 @@
         else if (net.agree === false) text(t("screens differ"), cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, RATI.danger, 600);
       }
       // The world's name, who is here, the countdown, and every moth's score.
+      function drawJourney(cx, u) {
+        const target = STAGES[w.stage].target, next = w.stage + 1;
+        if (net.phase === "clear" || net.phase === "saving") {
+          const complete = next === STAGES.length, saving = net.phase === "saving";
+          const r = Math.min(W * 0.24, H * 0.21, 112 * u);
+          const label = saving ? t("Saving…") : !net.eligible ? stageName(w.stage) :
+            complete ? t("WORLDS COMPLETE") : stageName(next);
+          const action = results.pending ? "Joining…" : results.error ? "RETRY" :
+            !net.eligible || complete ? "WORLDS" : "TAP TO LEAP";
+          g.fillStyle = "rgba(4,6,20,0.72)";
+          g.fillRect(0, 0, W, H);
+          drawPortal(cx, H * 0.48, r * (RM ? 1 : 0.3 + 0.7 * eOut(seg(scrT, 0, 0.45))), next >= 2, !saving);
+          text(label, cx, H * 0.48 - r * 1.4, 20 * u, RATI.ink, 800);
+          if (!saving && scrT >= 0.45) text(t(action), cx, H * 0.48 + r * 1.62, 15 * u, RATI.mint, 800);
+          return;
+        }
+        const score = roman(Math.min(w.charge, target)) + " / " + roman(target);
+        g.font = "800 " + 15 * u + "px " + FONT;
+        const right = W - 16 * u, x = right - g.measureText(score).width;
+        panel(x - 44 * u, 12 * u, right - x + 52 * u, 32 * u, 12 * u, "#0c1327dc", "#90e3fa66");
+        drawPortal(x - 23 * u, 28 * u, 10 * u, next >= 2, false);
+        text(score, right, 33 * u, 15 * u, RATI.ink, 800, "right");
+      }
       function drawWorld(u) {
         const left = 16 * u;
-        text(WORLD.toUpperCase() + (net.lockMine ? "  ·  PIN " + net.pin : net.locked ? t("  ·  locked") : ""), left, H - 18 * u, 11 * u, worldCol(net.lv), 700, "left");
+        text((w.stage >= 0 ? stageName(w.stage) : WORLD.toUpperCase()) + (net.lockMine ? "  ·  PIN " + net.pin : net.locked ? t("  ·  locked") : ""), left, H - 18 * u, 11 * u, worldCol(net.lv), 700, "left");
         if (inPublicWorld) {
           const count = net.here;
           const status = !onlineSky() ? t("Solo World") : results.scripted ? t("Unranked · {n} here", { n: count }) : t("{n} here", { n: count });
@@ -4456,7 +4534,7 @@ void main(){
         gl.uniform1f(u.uOX, (W / 2 + shX) * GLS);
         gl.uniform1f(u.uCy, (H * 0.52 + shY) * GLS);
         gl.uniform1f(u.uScroll, (bgY * 0.3) % 8192);
-        gl.uniform1f(u.uHue, hueCur / 360);
+        gl.uniform1f(u.uHue, w.stage >= 2 ? 0.46 : hueCur / 360);
         gl.uniform1f(u.uScrollX, (bgX * 0.3) % 8192);
         gl.uniform3f(u.uC, vx(0, 0), vy(0, 0), w.hz);
         gl.uniform2f(
@@ -4566,6 +4644,172 @@ void main(){
         g.restore();
       }
 
+      function jungleLeaf(x, y, angle, length, width, light) {
+        g.save();
+        g.translate(x, y);
+        g.rotate(angle);
+        g.scale(length, width);
+        g.fillStyle = light ? "#175a51" : "#042328";
+        g.beginPath();
+        g.moveTo(0, 0);
+        g.bezierCurveTo(0.23, -0.94, 0.62, -0.66, 1, 0.29);
+        g.quadraticCurveTo(0.82, 0.23, 0.72, 0.32);
+        g.lineTo(0.55, 0.06);
+        g.lineTo(0.64, 0.37);
+        g.bezierCurveTo(0.49, 0.49, 0.15, 0.68, 0, 0);
+        g.fill();
+        g.fillStyle = light ? "#38886a" : "#105146";
+        g.beginPath();
+        g.moveTo(0, 0);
+        g.bezierCurveTo(0.29, -0.79, 0.6, -0.61, 1, 0.29);
+        g.quadraticCurveTo(0.51, -0.25, 0, 0);
+        g.fill();
+        g.strokeStyle = light ? "#9dbd6c" : "#4f9663";
+        g.lineWidth = 0.024;
+        g.beginPath();
+        g.moveTo(0, 0);
+        g.quadraticCurveTo(0.4, -0.19, 0.87, 0.16);
+        g.stroke();
+        g.restore();
+      }
+
+      function drawCanopy(u) {
+        const t = RM ? 0 : time, edge = Math.min(W * 0.26, H * 0.22, 124 * u);
+        g.save();
+        const haze = g.createRadialGradient(W * 0.5, H * 0.35, 0, W * 0.5, H * 0.35, H * 0.75);
+        haze.addColorStop(0, "#2e94681c");
+        haze.addColorStop(0.6, "#034b4659");
+        haze.addColorStop(1, "#011d33a1");
+        g.fillStyle = haze;
+        g.fillRect(0, 0, W, H);
+        for (const side of [1, -1]) {
+          g.save();
+          g.translate(side > 0 ? 0 : W, 0);
+          g.scale(side, 1);
+          const wind = Math.sin(t * 0.64 + side * 1.8);
+          for (let i = 0; i < 3; i++) {
+            const x = edge * (0.18 + 0.36 * i + side * 0.04);
+            const d = H * (0.54 - 0.18 * i + 0.07 * side);
+            const bend = edge * (0.08 * wind + (i === 1 ? -0.18 : 0.15));
+            g.strokeStyle = i === 0 ? "#08272c" : "#327059";
+            g.globalAlpha = 0.72 - 0.16 * i;
+            g.lineWidth = edge * (0.04 - 0.012 * i);
+            g.beginPath();
+            g.moveTo(x, 0);
+            g.quadraticCurveTo(x + bend, d * 0.5, x, d);
+            g.stroke();
+            for (let j = 1; j <= 5; j++) {
+              const q = j / 5, dir = j % 2 ? 1 : -1;
+              jungleLeaf(x + 2 * q * (1 - q) * bend, q * d, HPI + dir * (0.86 + 0.13 * wind),
+                edge * (0.32 - 0.032 * j), edge * 0.12, i > 0);
+            }
+          }
+          for (let i = 0; i < 6; i++) {
+            const len = edge * (0.73 + 0.34 * Math.cos(i * 3 + side));
+            g.globalAlpha = i % 2 ? 0.56 : 0.8;
+            jungleLeaf(edge * (i * 0.3 - 0.22), -edge * 0.08,
+              0.64 + i * 0.16 + wind * 0.04, len, len * 0.36, i % 3 === 1);
+            jungleLeaf(-edge * 0.1, H - edge * (0.2 * i + 0.12),
+              -1.33 + i * 0.28 + wind * 0.05, len * 1.2, len * 0.42, i % 3 === 0);
+          }
+          for (let i = 0; i < 12; i++) {
+            const phase = t * (0.7 + i * 0.045) + i * 5.4 + side;
+            const x = edge * (0.18 + (i * 0.472 % 1) + 0.14 * Math.cos(phase));
+            const y = H * (0.14 + (i * 0.354 % 0.77)) + edge * 0.09 * Math.sin(phase * 1.3);
+            g.globalAlpha = 0.55 + Math.sin(phase * 1.7) * 0.38;
+            for (const size of [6, 1.3]) {
+              g.fillStyle = size > 2 ? "#b5ff6730" : "#edff98";
+              g.beginPath();
+              g.arc(x, y, size * u, 0, TAU);
+              g.fill();
+            }
+          }
+          g.restore();
+        }
+        g.restore();
+      }
+
+      function drawPortal(x, y, r, jungle, open) {
+        if (r <= 0) return;
+        const t = RM ? 0 : scrT, glow = jungle ? "#68eebe" : "#93baff";
+        g.save();
+        g.translate(x, y);
+        g.scale(r, r);
+        g.shadowBlur = 0;
+        const aura = g.createRadialGradient(0, 0, 0, 0, 0, 1.32);
+        aura.addColorStop(0, jungle ? "#0c746c" : "#302569");
+        aura.addColorStop(0.56, jungle ? "#0a413e" : "#190c4a");
+        aura.addColorStop(0.7, glow);
+        aura.addColorStop(1, glow + "00");
+        g.fillStyle = aura;
+        g.fillRect(-1.32, -1.32, 2.64, 2.64);
+        if (open) {
+          g.save();
+          g.beginPath();
+          g.arc(0, 0, 0.89, 0, TAU);
+          g.clip();
+          const sky = g.createRadialGradient(0.1, 0.14, 0, 0, 0, 1);
+          sky.addColorStop(0, jungle ? "#ecf8a8" : "#ffc8a2");
+          sky.addColorStop(0.42, jungle ? "#70d6a0" : "#bc7cda");
+          sky.addColorStop(1, jungle ? "#084754" : "#15124b");
+          g.fillStyle = sky;
+          g.fillRect(-1, -1, 2, 2);
+          g.fillStyle = "#fffbd6";
+          g.beginPath();
+          g.arc(0.12, 0.04, 0.17, 0, TAU);
+          g.fill();
+          for (let i = 0; i < 3; i++) {
+            g.fillStyle = jungle ? ["#42977d", "#116064", "#033341"][i] : ["#885199", "#49276f", "#23174c"][i];
+            const h = 0.15 + 0.15 * i;
+            g.beginPath();
+            g.moveTo(-1, 1);
+            for (let j = 0; j <= 42; j++) {
+              const p = j / 21 - 1;
+              g.lineTo(p, h - p * p * 0.64 + 0.08 * Math.sin(8 * p + i * 4) + 0.036 * Math.cos(j * 29));
+            }
+            g.lineTo(1, 1);
+            g.fill();
+          }
+          if (jungle) for (const side of [-1, 1]) {
+            g.save();
+            g.scale(side, 1);
+            for (let j = 0; j < 5; j++) {
+              jungleLeaf(-0.93, 0.04, -1.1 + j * 0.54, 0.53, 0.18, j === 1);
+              jungleLeaf(-0.8 + j * 0.24, -0.84, 0.65 + j * 0.22, 0.42 + j % 2 * 0.18, 0.2, false);
+            }
+            g.restore();
+          }
+          g.fillStyle = "#ffffbc";
+          for (let i = 1; i < 33; i++) {
+            const a = i * 2.4 + t * 0.05;
+            g.globalAlpha = 0.68 + 0.3 * Math.sin(t * 2 + i);
+            g.beginPath();
+            g.arc(Math.cos(a) * Math.sqrt(i / 40), Math.sin(a) * Math.sqrt(i / 40), 0.008 + i % 3 * 0.005, 0, TAU);
+            g.fill();
+          }
+          g.restore();
+        }
+        g.rotate(t * 0.7);
+        for (let i = 0; i < 3; i++) {
+          g.rotate(TAU / 3);
+          g.fillStyle = i === 0 ? "#ffefbd" : i === 1 ? "#fafffb" : glow;
+          g.beginPath();
+          g.moveTo(1.13, 0);
+          g.bezierCurveTo(1.07, 0.78, 0.19, 1.21, -0.58, 0.74);
+          g.bezierCurveTo(-0.13, 1.18, 1.05, 0.77, 1.13, 0);
+          g.fill();
+          g.beginPath();
+          g.arc(1.13, 0, open ? 0.033 : 0.11, 0, TAU);
+          g.fill();
+        }
+        g.strokeStyle = "#fffce0";
+        g.lineWidth = open ? 0.022 : 0.11;
+        g.beginPath();
+        g.arc(0, 0, 0.89, 0, TAU);
+        g.stroke();
+        g.restore();
+      }
+
       function skyTransform() {
         g.translate(W / 2 + shX, H * 0.52 + shY);
         g.scale(S, S);
@@ -4594,7 +4838,7 @@ void main(){
         };
         if (glOn) g.clearRect(0, 0, W, H);
         else {
-          const hue = Math.round(hueCur);
+          const hue = w.stage >= 2 ? 166 : Math.round(hueCur);
           const bg = g.createLinearGradient(0, 0, 0, H);
           bg.addColorStop(0, `hsl(${hue},45%,7%)`);
           bg.addColorStop(1, `hsl(${hue + 30},50%,13%)`);
@@ -4609,6 +4853,7 @@ void main(){
           }
         }
         g.globalAlpha = 1;
+        if (w.stage >= 2) drawCanopy(S);
 
         g.save();
         skyTransform();
@@ -5086,8 +5331,8 @@ void main(){
           g.fillRect(0, 0, W, H);
         }
         if (w.p.state === "play") drawHud(cx, u);
-        if (WORLD && w.p.state === "play") drawTrack(u);
-        if (WORLD && banner > 0 && w.p.state === "play") {
+        if (WORLD && w.stage < 0 && w.p.state === "play") drawTrack(u);
+        if (WORLD && w.stage < 0 && banner > 0 && w.p.state === "play") {
           const a = Math.min(1, banner, (2.6 - banner) * 4),
             y = H * 0.3;
           g.globalAlpha = a;
@@ -5132,7 +5377,8 @@ void main(){
         }
         if (WORLD && (!inPublicWorld || w.p.state !== "dead")) drawWorld(u);
         if (inPublicWorld) {
-          if (w.p.state === "cocoon" || w.p.state === "ready") {
+          if (w.stage >= 0) drawJourney(cx, u);
+          if (net.phase !== "clear" && net.phase !== "saving" && (w.p.state === "cocoon" || w.p.state === "ready")) {
             const caption = w.p.state === "ready" ? t("Joining…") : w.p.idle ? t("Returning to Worlds") :
               t("The hole will wake you");
             text(caption, cx, H * 0.72, 14 * u, "#bffff4", 700);
@@ -5751,7 +5997,35 @@ void main(){
           spaced("0px");
           if (BOARD && tt >= 0.18) menu.hits.push([x, top, x + width / 2, top + tabs, () => selectBoard(!!i), i ? "Worlds" : "Moth"]);
         }
-        if (world) {
+        if (world && seat?.stage >= 0) {
+          const { stage, cleared } = seat, y = top + tabs, span = bottom - foot - y;
+          const r = Math.min(span * 0.22, 67 * u);
+          drawPortal(cx, y + span * 0.33, r, stage >= 2, true);
+          fit(stageName(stage), cx, y + span * 0.69, 22, width * 0.7, stage >= 2 ? RATI.mint : cyan);
+          const gap = Math.min(47 * u, width / 6), base = y + span * 0.86;
+          for (const i of STAGES.keys()) {
+            const x = cx + (i - 2) * gap;
+            const col = i < cleared ? gold : i === stage ? cyan : muted;
+            if (i) {
+              g.strokeStyle = i <= cleared ? gold : "#706b85";
+              g.lineWidth = 1.4 * u;
+              g.beginPath();
+              g.moveTo(x - gap + 13 * u, base);
+              g.lineTo(x - 13 * u, base);
+              g.stroke();
+            }
+            if (i === stage) drawPortal(x, base, 12 * u, i >= 2, false);
+            else questStar(x, base, 8 * u, col, i < cleared);
+            if (i <= cleared && i !== stage && !results.pending)
+              menu.hits.push([x - gap / 2, base - 20 * u, x + gap / 2, base + 20 * u, () => seatRequest(undefined, undefined, i)]);
+          }
+          if (cleared && !results.pending) for (const dir of [-1, 1]) {
+            const x = cx + dir * (width / 2 - 30 * u), mid = y + span * 0.34;
+            text(dir < 0 ? "‹" : "›", x, mid + 8 * u, 30 * u, cyan, 700);
+            menu.hits.push([x - 24 * u, mid - 26 * u, x + 24 * u, mid + 26 * u,
+              () => switchSky(dir), dir < 0 ? "Previous" : "Next"]);
+          }
+        } else if (world) {
           const y = top + tabs, mid = y + picker * 0.5;
           fit(seat ? seat.name.toUpperCase() : t(results.error || "Finding Worlds…"), cx, mid + 5 * u, 16, width * 0.56, cyan);
           if (seat) for (const dir of [-1, 1]) {
@@ -5761,7 +6035,7 @@ void main(){
             menu.hits.push([x - 30 * u, y, x + 30 * u, y + picker, () => switchSky(dir), dir < 0 ? "Previous" : "Next"]);
           }
         }
-        if (world && !rows.length) {
+        if (world && !rows.length && !(seat?.stage >= 0)) {
           const y = top + tabs + picker + row * count / 2;
           drawMoth(cx, y - row * 1.1, -HPI, wingBeat(time * 4, 0.78, 0.19), cyan, Math.min(1.45 * u, row / 18), "#42bcff");
           const offline = seat?.local || results.error;
@@ -5785,7 +6059,9 @@ void main(){
         if (world) {
           const summary = API ? t("{here} / {cap} flying", { here: selectedWorld()?.here || 0, cap: seat?.capacity || SEATS }) :
             results.scripted ? t("Live · unranked") : seat?.local ? t("Solo practice") : t("Verified solo flights");
-          const primary = results.pending ? t("Checking standings…") :
+          const primary = results.pending ? t("Checking this sky…") : seat?.stage >= 0 ?
+            t(results.error) || summary + "   ·   " + (seat.cleared === STAGES.length ? t("WORLDS COMPLETE") :
+              t("WORMHOLE") + "  " + roman(STAGES[seat.stage].target)) :
             [summary, seat?.rank ? t("You #{rank}", { rank: seat.rank }) : t("Top ten"), t(results.error)].filter(Boolean).join("   ·   ");
           fit(primary, cx, bottom - foot / 2 + 4 * u, 13, width - edge * 2, accent);
         } else if (!onlyBest || !flight || boardMsg) {
