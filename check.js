@@ -1478,7 +1478,7 @@ const post = (port, body) =>
     inkEs.length = 0;
     runEs("press(); draw()");
     assert(runEs("soloCampaign && !WORLD"));
-    assert(inkEs.join(" ").includes("Ilumina estrellas para abrir el agujero de gusano"));
+    assert(!inkEs.join(" ").includes("Ilumina estrellas"));
     assert(inkEs.some(s => s.includes("CIELO NOCTURNO")));
     runEs('(([x,y,r,b]) => menuAt((x+r)/2,(y+b)/2))(menu.hits.find(h => h[5] === "Leave"))');
     assert(runEs('!soloCampaign && w.p.state === "ready"'));
@@ -1554,7 +1554,7 @@ const post = (port, body) =>
     runMusic("inPublicWorld = true; w.stage = 1; music()");
     assert.strictEqual(jungle.created.length, 0, "Night Sky keeps its quiet opening");
     const first = runMusic("w.stage = 2; music(); el");
-    assert(first && !first.paused, "Jungle music starts at the first perch");
+    assert(first && !first.paused, "Jungle music starts on arrival");
     assert.strictEqual(first.src, "songs/amen-drift.m4a");
     assert.strictEqual(runMusic("w.stage = 3; music(); w.stage = 4; music(); el"), first);
     assert.strictEqual(first.plays, 1, "crossing between Jungle stages keeps the same playback");
