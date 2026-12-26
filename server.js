@@ -116,6 +116,27 @@ function saveJSON(file, value) {
 const recordsFile = path.join(DATA, "moths.v" + SIM + ".json");
 const records = fs.existsSync(recordsFile) ? JSON.parse(fs.readFileSync(recordsFile, "utf8")) : {};
 const recordKey = (id) => crypto.createHash("sha256").update("moth-record:" + id).digest("hex");
+const stageIds = vm.runInContext("STAGES.map(s => s.id)", gameContext());
+const campaignFile = path.join(DATA, "campaign.v1.json");
+let campaign = fs.existsSync(campaignFile) ? JSON.parse(fs.readFileSync(campaignFile, "utf8")) : {};
+function clearedBy(id) {
+  const done = campaign[recordKey(id)] || [];
+  const next = stageIds.findIndex((stage) => !done.includes(stage));
+  return next < 0 ? stageIds.length : next;
+}
+function saveClears(stage, winners) {
+  const next = { ...campaign };
+  let changed = false;
+  for (const id of winners) {
+    const key = recordKey(id), done = next[key] || [];
+    if (done.includes(stageIds[stage])) continue;
+    next[key] = [...done, stageIds[stage]];
+    changed = true;
+  }
+  if (!changed) return;
+  saveJSON(campaignFile, next);
+  campaign = next;
+}
 let leaders;
 function recordFlight(id, score) {
   const key = recordKey(id);
@@ -193,16 +214,22 @@ function publicSkies() {
   }
   return names.sort().map((name) => ({ name, here: rooms.get(name)?.peers.size || 0 }));
 }
-function standings(name, id) {
-  const worlds = publicSkies();
-  if (!name) name = worlds.filter((x) => x.here < SEATS).sort((a, b) => b.here - a.here)[0]?.name || worlds[0].name;
+function standings(name, id, stage = -1) {
+  const worlds = publicSkies().filter((x) => {
+    const room = rooms.get(x.name);
+    return !room || (room.stage === stage && !room.winners);
+  });
+  if (!worlds.some((x) => x.name === name))
+    name = worlds.filter((x) => x.here < SEATS).sort((a, b) => b.here - a.here)[0]?.name || worlds[0].name;
+  if (stage >= 0) return { name, worlds, capacity: SEATS, stage, cleared: clearedBy(id),
+    level: 0, rank: 0, top: [], moths: globalMoths(id) };
   const scores = levels[name].scores || [], key = recordKey(id);
   return { name, worlds, capacity: SEATS, level: levelOf(name), moths: globalMoths(id),
     rank: scores.findIndex((r) => r.key === key) + 1,
     top: scores.map(({ name, score }) => ({ name, score })) };
 }
 function sendStandings(peer) {
-  if (peer.sky) peer.send({ t: "standings", ...standings(peer.sky, peer.id) });
+  if (peer.sky) peer.send({ t: "standings", ...standings(peer.sky, peer.id, peer.stage) });
 }
 function worldBest(name, id, score) {
   if (!(score > 0)) return;
@@ -323,6 +350,13 @@ function submit(req, res, route) {
       publicSkies();
       if (m.name !== undefined && (typeof m.name !== "string" || !isPublicWorld(m.name)))
         return send(res, 400, { error: "unknown world" });
+      if (m.stage !== undefined) {
+        const cleared = clearedBy(id);
+        if (taps !== undefined || !Number.isInteger(m.stage) || m.stage < -1 ||
+            m.stage > cleared || m.stage >= stageIds.length) return send(res, 400, { error: "invalid stage" });
+        const stage = m.stage < 0 ? Math.min(cleared, stageIds.length - 1) : m.stage;
+        return send(res, 200, standings(m.name, id, stage));
+      }
       if (taps === undefined) return send(res, 200, standings(m.name, id));
       if (!m.name) return send(res, 400, { error: "missing world" });
     }
@@ -616,10 +650,11 @@ function onWorldMsg(room, peer, m) {
 // same game step as a live client. No idle timeout or client-reported score.
 const liveIds = new Set();
 let liveSkies = 0;
-const SKY = new vm.Script(`(function (name, count) {
+const SKY = new vm.Script(`(function (name, count, stage) {
   WORLD = name; daily = false; ghosting = true; inPublicWorld = true;
+  campaignStage = stage;
   net.n = count; net.r = 1; reset();
-  const owners = [];
+  const owners = [], contributors = new Set();
   return {
     input(s, i, kind, owner) {
       if (!kind) return addIn(s, i);
@@ -637,11 +672,16 @@ const SKY = new vm.Script(`(function (name, count) {
         netStep(true);
         for (let i = 0; i < count; i++) {
           const owner = owners[i], score = w.moths[i].record;
+          if (stage >= 0) {
+            if (owner && w.moths[i].contributed) contributors.add(owner.id);
+            continue;
+          }
           if (owner && score > owner.best) {
             owner.best = score;
             completed.push([owner.id, score]);
           }
         }
+        if (stage >= 0 && w.charge >= STAGES[stage].target) return { winners: contributors };
       }
       // Discard visual-only state in this headless sky.
       pops.length = picks.length = 0;
@@ -651,18 +691,47 @@ const SKY = new vm.Script(`(function (name, count) {
     snapshot: skySnapshot
   };
 })`);
-function createSky(name) {
-  const room = { name, peers: new Set(), names: Array(SEATS).fill(""), last: Array(SEATS).fill(-1), t0: Date.now(), taps: [],
-    sim: SKY.runInContext(gameContext())(name, SEATS) };
+function createSky(name, stage) {
+  const room = { name, stage, peers: new Set(), names: Array(SEATS).fill(""), last: Array(SEATS).fill(-1), t0: Date.now(), taps: [],
+    sim: SKY.runInContext(gameContext())(name, SEATS, stage) };
   rooms.set(name, room);
   liveSkies++;
   room.timer = setInterval(() => advanceSky(room), 100);
   return room;
 }
+function dropSky(room) {
+  clearInterval(room.timer);
+  rooms.delete(room.name);
+  liveSkies--;
+}
+function finishStage(room) {
+  try {
+    saveClears(room.stage, room.winners);
+  } catch (err) {
+    if (!room.retrying) {
+      room.retrying = true;
+      console.error("Campaign save failed, retrying", err.code);
+      cast(room, { t: "saving" });
+      clearInterval(room.timer);
+      room.timer = setInterval(() => finishStage(room), 2000);
+    }
+    return;
+  }
+  const snapshot = room.sim.snapshot();
+  dropSky(room);
+  for (const peer of room.peers) {
+    peer.send({ t: "clear", stage: room.stage, cleared: clearedBy(peer.id), eligible: room.winners.has(peer.id), snapshot });
+    peer.finish("clear");
+  }
+}
 function advanceSky(room, final = false) {
   const to = stepNow(room) - (final ? 0 : WINDOW);
   if (to <= room.sim.step()) return;
-  const { moths, completed } = room.sim.advance(Math.min(to, room.sim.step() + 600));
+  const { moths, completed, winners } = room.sim.advance(Math.min(to, room.sim.step() + 600));
+  if (winners) {
+    room.winners = winners;
+    return finishStage(room);
+  }
   for (const [id, score] of completed) worldBest(room.name, id, score);
   room.taps = room.taps.filter(([s]) => s >= room.sim.step());
   for (const p of room.peers) {
@@ -671,11 +740,11 @@ function advanceSky(room, final = false) {
     if (m.departed && !final) p.finish("idle");
   }
 }
-function joinSky(room, name, id, ip, sock, head) {
-  room ||= createSky(name);
+function joinSky(room, name, id, ip, sock, head, stage) {
+  room ||= createSky(name, stage);
   const peer = new Peer(sock);
   const i = room.names.indexOf("");
-  Object.assign(peer, { id, sky: name, slot: i,
+  Object.assign(peer, { id, sky: name, slot: i, stage,
     joinStep: Math.max(room.last[i] + 1, room.sim.step(), stepNow(room)) });
   const presence = (kind, s) => {
     room.last[i] = s;
@@ -690,7 +759,7 @@ function joinSky(room, name, id, ip, sock, head) {
   room.peers.add(peer);
   peer.onMsg = (m) => {
     if (m.t === "ping" && Number.isFinite(m.c)) return peer.send({ t: "pong", c: m.c, s: Date.now() });
-    if (m.t !== "tap" || m.r !== 1 || !Number.isInteger(m.s)) return;
+    if (room.winners || m.t !== "tap" || m.r !== 1 || !Number.isInteger(m.s)) return;
     const now = stepNow(room);
     const s = Math.max(room.sim.step(), peer.joinStep, now - WINDOW, Math.min(m.s, now));
     room.sim.input(s, i);
@@ -698,22 +767,21 @@ function joinSky(room, name, id, ip, sock, head) {
     cast(room, { t: "tap", r: 1, s, i, q: Number.isInteger(m.q) ? m.q : 0 });
   };
   peer.onEnd = () => {
-    if (room.peers.size === 1) advanceSky(room, true);
     liveIds.delete(id);
     if (perIp.get(ip) === 1) perIp.delete(ip);
     else perIp.set(ip, perIp.get(ip) - 1);
     room.peers.delete(peer);
     room.names[i] = "";
+    if (room.winners) return;
     if (!room.peers.size) {
-      clearInterval(room.timer);
-      liveSkies--;
-      rooms.delete(name);
+      advanceSky(room, true);
+      if (!room.winners) dropSky(room);
       return;
     }
     presence("leave", Math.max(peer.joinStep + 1, room.sim.step(), stepNow(room)));
     cast(room, { t: "here", n: room.peers.size });
   };
-  peer.send({ t: "round", r: 1, sky: true, n: SEATS, seat: i, names: room.names, t0: room.t0,
+  peer.send({ t: "round", r: 1, sky: true, stage, n: SEATS, seat: i, names: room.names, t0: room.t0,
     now: Date.now(), joinStep: peer.joinStep, snapshot: room.sim.snapshot(), taps: room.taps });
   cast(room, { t: "here", n: room.peers.size });
   sendStandings(peer);
@@ -755,8 +823,13 @@ function joinWorld(req, sock, head) {
     if (!room && liveSkies >= MAX_LIVE_SKIES) return refuse(4013, "Try a busy World");
     if (liveIds.has(id)) return refuse(4000, "Already flying");
     if (room?.peers.size >= SEATS) return refuse(4000, "World full");
-    return joinSky(room, name, id, ip, sock, head);
+    const raw = url.searchParams.get("stage"), stage = raw === null ? -1 : Number(raw);
+    if (raw !== null && (!Number.isInteger(stage) || String(stage) !== raw || stage < 0 ||
+        stage >= stageIds.length || stage > clearedBy(id))) return refuse(4000, "Stage locked");
+    if (room && (room.winners || room.stage !== stage)) return refuse(4000, "World changed");
+    return joinSky(room, name, id, ip, sock, head, stage);
   }
+  if (url.searchParams.has("stage")) return refuse(4000, "World changed");
   if (name.startsWith("sky-") && !levels[name]) return refuse(4000, "reserved world");
   // A locked world lets in only those with its PIN.
   if (room && room.pin) {
