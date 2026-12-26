@@ -31,6 +31,11 @@ vm.runInContext(`
   }
   for (const [stage, goal] of STAGES.entries()) {
     start(stage);
+    for (let slot = 0; slot < SEATS; slot++) addChange(0, slot, "join");
+    for (let i = 0; i < 60; i++) netStep(true);
+    assert(w.moths.every(m => m.state === "play" && m.node && !m.active), "every slot gets a first perch");
+    assert.equal(w.charge, 0);
+    start(stage);
     addChange(0, 0, "join");
     let lifts = 0;
     while (w.stepN < 9000 && w.charge < goal.target && !mine().departed) {

@@ -204,7 +204,7 @@ for (const row of Object.values(levels)) {
 function publicSkies() {
   const names = Object.keys(levels).filter(isPublicWorld);
   // Always offer a choice, including a quiet sky when every existing one is busy.
-  let vacant = names.some((name) => !rooms.get(name)?.peers.size);
+  let vacant = names.some((name) => !rooms.has(name));
   for (let i = 1; (names.length < 3 || !vacant) && names.length < MAX_ROOMS; i++) {
     const name = "sky-" + String(i).padStart(3, "0");
     if (levels[name] || rooms.has(name)) continue;
@@ -219,7 +219,7 @@ function standings(name, id, stage = -1) {
     const room = rooms.get(x.name);
     return !room || (room.stage === stage && !room.winners);
   });
-  if (!worlds.some((x) => x.name === name))
+  if (!worlds.some((x) => x.name === name && (stage < 0 || x.here < SEATS)))
     name = worlds.filter((x) => x.here < SEATS).sort((a, b) => b.here - a.here)[0]?.name || worlds[0].name;
   if (stage >= 0) return { name, worlds, capacity: SEATS, stage, cleared: clearedBy(id),
     level: 0, rank: 0, top: [], moths: globalMoths(id) };

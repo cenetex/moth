@@ -29,16 +29,16 @@ After a flight, select **Moth** or **Worlds** with a tap or the left and right a
 | Mode | How to join | How scores work |
 | --- | --- | --- |
 | Moth | Start from the title or choose **Moth** | Everyone flies the same daily sky. Ghosts reset daily. The global board shows the top four and your rank. It keeps each moth’s best verified flight across days under the same rules. |
-| Worlds | Pick a sky with the chevrons or the up and down keys, then **Join World** | Each World has a top ten with one personal best per moth. Each moth earns its own points and pays for its own bounces. |
+| Worlds | Choose **Join World** to resume, or use the chevrons or up and down keys to replay earlier stages | Earn points together to open a wormhole. Each moth pays for its own bounces. |
 | Friends | Open a [room link](https://moth-lanterns.fly.dev/?world=lanterns) with `?world=name` | The room shares a score, bounce costs and free bounces. Each moth keeps its own combo and sign multiplier. These rounds are unranked. |
 
 ### Public Worlds
 
-Up to eight moths can fly together on Fly and itch.io. Join mid-flight in a glowing cocoon. Another moth can land on your star to wake you, or the black hole wakes you when you reach it. The same rules apply after you die.
+Fly alone or with up to seven other moths through two Night Sky stages and three Jungle stages. New stars and completed signs charge the wormhole. A bounce or a death leaves the shared total intact. Tap when your wings spread and glow mint near the top of a leap for one extra push away from the hole.
 
-If you make no moves for a whole flight, your next cocoon drifts into the hole and returns you to the menu. Tap to rejoin, switch Worlds or choose **Moth** for solo play. Press **Escape** to leave early. Leaving frees your spot immediately. Your best completed flight stays on the board while it ranks in the top ten. Browsing takes no spot.
+Each arriving or fallen moth wakes on a cocoon. Land on another moth’s cocoon to wake it early. Earn points after your first tap or rescue a teammate to share the clear. When the wormhole opens, tap to cross or leave to resume later. Each player chooses when to cross.
 
-Blazium uses separate [Scripted lobbies](blazium/LOBBIES.md) for up to four signed-in players with a game license. Those live flights are unranked. Guests can fly a World solo for verification when the score service is available, or practice offline.
+The server saves completed stages for your browser’s player ID. Keep the same browser and site to resume. Browsing takes no spot. **Escape** or **Leave World** frees your spot. A full flight without input returns you to the menu. When the last moth leaves, unfinished stage points reset.
 
 ### Friends rooms
 
@@ -59,7 +59,7 @@ Open <http://localhost:8080/>. To try multiplayer, use two separate browser prof
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `PORT` | `8080` | HTTP and WebSocket port |
-| `MOTH_DATA` | `data/` | Daily replays, solo records, World standings and Friends room history |
+| `MOTH_DATA` | `data/` | Daily replays, solo records, campaign checkpoints, historical World standings and Friends room history |
 | `MOTH_COUNT_MS` | `3000` | Friends round countdown in milliseconds |
 
 Fly mounts the persistent `moth_data` volume at `/data`. Use a separate directory for local experiments. The automated checks use temporary data.
@@ -76,7 +76,8 @@ lua5.4 blazium/check-lobby.lua
 ```
 
 - [check.js](check.js) covers physics, replays, cocoon revivals, menus, Friends rooms, scores and the packaged Blazium page.
-- [check-seats.js](check-seats.js) tests public World entry, version mismatches, idle departures, top tens and persistence.
+- [check-campaign.js](check-campaign.js) checks all five stages, apex recovery and classic replay results.
+- [check-seats.js](check-seats.js) tests public World entry, version mismatches, idle departures, shared clears, save recovery and persistence.
 - [blazium/check-live.js](blazium/check-live.js) tests the browser adapter with a simulated SDK and lobby service. The Lua checks exercise the hosted callbacks offline. Test live admission separately.
 
 ## How it works
@@ -90,7 +91,7 @@ The server reads both simulation versions from `index.html`. Change `SIM` for so
 1. Run the checks above from the commit you intend to ship. Deploy the server with `fly deploy` and check [health](https://moth-lanterns.fly.dev/healthz).
 2. For itch.io, package `index.html` and `songs/` at the root of a ZIP. Set the packaged page’s `moth:api` value to `https://moth-lanterns.fly.dev/api`. Select that upload for browser play and hide older downloads so they remain available for rollback.
 3. For Blazium, push a new `vX.Y.Z` tag. The [release workflow](.github/workflows/blazium.yml) checks the game, publishes the score routes, uploads the web build and publishes the lobby pack. In the dashboard, enable the Scripted API and anonymous calls for scores. Enable lobbies and select Scripted mode for multiplayer. Promote the version to Stable and select it as the browser player’s full game. Follow the [lobby guide](blazium/LOBBIES.md) to verify the settings and pack.
-4. Launch each public build. Check a solo score and join the same World from two players. Confirm that leaving frees a spot and switching Worlds loads the other board.
+4. Launch each public build. Check a solo score and join the same World from two players. Confirm that leaving frees a spot and both players can cross the wormhole and resume the unlocked stage.
 
 ## Licence
 
