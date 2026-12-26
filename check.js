@@ -8,7 +8,7 @@ const vm = require("vm");
 process.env.MOTH_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "moth-"));
 process.env.MOTH_COUNT_MS = "300";
 const { server, replay, nameOf, rooms, worldReplay, levelOf, statsOf } = require("./server.js");
-const { SIM, WORLD_SIM } = require("./replay");
+const { SIM } = require("./replay");
 const { packedPage } = require("./blazium/build");
 
 const day = new Date().toISOString().slice(0, 10);
@@ -84,7 +84,7 @@ function dailySaves() {
     static now() { return now; }
   }
   const ctx = game("", "", { Date: Clock });
-  run(ctx, "press(); step()");
+  run(ctx, "selectBoard(false); press(); step()");
   now += 2000;
   run(ctx, 'press(); w.p.pot.peak = 5; die("end")');
   assert(run(ctx, 'DAY === "2026-12-21" && best === 5 && ownGhosts().length === 1'),
@@ -102,7 +102,7 @@ function dailySaves() {
   run(ctx, 'enterWorld("")');
   assert(run(ctx, 'DAY === "2026-12-24" && daily'), "leaving a room refreshes the solo sky");
   now += 86400000;
-  run(ctx, "press()");
+  run(ctx, "selectBoard(false); press()");
   assert(run(ctx, 'DAY === "2026-12-25" && w.p.state === "play" && w.p.taps.length === 1'),
     "a launch arriving before the first new frame still fires");
 }
@@ -111,7 +111,7 @@ function titleOrbit() {
   const ctx = game();
   const run = src => vm.runInContext(src, ctx);
   run(`
-    DAY = "2026-12-23"; reset();
+    DAY = "2026-12-23"; reset(); selectBoard(false);
     for (let i = 0; i < 53; i++) step();
     const orbit = () => [w.stepN, w.p.x, w.p.y, w.p.ang, aimPath()?.i].join();
     const beforeReply = orbit(), predicted = aimPath()?.i;
@@ -135,6 +135,7 @@ function questStars(reduced) {
   const ctx = game("", "", { matchMedia: () => ({ matches: reduced }) });
   const run = src => vm.runInContext(src, ctx);
   run(`
+    selectBoard(false);
     const shapes = [], labels = [], noop = () => {};
     let points = 0, moths = 0, startX = 0;
     Object.assign(g, {
@@ -187,7 +188,7 @@ function questStars(reduced) {
     (() => {
       const lines = shapes.filter(s => s.points === 2);
       const stars = shapes.filter(s => s.points === 8);
-      return labels.join() === "TAP TO LEAP" && stars.length === 5 && lines.length === 3 &&
+      return labels.includes("TAP TO LEAP") && stars.length === 5 && lines.length === 3 &&
         lines.every(l => !l.lit) && stars[0].lit && stars.slice(1).every(s => !s.lit);
     })()
   `), "the title keeps the linked stars without in-flight streak fill");
@@ -205,6 +206,7 @@ function questStars(reduced) {
 function foundSigns() {
   const ctx = game();
   vm.runInContext(`
+    selectBoard(false);
     g.createRadialGradient = () => ({ addColorStop() {} });
     g.fillRect = () => {};
     const figures = [];
@@ -1019,12 +1021,26 @@ const post = (port, body) =>
     );
   }
 
-  // A browser pack without a server plays the daily sky and ranks its own ghosts.
+  // Worlds starts offline. Classic still ranks the browser's own ghosts.
+  {
+    const calls = [];
+    const c = game("", "", { fetch: url => calls.push(url) });
+    const run = src => vm.runInContext(src, c);
+    assert(run('results.worlds && w.p.state === "ready" && !campaignCleared() && campaignIndex() === 0'));
+    assert(run("switchSky(1); campaignIndex() === 0"), "locked skies are skipped");
+    run("press()");
+    assert(run('soloCampaign && inPublicWorld && !WORLD && !daily && w.stage === 0 && w.moths.length === 1'));
+    assert(run('w.p.state === "play" && w.p.active && !w.p.node && w.p.canLift'), "the first tap launches");
+    run("leaveSky()");
+    assert(run('!soloCampaign && !inPublicWorld && results.worlds && w.p.state === "ready"'));
+    assert(run('selectBoard(false); press(); daily && !inPublicWorld && !WORLD && w.p.state === "play"'));
+    assert.deepStrictEqual(calls, []);
+  }
   {
     const c = game("?world=ignored", "", { Blazium: {}, fetch: () => assert.fail("solo fetch") });
     const run = (src) => vm.runInContext(src, c);
     assert.strictEqual(run('daily && !WORLD && !menuOn()'), true);
-    run('w.p.pot.score = w.p.pot.peak = 12; die("test"); reset(); w.p.pot.score = w.p.pot.peak = 5; die("test")');
+    run('selectBoard(false); w.p.pot.score = w.p.pot.peak = 12; die("test"); reset(); w.p.pot.score = w.p.pot.peak = 5; die("test")');
     assert.strictEqual(run('board.top.map(r => r.score).join()'), "12,5");
     assert.strictEqual(run('rivals.length'), 2);
     run(`
@@ -1039,69 +1055,48 @@ const post = (port, body) =>
       "only the five best personal flights and current rivals stay cached");
   }
 
-  // Run the actual packed Blazium page against the custom Fly host for scores and live Worlds.
+  {
+    const c = game();
+    vm.runInContext("gotBoard({ day: DAY, top: [], campaignCleared: 3 })", c);
+    const restored = game("", "", { localStorage: c.localStorage });
+    assert(vm.runInContext("campaignIndex() === 3 && w.stage === 3", restored));
+    vm.runInContext("gotBoard({ day: DAY, top: [], campaignCleared: 1 }); press()", restored);
+    assert(vm.runInContext("soloCampaign && w.stage === 3", restored), "older progress cannot relock a stage");
+  }
+
+  // The packed build still uses the hosted daily board. Worlds never needs a seat or room.
   {
     const page = packedPage(), calls = [], sockets = [];
     const api = page.match(/name="moth:api" content="([^"]+)"/)?.[1];
     assert.strictEqual(api, "https://moth.ratimics.com/api");
     class MockSocket {
-      constructor(url) { this.url = String(url); this.readyState = 1; sockets.push(this); }
-      send() {}
-      close() { this.readyState = 3; }
+      constructor(url) { sockets.push(String(url)); }
     }
-    async function fetch(url) {
+    const fetch = async url => {
       calls.push(url);
-      if (url === api + "/board") return { json: async () => ({ day, top: [] }) };
-      if (url === api + "/seat")
-        return { ok: true, json: async () => ({ name: "sky-001", worlds: [{ name: "sky-001", here: 0 }], top: [], rank: 0, capacity: 8 }) };
-      throw new Error("unexpected url: " + url);
-    }
+      return { json: async () => ({ day, top: [] }) };
+    };
     const c = game("", api, { fetch, WebSocket: MockSocket }, "", page);
-    const run = (src) => vm.runInContext(src, c);
+    const run = src => vm.runInContext(src, c);
     await new Promise(setImmediate);
-    run('w.p.state = "dead"; w.p.deadT = 1; selectBoard(true)');
+    run('selectBoard(true); w.p.state = "dead"; w.p.deadT = 1; playResults()');
+    assert(run('soloCampaign && !WORLD && w.stage === 0 && w.p.state === "play"'));
     await new Promise(setImmediate);
-    run("playResults()");
-    assert.deepStrictEqual(calls, [api + "/board", api + "/seat"]);
-    assert.strictEqual(sockets.length, 1);
-    assert(sockets[0].url.startsWith("wss://moth.ratimics.com/api/world?"), "opens live World socket on custom host");
+    assert.deepStrictEqual(calls, [api + "/board"]);
+    assert.deepStrictEqual(sockets, []);
   }
 
-  // A stalled board must not block Scripted admission when live.js is active.
+  // A stalled hosted board and an available Scripted bridge cannot delay a campaign flight.
   {
-    const host = "https://sapi.blazium.online/v1/8e4a77a7-0bad-4fef-934c-633a855d296d";
-    const live = fs.readFileSync(path.join(__dirname, "blazium/live.js"), "utf8");
-    const page = html.replace('name="moth:api" content=""', `name="moth:board" content="${host}"`)
-      .replace("<script>", () => "<script>\n" + live);
-    const calls = [];
-    const uid = host.split("/").pop();
-    const Blazium = {
-      getInitDataJson: () => JSON.stringify({ game: { uid } }),
-      godotCall(method, params, reply) {
-        const data = {
-          "auth.getState": { signed_in: true, user_id: "test-user" },
-          "lobby.config": { enabled: true, type: "scripted" },
-          "lobby.token": { token: "sample-token" },
-        }[method];
-        reply({ ok: !!data, data });
-      },
-    };
-    async function fetch(url) {
-      calls.push(url);
-      if (url === host + "/board") return { json: async () => ({ day, top: [] }) };
-      if (url === host + "/seat") return new Promise(() => {});
-      return { ok: false, status: 409 };
-    }
-    const c = game("", "", { Blazium, fetch, AbortController }, host, page);
-    const run = (src) => vm.runInContext(src, c);
+    const calls = [], host = "https://sapi.blazium.online/v1/test";
+    const c = game("", "", {
+      fetch: url => { calls.push(url); return new Promise(() => {}); },
+      Blazium: { godotCall: name => calls.push(name) },
+      mothLive: { available: async () => true, open: () => calls.push("open") },
+    }, host);
     await new Promise(setImmediate);
-    run('w.p.state = "dead"; w.p.deadT = 1; selectBoard(true)');
-    assert(run("results.pending && results.scripted"));
-    run("playResults()");
-    await new Promise(setImmediate);
-    assert.deepStrictEqual(calls, [host + "/board", host + "/seat",
-      "https://api.blazium.online/api/v1/private/lobbies/" + uid + "/join"]);
-    assert(run('!WORLD && results.worlds && !results.pending && results.error === "World unavailable"'));
+    assert(vm.runInContext('press(); const before = w.stepN; step(); soloCampaign && w.stepN > before', c));
+    assert.deepStrictEqual(calls, [host + "/board"]);
   }
 
   // The hosted daily board works without a lobby. Post only a new best and recover from quota errors.
@@ -1251,7 +1246,7 @@ const post = (port, body) =>
     assert.deepStrictEqual(calls, [host + "/board", host + "/score", host + "/board"]);
   }
 
-  // The short embed can browse ten independent records, switch skies and return to solo.
+  // The short embed can switch from classic rankings to the campaign.
   {
     const calls = [], ink = [];
     const pen = new Proxy(function () {}, {
@@ -1265,57 +1260,37 @@ const post = (port, body) =>
     const canvas = { getContext: (k) => (/webgl/.test(k) ? null : pen), addEventListener() {}, focus() {} };
     const host = "https://sapi.blazium.online/v1/test";
     const moths = { rank: 8, total: 9, best: 24, top: Array.from({ length: 5 }, (_, i) => ({ name: "Pilot " + i, score: 50 - i })) };
-    const seat = { name: "sky-006", rank: 6, level: 12, capacity: 8,
-      worlds: [{ name: "sky-006", here: 1 }, { name: "sky-007", here: 0 }],
-      top: Array.from({ length: 10 }, (_, i) => ({ name: "Moth " + i, score: 60 - i })), moths };
     const c = game("", "", {
       document: { getElementById: () => canvas, querySelector: (q) => /moth:board/.test(q) ? { content: host } : null },
       innerWidth: 536, innerHeight: 301,
-      fetch: async (url, options) => {
-        if (url === host + "/board") return { json: async () => ({ day, top: [], moths }) };
-        assert.strictEqual(url, host + "/seat");
-        const body = JSON.parse(options.body);
-        calls.push(body);
-        assert.strictEqual(body.worldSim, WORLD_SIM);
-        return { ok: true, status: 200, json: async () => ({ ...seat, name: body.name || seat.name }) };
+      fetch: async url => {
+        calls.push(url);
+        return { json: async () => ({ day, top: [], moths }) };
       },
     });
     const run = (src) => vm.runInContext(src, c);
     const render = () => {
       ink.length = 0;
-      run("scrT = 2; menu.hits = []; drawRankings(W / 2)");
+      run('scrT = 2; menu.hits = []; if (w.p.state === "ready") drawTitle(W / 2, 1); else drawRankings(W / 2)');
     };
     const choose = (name) => run('(([x,y,r,b]) => menuAt((x+r)/2,(y+b)/2))(menu.hits.find(h => h[5] === "' + name + '"))');
     await new Promise(setImmediate);
-    run('die("test"); w.p.deadT = 1');
+    run('selectBoard(false); die("test"); w.p.deadT = 1');
     render();
     assert.deepStrictEqual(ink.filter((s) => s.startsWith("Pilot")), ["Pilot 0", "Pilot 1", "Pilot 2", "Pilot 3"]);
     assert(ink.includes("GLOBAL HIGH  L") && ink.some((s) => s.includes("#8") && s.includes("XXIV")));
     choose("Worlds");
-    await new Promise(setImmediate);
     render();
-    assert(ink.includes("SKY-006") && ink.some((s) => s.includes("You #6")));
-    assert.strictEqual(ink.filter((s) => s.startsWith("Moth ")).length, 10);
-    choose("Moth");
+    assert(run("results.worlds && campaignIndex() === 0"));
+    assert(ink.some(s => s.includes("NIGHT SKY")));
+    assert(!ink.includes("FRIENDS"), "the multiplayer selector requires a room service");
+    choose("Solo");
+    assert(run("!results.worlds"));
+    render();
     choose("Worlds");
-    assert.strictEqual(calls.length, 1, "browsing the board is cached");
-    choose("Next");
-    await new Promise(setImmediate);
-    render();
-    assert(ink.includes("SKY-007"));
     run("press()");
-    assert(run('WORLD === "sky-007" && mine().state === "cocoon" && inPublicWorld'));
-    run('for (let i=0; i<165; i++) step(); press(); while(!mine().departed && w.stepN<2400) step()');
-    assert(run("mine().departed && mine().record > 0"));
-    run("leaveSky()");
-    await new Promise(setImmediate);
-    assert.deepStrictEqual(calls[2].taps, [165]);
-    assert.strictEqual(calls[2].name, "sky-007");
-    assert(run('!inPublicWorld && !WORLD && results.worlds && w.p.state === "dead"'));
-    render();
-    choose("Moth");
-    run("press()");
-    assert(run('daily && !WORLD && w.p.state === "ready"'));
+    assert(run('soloCampaign && !WORLD && w.p.state === "play"'));
+    assert.deepStrictEqual(calls, [host + "/board"]);
   }
 
   // A landing can hatch the cocoon early. An active death uses the same
@@ -1343,28 +1318,12 @@ const post = (port, body) =>
     assert.equal(run("worldHash()"), state, "late arrival preserves shared star and sign references");
   }
 
-  // On a hosted World, only taps through the best completed death belong in a submission.
-  {
-    const sends = [], host = "https://sapi.blazium.online/v1/test";
-    const c = game("", "", { fetch: async (url, opts) => {
-      if (url.endsWith("/seat")) sends.push(JSON.parse(opts.body));
-      return { ok: true, json: async () => ({ day, top: [] }) };
-    } }, host);
-    const run = (s) => vm.runInContext(s, c);
-    run(`results.seat = localSky("sky-002"); results.worlds = true; w.p.deadT = 1;
-      playResults(); while (w.stepN < 830) { if (w.stepN === 165) press(); step(); }
-      press();`);
-    assert(run("mine().record === 3 && mine().taps.length === 2"));
-    run("leaveSky()");
-    assert.deepEqual(sends[0].taps, [165]);
-  }
-
-  // The default title launches a global flight, even when live rooms are available.
+  // Choosing Solo preserves classic play when Friends rooms are available.
   {
     const c = worldGame();
     const run = (src) => vm.runInContext(src, c);
     assert(run("daily && !WORLD && !menuOn()"));
-    assert(run('press(); w.p.state === "play" && daily && !WORLD'));
+    assert(run('selectBoard(false); press(); w.p.state === "play" && daily && !WORLD && !soloCampaign'));
     assert.match(run("newWorldName()"), /^[a-z]+-[1-9][0-9]$/);
     run('enterWorld("Lan Terns!")');
     assert.strictEqual(run("WORLD + ',' + daily + ',' + net.phase"), "lanterns,false,open");
@@ -1428,20 +1387,29 @@ const post = (port, body) =>
 
     assert.strictEqual(vm.runInContext("lang", game()), "en", "headless default language is English");
 
+    const { canvas } = mkCanvas([]);
+    const room = worldGame("", { document: { getElementById: () => canvas, querySelector: () => ({ content: "/api" }) } });
+    const pickMode = mode => vm.runInContext(`
+      menu.hits = []; drawTitle(W / 2, 1);
+      (([x,y,r,b]) => menuAt((x+r)/2,(y+b)/2))(menu.hits.find(h => h[5] === "${mode}"));
+    `, room);
+    pickMode("Friends");
+    assert(vm.runInContext("menu.friends && menuOn() && !WORLD && !inPublicWorld", room));
+    pickMode("Worlds");
+    assert(vm.runInContext("results.worlds && !menu.friends && !menuOn()", room));
+
     const inkEs = [];
     const { attrs: esAttrs, canvas: esCanvas } = mkCanvas(inkEs);
     const docEs = { documentElement: { lang: "en" }, getElementById: () => esCanvas, querySelector: () => ({ content: "" }) };
     const host = "https://sapi.blazium.online/v1/test";
     const moths = { rank: 8, total: 9, best: 24, top: Array.from({ length: 5 }, (_, i) => ({ name: "Pilot " + i, score: 50 - i })) };
-    const seat = { name: "sky-006", rank: 6, level: 12, capacity: 8,
-      worlds: [{ name: "sky-006", here: 1 }], top: [{ name: "Moth 0", score: 60 }], moths };
     const esDoc = { documentElement: { lang: "en" }, getElementById: () => esCanvas, querySelector: (q) => /moth:board/.test(q) ? { content: host } : null };
     const esGame = game("", "", {
       navigator: { language: "es-ES" },
       document: esDoc,
       fetch: async (url) => {
         if (url === host + "/board") return { json: async () => ({ day, top: [], moths }) };
-        return { ok: true, status: 200, json: async () => seat };
+        throw new Error("Unexpected request " + url);
       },
     });
     const runEs = (src) => vm.runInContext(src, esGame);
@@ -1451,7 +1419,7 @@ const post = (port, body) =>
     assert.strictEqual(runEs('signName({ name: "Taurus" }) + "," + signName({ name: "Scorpius" })'), "Tauro,Escorpio");
     assert.match(runEs("newWorldName()"), /^[a-z]+-[1-9][0-9]$/, "world names stay ASCII in Spanish");
 
-    runEs("scrT = 2; drawTitle(W / 2, 1)");
+    runEs("selectBoard(false); scrT = 2; drawTitle(W / 2, 1)");
     assert(inkEs.includes("TOCA PARA SALTAR"));
     await new Promise(setImmediate);
     runEs('die("test"); w.p.deadT = 1; scrT = 2');
@@ -1462,10 +1430,14 @@ const post = (port, body) =>
     await new Promise(setImmediate);
     inkEs.length = 0;
     runEs("scrT = 2; menu.hits = []; drawRankings(W / 2)");
-    assert(inkEs.some((s) => s.includes("Tú #6")));
-    runEs('inPublicWorld = true; WORLD = "sky-006"; draw()');
-    assert(inkEs.includes("Salir del Mundo"));
-    runEs('inPublicWorld = false; results.worlds = false; WORLD = ""; boardMsg = "Flight not verified"; scrT = 2; drawRankings(W / 2)');
+    assert(inkEs.some(s => s.includes("CIELO NOCTURNO")));
+    inkEs.length = 0;
+    runEs("press(); draw()");
+    assert(runEs("soloCampaign && !WORLD"));
+    assert(inkEs.some(s => s.includes("CIELO NOCTURNO")));
+    runEs('(([x,y,r,b]) => menuAt((x+r)/2,(y+b)/2))(menu.hits.find(h => h[5] === "Leave"))');
+    assert(runEs('!soloCampaign && w.p.state === "ready"'));
+    runEs('selectBoard(false); w.p.state = "dead"; boardMsg = "Flight not verified"; scrT = 2; drawRankings(W / 2)');
     assert(inkEs.includes("Vuelo no verificado"));
     assert.strictEqual(runEs("boardMsg"), "Flight not verified", "canonical error state stays intact");
 

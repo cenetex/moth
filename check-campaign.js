@@ -115,4 +115,46 @@ vm.runInContext(`
   act();
   assert(!mine().lift && mine().buf > 0, "after the window, a tap keeps normal launch buffering");
 `, ctx);
+const storage = new Map();
+function campaignContext() {
+  const ctx = gameContext();
+  ctx.localStorage = { getItem: k => storage.get(k), setItem: (k,v) => storage.set(k, String(v)) };
+  ctx.assert = assert;
+  return ctx;
+}
+const flight = campaignContext();
+vm.runInContext(`
+  draw = () => {};
+  drawTunnel = () => {};
+  let clock = 0;
+  for (const [i, goal] of STAGES.entries()) {
+    assert.equal(w.stage, i);
+    assert.equal(w.charge, 0);
+    assert.equal(w.p.state, "ready");
+    press();
+    assert(w.p.active && !w.p.node && w.p.canLift);
+    let boosts = 0;
+    for (let j = 0; j < 12000 && !tunnel; j++) {
+      if (canRecover(w.p)) { press(); boosts++; }
+      else if (w.p.node && j % 46 === 0) press();
+      frame(clock += 1000 / 60);
+    }
+    assert(tunnel && w.charge >= goal.target, goal.id + " opens the wormhole");
+    assert(boosts && soloCampaign && !daily && !WORLD && w.moths.length === 1);
+    assert.equal(+store(campaignKey), i + 1);
+    const stepBefore = w.stepN;
+    press();
+    frame(clock += 30);
+    assert.equal(w.stepN, stepBefore, "the wormhole suspends controls and gravity");
+    for (let j = 0; j < 30 && tunnel; j++) frame(clock += 100);
+    assert(!tunnel);
+  }
+  assert(daily && !soloCampaign && results.worlds && campaignCleared() === 5);
+  switchSky(2);
+  assert.equal(campaignIndex(), 2);
+  press(); leaveSky();
+  assert.equal(campaignCleared(), 5);
+  selectBoard(false); press();
+  assert(w.stage === -1 && daily && !w.p.canLift);
+`, flight);
 console.log("Campaign and classic replay checks passed.");

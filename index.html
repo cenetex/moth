@@ -125,7 +125,7 @@
         (document.querySelector('meta[name="moth:api"]') || {}).content || ""
       ).replace(/\/$/, "");
       const BOARD = API || (document.querySelector('meta[name="moth:board"]') || {}).content || "";
-      // Direct links open unranked Friends rooms. Public Worlds use the results menu.
+      // Direct links open unranked Friends rooms.
       let WORLD = (() => {
         if (!API) return "";
         const m = typeof location !== "undefined" && /[?&]world=([^&#]*)/.exec(location.search);
@@ -274,32 +274,15 @@
         "World changed": "El mundo cambió",
         "Stage locked": "Etapa bloqueada",
         "Saving…": "Guardando…",
-        "Finding Worlds…": "Buscando Mundos…",
-        "Checking this sky…": "Comprobando este cielo…",
-        "Standings unavailable": "Clasificación no disponible",
-        "Be the first on this board": "Sé el primero en esta tabla",
-        "Land on a cocoon to wake a moth": "Aterriza en un capullo para despertar a una polilla",
         "You · {name}": "Tú · {name}",
         "Run {n}": "Vuelo {n}",
         "Your best": "Tu mejor",
-        "{here} / {cap} flying": "{here} / {cap} volando",
-        "Live · unranked": "En vivo · sin clasificar",
-        "Solo practice": "Práctica en solitario",
-        "Verified solo flights": "Vuelos en solitario verificados",
-        "Checking standings…": "Comprobando clasificación…",
-        "You #{rank}": "Tú #{rank}",
-        "Top ten": "Top diez",
         "You   #{rank}    ·    Best   {best}": "Tú   #{rank}    ·    Mejor   {best}",
         "Local flights": "Vuelos locales",
         "Global   ·   {n} moth": "Global   ·   {n} polilla",
         "Global   ·   {n} moths": "Global   ·   {n} polillas",
         "Loading…": "Cargando…",
-        "CHECKING…": "COMPROBANDO…",
         RETRY: "REINTENTAR",
-        "WORLD FULL · REFRESH": "MUNDO LLENO · ACTUALIZAR",
-        "JOIN WORLD": "UNIRSE AL MUNDO",
-        "PRACTICE SOLO": "PRACTICAR SOLO",
-        "FLY SOLO IN WORLD": "VOLAR SOLO EN EL MUNDO",
         "Joining…": "Uniéndose…",
         "Returning to Worlds": "Volviendo a Mundos",
         "The hole will wake you": "El agujero te despertará",
@@ -640,142 +623,74 @@
       let board = null,
         boardMsg = "",
         myName = store("moth.name") || "";
-      // Browsing is free. A place is occupied only while the socket is in the sky.
-      const results = {
-        worlds: false, seat: null, pending: false, error: "", refreshed: 0, request: 0,
-        scripted: false,
-      };
-      // Public World rules also apply to solo practice and unranked Scripted lobbies.
-      let inPublicWorld = false;
-      // Keep the current flight on the same transport if sign-in changes mid-flight.
-      let scriptedAvailable = false;
-      const onlineSky = () => !!API || results.scripted;
-      const selectedWorld = () => results.seat?.worlds.find((x) => x.name === results.seat.name);
-      const fullWorld = () => !!API && selectedWorld()?.here >= results.seat?.capacity;
-      function standings(b) {
-        if (!/^sky-[a-z0-9-]+$/.test(b?.name) || !Array.isArray(b.top) || !Array.isArray(b.worlds)
-            || !b.worlds.some((x) => x.name === b.name)) throw new Error("Invalid standings");
-        results.seat = b;
-        results.refreshed = Date.now();
-        results.error = "";
-      }
-      function localSky(name) {
-        const worlds = results.seat?.worlds || ["sky-001", "sky-002", "sky-003"].map((name) => ({ name }));
-        name ||= worlds[0].name;
-        return { name, worlds, top: [], rank: 0, local: true, capacity: SEATS };
-      }
-      async function seatRequest(name, taps, stage = results.seat?.stage ?? -1) {
-        if (!API) name ??= results.seat?.name;
-        if (!BOARD || results.pending) return;
-        if (!API && !results.seat) results.seat = localSky(name);
-        const request = ++results.request;
-        results.pending = true;
-        results.error = "";
-        try {
-          if (!API && +store("moth.retry.seat") > Date.now()) throw new Error("Offline");
-          const r = await fetch(BOARD + "/seat", {
-            method: "POST",
-            headers: { "content-type": API ? "text/plain" : "application/json" },
-            body: JSON.stringify({ id: pid, day: utcDay(), v: SIM, worldSim: WORLD_SIM, name, taps, stage: API ? stage : undefined }),
-            signal: AbortSignal.timeout(12000),
-          });
-          if (request !== results.request) return;
-          if (!API && (r.status === 429 || r.status >= 500))
-            store("moth.retry.seat", Date.now() + retryDelay(r));
-          const b = await r.json();
-          if (request !== results.request) return;
-          if (b.error === "version") return void (results.error = "New version · reload");
-          if (!r.ok) throw new Error("Worlds unavailable");
-          standings(b);
-          return b;
-        } catch {
-          if (request !== results.request) return;
-          if (!API) results.seat = localSky(name);
-          results.error = taps ? "Flight not verified" : API ? "Tap Worlds to retry" : "Board offline";
-        } finally {
-          if (request === results.request) results.pending = false;
-        }
+      const results = { worlds: !WORLD };
+      let inPublicWorld = false, soloCampaign = false, tunnel = null;
+      const campaignKey = "moth.worlds.cleared";
+      let clearedStages = savedCount(campaignKey, STAGES.length), selectedStage = -1;
+      const campaignCleared = () => clearedStages;
+      const campaignIndex = () => selectedStage >= 0 ? selectedStage : Math.min(clearedStages, STAGES.length - 1);
+      function unlockStages(count) {
+        if (!Number.isInteger(count) || count <= clearedStages || count > STAGES.length) return;
+        clearedStages = Math.max(count, savedCount(campaignKey, STAGES.length));
+        store(campaignKey, clearedStages);
       }
       function switchSky(delta) {
-        if (!results.seat || results.pending) return;
-        const { worlds, name, stage, cleared } = results.seat;
-        if (stage >= 0) {
-          const unlocked = Math.min(cleared + 1, STAGES.length);
-          if (unlocked > 1) seatRequest(undefined, undefined, (stage + delta + unlocked) % unlocked);
-          return;
-        }
-        const index = worlds.findIndex((x) => x.name === name);
-        seatRequest(worlds[(index + delta + worlds.length) % worlds.length].name);
+        const count = Math.min(clearedStages + 1, STAGES.length);
+        selectedStage = (campaignIndex() + delta + count) % count;
+        reset(selectedStage);
       }
       function selectBoard(worlds) {
+        const changed = results.worlds !== worlds;
         results.worlds = worlds;
-        if (worlds && BOARD && (!results.seat || Date.now() - results.refreshed > 30000 || results.error))
-          seatRequest();
-      }
-      function leaveSky(reason = "") {
-        if (!inPublicWorld) return;
-        const m = mine(), name = WORLD, hosted = !onlineSky();
-        const stage = campaignStage;
-        if (stage >= 0) {
-          campaignStage = -1;
-          results.request++;
-          results.pending = false;
-          results.seat = null;
-        }
-        const taps = hosted && m?.record > 0 ? m.taps.slice(0, m.recordLength) : undefined;
-        const score = m?.record || 0;
-        netDrop();
-        inPublicWorld = false;
-        results.scripted = scriptedAvailable;
-        results.worlds = true;
-        WORLD = "";
-        daily = true;
-        Object.assign(net, { n: 1, r: 0, me: 0, phase: "", here: 0, msg: "", names: [] });
-        net.changes.clear();
-        net.ins.clear();
-        net.snaps.clear();
-        net.pend.clear();
-        startDaily(false);
-        w.p.state = "dead";
-        w.p.deadT = 1;
-        w.p.pot.score = score;
+        menu.friends = menu.big = false;
+        menu.view = menu.drag = null;
         menu.hits = [];
-        if (stage >= 0 && (!reason || reason === "World changed" || reason === "World full"))
-          seatRequest(undefined, undefined, reason ? stage : -1);
-        else if (reason) results.error = reason;
-        else if (API || taps) seatRequest(name, taps);
+        if (changed) reset(worlds ? campaignIndex() : -1);
       }
-      async function crossPortal() {
-        if (results.pending || scrT < 0.45) return;
-        const next = w.stage + 1;
-        if (!net.eligible || next === STAGES.length) return leaveSky();
-        const seat = await seatRequest(net.here > 1 ? WORLD : undefined, undefined, next);
-        if (net.phase !== "clear" || !seat || seat.stage !== next) return;
-        enterWorld(seat.name, "", true);
+      function leaveSky() {
+        soloCampaign = inPublicWorld = false;
+        campaignStage = -1;
+        daily = results.worlds = true;
+        WORLD = "";
+        menu.hits = [];
+        acc = 0;
+        startDaily();
+      }
+      function launchCampaign() {
+        campaignStage = campaignIndex();
+        daily = false;
+        soloCampaign = inPublicWorld = true;
+        menu.hits = [];
+        if (w.stage !== campaignStage || w.p.state !== "ready") reset();
+        ghosts = [];
+        tap();
+      }
+      function flyThrough(dt) {
+        const duration = RM ? 0.6 : 2.3;
+        const before = tunnel.t;
+        tunnel.t = Math.min(duration, before + dt);
+        if (before < duration / 2 && tunnel.t >= duration / 2) {
+          const next = campaignStage + 1;
+          if (next === STAGES.length) {
+            selectedStage = 0;
+            leaveSky();
+          } else {
+            selectedStage = campaignStage = next;
+            reset();
+          }
+        }
+        drawTunnel(tunnel.t / duration);
+        if (tunnel.t >= duration) {
+          tunnel = null;
+          redraw = true;
+        }
       }
       function playResults() {
         if (w.p.deadT <= 0.45) return;
-        if (!results.worlds) {
-          if (WORLD) return enterWorld("");
-          if (Date.now() >= nextDay) return startDaily();
-          return tap();
-        }
-        if (results.pending) {
-          if (!results.scripted) return;
-          // Joining a Scripted lobby is independent of the score service.
-          results.request++;
-          results.pending = false;
-        }
-        if (!results.seat || fullWorld()) return seatRequest();
-        sound();
-        if (!onlineSky()) {
-          inPublicWorld = true;
-          WORLD = results.seat.name;
-          daily = false;
-          Object.assign(net, { me: 0, n: 1, r: 1, phase: "run", lv: results.seat.level || 0 });
-          reset();
-          changePlayer(0, "join");
-        } else enterWorld(results.seat.name, "", true);
+        if (results.worlds) return launchCampaign();
+        if (WORLD) return enterWorld("");
+        if (Date.now() >= nextDay) return startDaily();
+        tap();
       }
       // Only a fresh solo sky takes the wall-clock date. Flights and replays
       // keep the seed they launched with, even across UTC midnight.
@@ -789,11 +704,12 @@
         }
         loadBest();
         setRivals();
-        reset();
+        reset(results.worlds ? campaignIndex() : -1);
         if (changed || refreshBoard) loadBoard();
       }
       function gotBoard(b) {
         if (!b || !Array.isArray(b.top) || b.day !== DAY) throw new Error("Invalid board");
+        unlockStages(b.campaignCleared);
         board = b;
         serverGhosts = Array.isArray(b.ghosts) ? b.ghosts : [];
         if (b.name) {
@@ -804,7 +720,7 @@
         if (daily && w.p.state === "ready") {
           // Rebuild rival flights without moving the first leap under the player.
           const { stepN, p } = w;
-          reset();
+          reset(results.worlds ? campaignIndex() : -1);
           w.stepN = stepN;
           Object.assign(w.p, { x: p.x, y: p.y, ang: p.ang });
         }
@@ -2186,12 +2102,12 @@
         g.globalAlpha = 1;
       }
 
-      function reset() {
+      function reset(preview = -1) {
         if (!ghosting) buildGhosts();
         if (soloFlight()) beginQuest();
         w.startStep = -1;
         if (!ghosting) flown = { xy: [], sc: [] };
-        w.stage = inPublicWorld ? campaignStage : -1;
+        w.stage = inPublicWorld ? campaignStage : preview;
         w.charge = 0;
         w.ra = w.stage >= 0 ? seeded("moth campaign " + STAGES[w.stage].id) : WORLD ? seeded("moth world " + WORLD) : daily ? seeded("moth " + DAY) : null;
         w.nodes = [];
@@ -2849,7 +2765,7 @@
             m.record = m.pot.peak;
             m.recordLength = m.taps.length;
           }
-          cocoon(w.moths.indexOf(m), !m.active);
+          cocoon(w.moths.indexOf(m), !m.active && !soloCampaign);
           return;
         }
         w.p.state = "dead";
@@ -2898,11 +2814,12 @@
       // A tap from the player: alone it acts at once; in a world it goes to everyone.
       function press() {
         redraw = true;
-        if (net.phase === "clear") return crossPortal();
-        if (net.phase === "saving" || (inPublicWorld && mine()?.state !== "play")) return;
+        if (tunnel || w.p.state === "cocoon") return;
+        if (menu.friends) return;
+        if (!WORLD && results.worlds && w.p.state === "ready" && !soloCampaign) return launchCampaign();
         if (w.p.state === "dead" && !WORLD) return playResults();
         if (staleTitle()) startDaily();
-        if (!WORLD || !onlineSky()) return tap();
+        if (!WORLD) return tap();
         sound();
         netPress();
       }
@@ -2922,7 +2839,7 @@
       // One tap as the simulation sees it. Replays call this directly.
       function act() {
         if (inPublicWorld) w.p.active = true;
-        if (!inPublicWorld || !onlineSky()) w.p.taps.push(w.stepN);
+        if (!inPublicWorld) w.p.taps.push(w.stepN);
         if (w.p.state === "ready") {
           w.p.state = "play";
           w.startStep = w.stepN;
@@ -2994,7 +2911,7 @@
         { passive: false },
       );
       cv.addEventListener("pointerdown", (e) => {
-        if (e.button) return;
+        if (e.button || tunnel) return;
         e.preventDefault();
         try {
           cv.focus({ preventScroll: true });
@@ -3009,18 +2926,22 @@
         press();
       });
       addEventListener("keydown", (e) => {
-        if (e.repeat) return;
+        if (e.repeat || tunnel) return;
         if (pad) {
           if (/^[0-9]$/.test(e.key)) padKey(e.key);
           else if (e.key === "Backspace" || e.key === "Delete") padKey("<");
           else if (e.key === "Escape") padKey("x");
           return;
         }
-        if (w.p.state === "dead" && !WORLD && BOARD && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
+        if (e.code === "Escape" && soloCampaign) return leaveSky();
+        if (e.code === "Escape" && menu.friends) return selectBoard(results.worlds);
+        if (menu.friends && (e.code === "Space" || e.code === "Enter")) return enterWorld(newWorldName());
+        const title = !WORLD && !soloCampaign && (w.p.state === "dead" || w.p.state === "ready");
+        if (title && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
           e.preventDefault();
-          return selectBoard(e.code === "ArrowRight");
+          return selectBoard(e.code === "ArrowLeft");
         }
-        if (!WORLD && w.p.state === "dead" && results.worlds && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
+        if (title && !menu.friends && results.worlds && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
           e.preventDefault();
           return switchSky(e.code === "ArrowUp" ? -1 : 1);
         }
@@ -3180,24 +3101,6 @@
         netSend({ t: "tap", r: net.r, s, q });
       }
       function netMsg(o) {
-        if (w.stage >= 0 && o.t === "saving") {
-          net.phase = "saving";
-          return;
-        }
-        if (w.stage >= 0 && o.t === "clear" && o.stage === w.stage) {
-          netDrop();
-          restoreSky(o.snapshot);
-          w.p = viewMoth();
-          net.phase = "clear";
-          net.eligible = o.eligible;
-          results.seat.cleared = o.cleared;
-          results.error = "";
-          pops = [];
-          picks = [];
-          trail = [];
-          scrT = 0;
-          return;
-        }
         if (o.t === "pong") {
           const now = performance.now(),
             rtt = now - o.c;
@@ -3206,8 +3109,7 @@
             net.rtt = rtt;
             net.off = o.s + rtt / 2 - now;
           }
-        } else if (o.t === "standings" && o.name === WORLD) standings(o);
-        else if (o.t === "here") net.here = o.n;
+        } else if (o.t === "here") net.here = o.n;
         else if (o.t === "lv" && Number.isInteger(o.n)) net.lv = o.n;
         else if (o.t === "pin" && /^\d{4}$/.test(o.pin)) Object.assign(net, { pin: o.pin, locked: true, lockMine: true });
         else if (o.t === "lock") {
@@ -3280,8 +3182,7 @@
         }
         return ZODIAC[r[0] % ZODIAC.length].name.toLowerCase() + "-" + (10 + (r[1] % 90));
       }
-      // Only a direct room link opens Friends. The normal title goes straight to global play.
-      const menu = { rows: null, at: -1e9, hits: [], sel: undefined, big: false, scroll: 0, max: 0, view: null, drag: null };
+      const menu = { friends: false, backToWorlds: true, rows: null, at: -1e9, hits: [], sel: undefined, big: false, scroll: 0, max: 0, view: null, drag: null };
       const SEATS = 8;
       const KINDS = [
         ["plain", "#00dcff"],
@@ -3294,7 +3195,8 @@
       ];
       // In a round the list shows only while you watch or your moth is down, so you can leave.
       const menuOn = () => {
-        if (!WORLD || inPublicWorld || pad) return false;
+        if (inPublicWorld || pad) return false;
+        if (!WORLD) return menu.friends;
         if (net.phase !== "open") return (!mine() || mine().state === "dead") && (w.p.state !== "dead" || w.p.deadT > 0.45);
         return w.p.state === "ready" || (w.p.state === "dead" && w.p.deadT > 0.45);
       };
@@ -3356,8 +3258,8 @@
           head = 26 * u,
           foot = 42 * u,
           bottom = H * 0.95 - 28 * u;
-        let top = menu.big ? Math.max(8, H * 0.08) : H * 0.6;
-        if (w.p.state === "dead" && !menu.big) top = Math.max(top, H * 0.22 + 110 * u + w.moths.length * 22 * u);
+        let top = menu.friends ? H * 0.36 : menu.big ? Math.max(8, H * 0.08) : H * 0.6;
+        if (w.p.state === "dead" && !menu.big && !menu.friends) top = Math.max(top, H * 0.22 + 110 * u + w.moths.length * 22 * u);
         // On a short screen there are fewer rows, but the buttons stay so a player can always leave.
         const all = menu.rows || [],
           seen = all.find((x) => x.name === WORLD) || {},
@@ -3495,7 +3397,7 @@
         // The button: a new world.
         const by = y + 7 * u,
           bh = foot - 14 * u,
-          bw = mw - 2 * pd;
+          bw = WORLD ? (mw - 3 * pd) / 2 : mw - 2 * pd;
         const button = (bx, label, col, go) => {
           panel(bx, by, bw, bh, 8 * u, "rgba(255,255,255,.05)", "rgba(255,255,255,.1)");
           spaced("0.12em");
@@ -3503,7 +3405,8 @@
           spaced("0px");
           menu.hits.push([bx, by, bx + bw, by + bh, go]);
         };
-        button(x0 + pd, t("NEW ROOM"), RATI.flare, () => enterWorld(newWorldName()));
+        if (WORLD) button(x0 + pd, "‹ MOTH", RATI.ink, () => enterWorld(""));
+        button(x1 - pd - bw, t("NEW ROOM"), RATI.flare, () => enterWorld(newWorldName()));
         menu.hits.push([x0, top, x1, top + h, null]);
       }
       // A tap on the list: true if the list took it.
@@ -3568,10 +3471,12 @@
         if (hit) padKey(hit[4]);
       }
       // Moves this page into another world, or back to the daily sky, without a reload.
-      function enterWorld(name, pin = "", publicWorld = false) {
-        inPublicWorld = publicWorld;
-        campaignStage = publicWorld && API ? results.seat?.stage ?? -1 : -1;
-        results.worlds = publicWorld;
+      function enterWorld(name, pin = "") {
+        inPublicWorld = soloCampaign = false;
+        campaignStage = -1;
+        if (menu.friends) menu.backToWorlds = results.worlds;
+        menu.friends = false;
+        results.worlds = !name && menu.backToWorlds;
         pad = null;
         menu.hits = [];
         menu.view = menu.drag = null;
@@ -3595,7 +3500,6 @@
       }
 
       function openWorldSocket() {
-        if (results.scripted && inPublicWorld) return window.mothLive.open(WORLD);
         let tab = "";
         try {
           tab = sessionStorage.getItem("moth.tab") || "";
@@ -3609,7 +3513,6 @@
         const u = new URL(API + "/world", location.href);
         u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
         u.search = new URLSearchParams({ worldSim: WORLD_SIM, name: WORLD, tab, id: pid, v: SIM });
-        if (campaignStage >= 0) u.searchParams.set("stage", campaignStage);
         if (net.pin) u.searchParams.set("pin", net.pin);
         return new WebSocket(u);
       }
@@ -3617,7 +3520,7 @@
       let netRetry = 0,
         netWait = 2000;
       function netConnect() {
-        if (!WORLD || !onlineSky() || typeof WebSocket === "undefined") {
+        if (!WORLD || !API || typeof WebSocket === "undefined") {
           net.msg = WORLD ? "no server" : "";
           return;
         }
@@ -3673,7 +3576,6 @@
       }
       // Each frame in a world: catch the sky up to the shared clock.
       function netFrame(d) {
-        if (net.phase === "clear" || net.phase === "saving") return;
         if (net.phase === "open") {
           acc += d;
           while (acc >= STEP) {
@@ -3733,46 +3635,16 @@
         if (net.phase !== "open") text(t("waiting for the round to end"), cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, "rgba(255,255,255,.5)", 600);
         else if (net.agree === false) text(t("screens differ"), cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, RATI.danger, 600);
       }
-      // The world's name, who is here, the countdown, and every moth's score.
-      function drawJourney(cx, u) {
-        const target = STAGES[w.stage].target, next = w.stage + 1;
-        if (net.phase === "clear" || net.phase === "saving") {
-          const complete = next === STAGES.length, saving = net.phase === "saving";
-          const r = Math.min(W * 0.24, H * 0.21, 112 * u);
-          const label = saving ? t("Saving…") : !net.eligible ? stageName(w.stage) :
-            complete ? t("WORLDS COMPLETE") : stageName(next);
-          const action = results.pending ? "Joining…" : results.error ? "RETRY" :
-            !net.eligible || complete ? "WORLDS" : "TAP TO LEAP";
-          g.fillStyle = "rgba(4,6,20,0.72)";
-          g.fillRect(0, 0, W, H);
-          drawPortal(cx, H * 0.48, r * (RM ? 1 : 0.3 + 0.7 * eOut(seg(scrT, 0, 0.45))), next >= 2, !saving);
-          text(label, cx, H * 0.48 - r * 1.4, 20 * u, RATI.ink, 800);
-          if (!saving && scrT >= 0.45) text(t(action), cx, H * 0.48 + r * 1.62, 15 * u, RATI.mint, 800);
-          return;
-        }
-        const score = roman(Math.min(w.charge, target)) + " / " + roman(target);
-        g.font = "800 " + 15 * u + "px " + FONT;
-        const right = W - 16 * u, x = right - g.measureText(score).width;
-        panel(x - 44 * u, 12 * u, right - x + 52 * u, 32 * u, 12 * u, "#0c1327dc", "#90e3fa66");
-        drawPortal(x - 23 * u, 28 * u, 10 * u, next >= 2, false);
-        text(score, right, 33 * u, 15 * u, RATI.ink, 800, "right");
+      function drawJourney(u) {
+        const target = STAGES[w.stage].target;
+        const charge = roman(Math.min(w.charge, target)) + " / " + roman(target);
+        text("‹  " + stageName(w.stage), 16 * u, 29 * u, 13 * u, RATI.ink, 700, "left");
+        menu.hits.push([0, 0, 132 * u, 48 * u, leaveSky, "Leave"]);
+        text(charge, W - 16 * u, 29 * u, 15 * u, RATI.mint, 800, "right");
       }
       function drawWorld(u) {
         const left = 16 * u;
         text((w.stage >= 0 ? stageName(w.stage) : WORLD.toUpperCase()) + (net.lockMine ? "  ·  PIN " + net.pin : net.locked ? t("  ·  locked") : ""), left, H - 18 * u, 11 * u, worldCol(net.lv), 700, "left");
-        if (inPublicWorld) {
-          const count = net.here;
-          const status = !onlineSky() ? t("Solo World") : results.scripted ? t("Unranked · {n} here", { n: count }) : t("{n} here", { n: count });
-          text(status, W - left, H - 18 * u, 12 * u, RATI.muted, 600, "right");
-          let y = 72 * u;
-          for (const [i, m] of w.moths.entries()) {
-            if (m === mine() || m.state === "dead" || !net.names[i]) continue;
-            text(net.names[i] + "  " + (m.state === "cocoon" ? "◇" : roman(m.pot.score)),
-              left, y, 12 * u, mothCol(i), 700, "left");
-            y += 18 * u;
-          }
-          return;
-        }
         const status =
           t(net.msg) ||
           (net.phase === "open"
@@ -4594,7 +4466,7 @@ void main(){
           u.uM,
           vx(w.p.x, w.p.y),
           vy(w.p.x, w.p.y),
-          w.p.state === "dead" ? 0 : 1,
+          tunnel || w.p.state === "dead" ? 0 : 1,
         );
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         return true;
@@ -4758,85 +4630,112 @@ void main(){
         g.restore();
       }
 
-      function drawPortal(x, y, r, jungle, open) {
-        if (r <= 0) return;
-        const t = RM ? 0 : scrT, glow = jungle ? "#68eebe" : "#93baff";
+      function beginTunnel() {
+        return { t: 0, jungle: w.stage >= 1 && w.stage + 1 < STAGES.length, beat: time * 17 };
+      }
+
+      function drawTunnel(p) {
+        draw();
+        const u = Math.min(W, H), reach = Math.hypot(W, H), { jungle } = tunnel;
+        const ease = (t) => {
+          const q = clamp01(t);
+          return q * q * (3 - 2 * q);
+        };
+        const ride = RM ? 0.5 : p, speed = ease((ride - 0.08) / 0.8);
+        const cx = W * 0.5 + u * 0.095 * Math.sin(speed * TAU),
+          cy = H * 0.5 - u * (0.18 - 0.12 * speed + 0.04 * Math.sin(speed * TAU));
+        const rim = u * 0.23 * ease(ride / 0.15) + reach * ease((ride - 0.15) / 0.28),
+          exit = u * 0.12 * ease((ride - 0.54) / 0.14) + reach * ease((ride - 0.68) / 0.32);
+        const hue = jungle ? 248 - 84 * ease((ride - 0.18) / 0.5) : 258 - 51 * speed;
+        const light = (h, l, a = 1) => `hsla(${h},95%,${l}%,${a})`;
         g.save();
-        g.translate(x, y);
-        g.scale(r, r);
+        g.translate(cx, cy);
         g.shadowBlur = 0;
-        const aura = g.createRadialGradient(0, 0, 0, 0, 0, 1.32);
-        aura.addColorStop(0, jungle ? "#0c746c" : "#302569");
-        aura.addColorStop(0.56, jungle ? "#0a413e" : "#190c4a");
-        aura.addColorStop(0.7, glow);
-        aura.addColorStop(1, glow + "00");
-        g.fillStyle = aura;
-        g.fillRect(-1.32, -1.32, 2.64, 2.64);
-        if (open) {
+        const alpha = RM ? ease(Math.min(p, 1 - p) * 2.5) : 1;
+        if (rim > 0 && exit < reach) {
+          g.globalAlpha = alpha;
+          const r = Math.min(rim, u * 0.7);
+          const sky = g.createRadialGradient(0, 0, 0, 0, 0, r);
+          sky.addColorStop(0, "#060619");
+          sky.addColorStop(0.075, "#0e0a28");
+          sky.addColorStop(0.12, light(hue - 28, 56));
+          sky.addColorStop(0.16, light(hue, 28));
+          sky.addColorStop(0.32, light(hue + 36, 16));
+          sky.addColorStop(0.62, light(hue, 12));
+          sky.addColorStop(1, "#030615");
           g.save();
           g.beginPath();
-          g.arc(0, 0, 0.89, 0, TAU);
+          g.arc(0, 0, rim, 0, TAU);
+          if (exit > 0) {
+            g.moveTo(exit, 0);
+            g.arc(0, 0, exit, 0, TAU, true);
+          }
           g.clip();
-          const sky = g.createRadialGradient(0.1, 0.14, 0, 0, 0, 1);
-          sky.addColorStop(0, jungle ? "#ecf8a8" : "#ffc8a2");
-          sky.addColorStop(0.42, jungle ? "#70d6a0" : "#bc7cda");
-          sky.addColorStop(1, jungle ? "#084754" : "#15124b");
           g.fillStyle = sky;
-          g.fillRect(-1, -1, 2, 2);
-          g.fillStyle = "#fffbd6";
-          g.beginPath();
-          g.arc(0.12, 0.04, 0.17, 0, TAU);
-          g.fill();
-          for (let i = 0; i < 3; i++) {
-            g.fillStyle = jungle ? ["#42977d", "#116064", "#033341"][i] : ["#885199", "#49276f", "#23174c"][i];
-            const h = 0.15 + 0.15 * i;
+          g.fillRect(-rim, -rim, 2 * rim, 2 * rim);
+          g.globalCompositeOperation = "lighter";
+          g.lineCap = "round";
+          // Project a twisting tube. Each dust streak travels at a fixed speed in depth.
+          const project = (a, z) => {
+            const d = r / z, bend = Math.log(z), turn = a + bend * 0.72 + speed * 2;
+            return [d * (Math.cos(turn) + 0.23 * Math.sin(bend * 2 + speed * 8)),
+              d * (Math.sin(turn) + 0.18 * Math.cos(bend * 2 + speed * 7))];
+          };
+          for (let i = 0; i < 62; i++) {
+            const a = i * 2.4, col = light(hue + 39 * Math.sin(i * 1.76), 58);
             g.beginPath();
-            g.moveTo(-1, 1);
-            for (let j = 0; j <= 42; j++) {
-              const p = j / 21 - 1;
-              g.lineTo(p, h - p * p * 0.64 + 0.08 * Math.sin(8 * p + i * 4) + 0.036 * Math.cos(j * 29));
+            for (let j = 0; j <= 40; j++) {
+              const z = 11 * Math.exp(-0.108 * j);
+              g.lineTo(...project(a + 0.11 * Math.sin(z + i + speed * 13), z));
             }
-            g.lineTo(1, 1);
-            g.fill();
-          }
-          if (jungle) for (const side of [-1, 1]) {
-            g.save();
-            g.scale(side, 1);
-            for (let j = 0; j < 5; j++) {
-              jungleLeaf(-0.93, 0.04, -1.1 + j * 0.54, 0.53, 0.18, j === 1);
-              jungleLeaf(-0.8 + j * 0.24, -0.84, 0.65 + j * 0.22, 0.42 + j % 2 * 0.18, 0.2, false);
+            g.strokeStyle = col;
+            g.globalAlpha = alpha * (0.024 + 0.016 * Math.sin(i));
+            g.lineWidth = r * (0.018 + (i % 7) * 0.009);
+            g.stroke();
+            if (i % 3 === 1) {
+              g.lineWidth = 0.7 + i % 2;
+              g.globalAlpha = alpha * 0.26;
+              g.stroke();
             }
-            g.restore();
           }
-          g.fillStyle = "#ffffbc";
-          for (let i = 1; i < 33; i++) {
-            const a = i * 2.4 + t * 0.05;
-            g.globalAlpha = 0.68 + 0.3 * Math.sin(t * 2 + i);
+          for (let i = 0; i < 380; i++) {
+            const a = i * 2.39996, z = 0.14 + ((i * 3.817 + 30 - speed * 27) % 10);
+            const len = Math.min(z * 0.38, 0.055 + (i % 8) * 0.06);
+            g.globalAlpha = alpha * clamp01((10 - z) * 0.35) * (0.4 + (i % 5) * 0.14);
+            g.strokeStyle = i % 11 === 0 ? "#ffcb75" : light(hue + i % 58 - 23, 68 + i % 27);
+            g.lineWidth = Math.max(0.6, Math.min(4, r * 0.011 / z));
             g.beginPath();
-            g.arc(Math.cos(a) * Math.sqrt(i / 40), Math.sin(a) * Math.sqrt(i / 40), 0.008 + i % 3 * 0.005, 0, TAU);
-            g.fill();
+            g.moveTo(...project(a, z));
+            g.quadraticCurveTo(...project(a, z + len * 0.45), ...project(a, z + len));
+            g.stroke();
           }
           g.restore();
+          for (const d of [rim, exit]) {
+            if (d < 1 || d > reach) continue;
+            const band = Math.min(d, u * 0.135);
+            const halo = g.createRadialGradient(0, 0, d - band, 0, 0, d + band);
+            for (const [stop, l, a] of [[0, 45, 0], [0.42, 62, 0.49], [0.5, 97, 1], [0.54, 75, 0.68], [1, 42, 0]])
+              halo.addColorStop(stop, light(hue, l, a));
+            g.fillStyle = halo;
+            g.fillRect(-d - band, -d - band, 2 * (d + band), 2 * (d + band));
+          }
         }
-        g.rotate(t * 0.7);
-        for (let i = 0; i < 3; i++) {
-          g.rotate(TAU / 3);
-          g.fillStyle = i === 0 ? "#ffefbd" : i === 1 ? "#fafffb" : glow;
-          g.beginPath();
-          g.moveTo(1.13, 0);
-          g.bezierCurveTo(1.07, 0.78, 0.19, 1.21, -0.58, 0.74);
-          g.bezierCurveTo(-0.13, 1.18, 1.05, 0.77, 1.13, 0);
-          g.fill();
-          g.beginPath();
-          g.arc(1.13, 0, open ? 0.033 : 0.11, 0, TAU);
-          g.fill();
-        }
-        g.strokeStyle = "#fffce0";
-        g.lineWidth = open ? 0.022 : 0.11;
-        g.beginPath();
-        g.arc(0, 0, 0.89, 0, TAU);
-        g.stroke();
         g.restore();
+        const m = w.p, dx = m.x - camX, dy = m.y - camY;
+        const x = W / 2 + shX + (dx * Math.cos(camRot) - dy * Math.sin(camRot)) * S,
+          y = H * 0.52 + shY + (dx * Math.sin(camRot) + dy * Math.cos(camRot)) * S;
+        const h = camRot + (m.node ? m.ang + m.dir * HPI : Math.atan2(m.vy, m.vx));
+        const fly = ease(Math.min(p, 1 - p) * (RM ? 2.5 : 3.1));
+        const spin = speed * TAU;
+        const mx = x + (cx - x + (RM ? 0 : 0.105 * u * Math.sin(spin + 0.5))) * fly;
+        const my = y + (cy - y + (RM ? 0 : u * (0.15 + 0.05 * Math.cos(spin)))) * fly;
+        const head = -HPI - (RM ? 0 : 0.46 * Math.cos(spin));
+        const a = h + Math.atan2(Math.sin(head - h), Math.cos(head - h)) * fly;
+        const pose = wingBeat(tunnel.beat + 9 * TAU * ride);
+        pose.bank = RM ? 0 : Math.sin(spin) * 0.28 * fly;
+        pose.sweep = fly * 0.36;
+        const tier = tierAt(m.pot.score, m.pot.bounceN), size = 1.25 * S * (1 + fly * (0.55 - 0.45 * Math.cos(spin)));
+        drawMoth(mx, my, a, pose, fly === 1 ? "#ffedab" : TIERS[tier], size, fly === 1 ? "#ff9b36" : HALOS[tier]);
       }
 
       function skyTransform() {
@@ -4984,7 +4883,7 @@ void main(){
         }
         g.globalAlpha = 1;
         let gather = 0;
-        const wanted = !WORLD && (w.p.state === "play" || w.p.state === "ready")
+        const wanted = !WORLD && w.stage < 0 && (w.p.state === "play" || w.p.state === "ready")
           ? quest.slots.filter((_, i) => !quest.lit[i]) : null;
         for (const n of w.nodes) {
           if (!onScreen(n.x, n.y, glOn ? 120 : Math.max(120, 3.4 * n.r))) continue;
@@ -5176,7 +5075,7 @@ void main(){
 
         const target = w.p.state !== "dead" && signTarget();
         if (w.p.state !== "dead" && w.p.state !== "cocoon") {
-          if (!target && w.p.node && (WORLD || w.p.state === "play")) drawAim();
+          if (!tunnel && !target && w.p.node && (WORLD || soloCampaign || w.p.state === "play")) drawAim();
           const hot = w.p.comet
             ? POWER.comet[1]
             : w.p.combo >= 5
@@ -5229,7 +5128,7 @@ void main(){
         g.globalAlpha = 1;
         g.shadowColor = "rgba(5,2,12,.9)";
         g.shadowBlur = 6;
-        if (WORLD) for (const q of pops) {
+        if (!tunnel && (WORLD || soloCampaign)) for (const q of pops) {
           const num = q.was !== undefined,
             k = num ? seg(q.t * q.life, 0.2, 0.6) : 0,
             shown = num ? Math.round(q.was + (q.text - q.was) * k) : q.text,
@@ -5326,8 +5225,8 @@ void main(){
         // Keep the silhouette and the timing cue clear of flares and score pops.
         for (const m of w.moths)
           if (m !== w.p && m.state !== "dead") drawPlayer(m);
-        if (target) drawBoostAim(target);
-        if (w.p.state !== "dead") drawPlayer(w.p, gather);
+        if (!tunnel && target) drawBoostAim(target);
+        if (!tunnel && w.p.state !== "dead") drawPlayer(w.p, gather);
         g.restore();
         // The shader draws its own danger glow, and keeps the hole black.
         if (danger > 0 && !glOn) {
@@ -5359,6 +5258,7 @@ void main(){
           g.fillStyle = vg;
           g.fillRect(0, 0, W, H);
         }
+        if (tunnel) return;
         if (w.p.state === "play") drawHud(cx, u);
         if (WORLD && w.stage < 0 && w.p.state === "play") drawTrack(u);
         if (WORLD && w.stage < 0 && banner > 0 && w.p.state === "play") {
@@ -5405,20 +5305,7 @@ void main(){
           drawLang();
         }
         if (WORLD && (!inPublicWorld || w.p.state !== "dead")) drawWorld(u);
-        if (inPublicWorld) {
-          if (w.stage >= 0) drawJourney(cx, u);
-          if (net.phase !== "clear" && net.phase !== "saving" && (w.p.state === "cocoon" || w.p.state === "ready")) {
-            const caption = w.p.state === "ready" ? t("Joining…") : w.p.idle ? t("Returning to Worlds") :
-              w.stage >= 0 ? "" : t("The hole will wake you");
-            text(caption, cx, H * 0.72, 14 * u, "#bffff4", 700);
-          }
-          const leaveLabel = t("Leave World");
-          g.font = `700 ${12 * u}px ${FONT}`;
-          const leaveW = Math.max(90 * u, g.measureText(leaveLabel).width + 24 * u);
-          panel(12 * u, 12 * u, leaveW, 32 * u, 11 * u, RATI.surface, RATI.info);
-          text(leaveLabel, 12 * u + leaveW / 2, 32 * u, 12 * u, RATI.info, 700);
-          menu.hits.push([6 * u, 6 * u, 18 * u + leaveW, 50 * u, () => leaveSky(), "Leave"]);
-        }
+        if (soloCampaign) drawJourney(u);
         if (menuOn()) drawMenu(u);
         if (pad) drawPad(u);
       }
@@ -5812,6 +5699,7 @@ void main(){
         shade.addColorStop(1, "rgba(5,4,18,.88)");
         g.fillStyle = shade;
         g.fillRect(0, 0, W, H);
+        if (results.worlds || menu.friends) return;
         for (let i = 0; i < signFigures.length; i++) {
           if (!(quest.signs & (1 << i))) continue;
           const angle = TAU * i / signFigures.length - HPI;
@@ -5940,12 +5828,12 @@ void main(){
         drawQuestStars(row, W / 2, 30 * u, gap, age, row === quest);
       }
       function drawHud(cx, u) {
-        if (!WORLD) drawQuest(u);
+        if (soloFlight()) drawQuest(u);
         // Held power-ups, as symbols.
         const held = [];
         if (w.p.charged || w.p.comet) held.push("comet");
         if (w.slow) held.push("slow");
-        if (WORLD && w.p.signMul > 1)
+        if ((WORLD || soloCampaign) && w.p.signMul > 1)
           text("×" + w.p.signMul, cx, (held.length ? 82 : 48) * u, 24 * u, "#6fe9ff", 800);
         held.forEach((k, i) =>
           icon(
@@ -5958,25 +5846,45 @@ void main(){
           ),
         );
       }
-      // Keep the solo podium. Each public sky has its own ten places.
-      // Landscape uses two columns so the controls remain large enough to tap.
+      const modes = API ? ["Worlds", "Solo", "Friends"] : ["Worlds", "Solo"];
+      function drawModes(cx, y, width, h, u) {
+        const active = menu.friends ? "Friends" : results.worlds ? "Worlds" : "Solo";
+        const cell = width / modes.length;
+        spaced("0.10em");
+        modes.forEach((mode, i) => {
+          const x = cx - width / 2 + i * cell, on = mode === active;
+          const col = mode === "Worlds" ? RATI.mint : RATI.flare;
+          text(t(mode.toUpperCase()), x + cell / 2, y + 4 * u, 13 * u, on ? col : RATI.muted, 800);
+          if (on) {
+            g.fillStyle = col;
+            g.fillRect(x + cell * 0.23, y + 11 * u, cell * 0.54, 2 * u);
+          }
+          menu.hits.push([x, y - h / 2, x + cell, y + h / 2, () => {
+            if (mode === "Friends") menu.friends = true;
+            else selectBoard(mode === "Worlds");
+          }, mode]);
+        });
+        spaced("0px");
+      }
       function drawRankings(cx) {
-        const world = results.worlds, seat = results.seat, solo = board?.moths || seat?.moths || board,
-          local = !!solo?.local, onlyBest = !world && local && solo.top?.length === 1 && solo.top[0].score === w.p.pot.score,
-          rows = onlyBest ? [] : (world ? seat : solo)?.top?.slice(0, world ? 10 : 4) || [],
-          rank = solo?.rank || seat?.moths?.rank, showRank = !local && rank > rows.length,
-          flight = !WORLD && !world && w.startStep >= 0, added = flight && quest.added;
-        const compact = H < 400, u = Math.min(W / 362, Math.max(0.87, Math.min(H / 490, 1.5))),
-          wide = world && H < 480 && W >= 420, count = world ? (wide ? 5 : 10) : rows.length,
-          width = Math.min(W - 24, (wide ? 548 : 332) * u), left = cx - width / 2, right = cx + width / 2,
-          row = world ? Math.min(29 * u, H * (wide ? 0.078 : 0.043)) : Math.min(37 * u, H * 0.073),
-          tabs = !BOARD && !world ? 0 : Math.min(46 * u, H * 0.109), picker = world ? Math.min(45 * u, H * 0.108) : 0,
-          foot = Math.min((showRank && !world ? 64 : 44) * u, H * (showRank && !world ? 0.14 : 0.094)),
-          height = tabs + picker + row * count + foot,
-          top = world ? H * 0.52 - height / 2 : Math.min(H * 0.84 - height, H * (added ? 0.62 : 0.5) - height * 0.22),
+        const compact = H < 400, u = Math.min(W / 362, Math.max(0.87, Math.min(H / 490, 1.5)));
+        if (results.worlds || menu.friends) {
+          g.fillStyle = "rgba(5,2,16,.72)";
+          g.fillRect(0, 0, W, H);
+          return drawTitle(cx, u);
+        }
+        const solo = board?.moths || board, local = !!solo?.local,
+          onlyBest = local && solo.top?.length === 1 && solo.top[0].score === w.p.pot.score,
+          rows = onlyBest ? [] : solo?.top?.slice(0, 4) || [],
+          rank = solo?.rank, showRank = !local && rank > rows.length,
+          flight = !WORLD && w.startStep >= 0, added = flight && quest.added;
+        const width = Math.min(W - 24, 332 * u), left = cx - width / 2, right = cx + width / 2,
+          row = Math.min(37 * u, H * 0.073), tabs = Math.min(46 * u, H * 0.109),
+          foot = Math.min((showRank ? 64 : 44) * u, H * (showRank ? 0.14 : 0.094)),
+          height = tabs + row * rows.length + foot,
+          top = Math.min(H * 0.84 - height, H * (added ? 0.62 : 0.5) - height * 0.22),
           bottom = top + height, edge = 16 * u,
-          ink = RATI.ink, muted = RATI.muted, gold = RATI.flare, cyan = "#82efff",
-          accent = world ? cyan : gold, tt = scrT;
+          ink = RATI.ink, muted = RATI.muted, gold = RATI.flare, tt = scrT;
         const fit = (s, x, y, size, max, col, align = "center", weight = 700) => {
           g.font = weight + " " + size * u + "px " + FONT;
           text(s, x, y, size * u * Math.min(1, max / Math.max(1, g.measureText(s).width)), col, weight, align);
@@ -6011,113 +5919,72 @@ void main(){
           drawMoth(x + gap * 0.5, y, -HPI, flap, quest.earned ? gold : "#fff3cf", gap / 28, "#ffb02e");
           drawQuestStars(quest, scoreX + badge / 2, y, gap);
         } else {
-          const high = Math.max(seat?.moths?.top[0]?.score || 0, local ? 0 : solo?.top[0]?.score || 0);
+          const high = local ? 0 : solo?.top[0]?.score || 0;
           const global = local && !high ? t("ON THIS DEVICE") : t("GLOBAL HIGH  {score}", { score: high ? roman(high) : "—" });
           fit(global, cx, top * 0.83, compact ? 11 : 12, width - edge, gold);
         }
         g.globalAlpha = seg(tt, 0.18, 0.25);
-        if (tabs) for (let i = 0; i < 2; i++) {
-          const active = !!i === world, x = left + i * width / 2;
-          g.fillStyle = active ? accent : "rgba(197,180,255,.22)";
-          g.fillRect(x, top + tabs - 2, width / 2, active ? 2 : 1);
-          spaced("0.12em");
-          text(i ? t("WORLDS") : "MOTH", x + width / 4, top + tabs / 2 + 5 * u, 14 * u,
-            active ? accent : BOARD ? muted : "#706b85", 800);
-          spaced("0px");
-          if (BOARD && tt >= 0.18) menu.hits.push([x, top, x + width / 2, top + tabs, () => selectBoard(!!i), i ? "Worlds" : "Moth"]);
-        }
-        if (world && seat?.stage >= 0) {
-          const { stage, cleared } = seat, y = top + tabs, span = bottom - foot - y;
-          const r = Math.min(span * 0.22, 67 * u);
-          drawPortal(cx, y + span * 0.33, r, stage >= 2, true);
-          fit(stageName(stage), cx, y + span * 0.69, 22, width * 0.7, stage >= 2 ? RATI.mint : cyan);
-          const gap = Math.min(47 * u, width / 6), base = y + span * 0.86;
-          for (const i of STAGES.keys()) {
-            const x = cx + (i - 2) * gap;
-            const col = i < cleared ? gold : i === stage ? cyan : muted;
-            if (i) {
-              g.strokeStyle = i <= cleared ? gold : "#706b85";
-              g.lineWidth = 1.4 * u;
-              g.beginPath();
-              g.moveTo(x - gap + 13 * u, base);
-              g.lineTo(x - 13 * u, base);
-              g.stroke();
-            }
-            if (i === stage) drawPortal(x, base, 12 * u, i >= 2, false);
-            else questStar(x, base, 8 * u, col, i < cleared);
-            if (i <= cleared && i !== stage && !results.pending)
-              menu.hits.push([x - gap / 2, base - 20 * u, x + gap / 2, base + 20 * u, () => seatRequest(undefined, undefined, i)]);
-          }
-          if (cleared && !results.pending) for (const dir of [-1, 1]) {
-            const x = cx + dir * (width / 2 - 30 * u), mid = y + span * 0.34;
-            text(dir < 0 ? "‹" : "›", x, mid + 8 * u, 30 * u, cyan, 700);
-            menu.hits.push([x - 24 * u, mid - 26 * u, x + 24 * u, mid + 26 * u,
-              () => switchSky(dir), dir < 0 ? "Previous" : "Next"]);
-          }
-        } else if (world) {
-          const y = top + tabs, mid = y + picker * 0.5;
-          fit(seat ? seat.name.toUpperCase() : t(results.error || "Finding Worlds…"), cx, mid + 5 * u, 16, width * 0.56, cyan);
-          if (seat) for (const dir of [-1, 1]) {
-            const x = cx + dir * (width / 2 - 30 * u);
-            panel(x - 21 * u, mid - picker * 0.39, 42 * u, picker * 0.78, 8 * u, "rgba(92,210,255,.12)");
-            text(dir < 0 ? "‹" : "›", x, mid + 6 * u, 24 * u, cyan, 800);
-            menu.hits.push([x - 30 * u, y, x + 30 * u, y + picker, () => switchSky(dir), dir < 0 ? "Previous" : "Next"]);
-          }
-        }
-        if (world && !rows.length && !(seat?.stage >= 0)) {
-          const y = top + tabs + picker + row * count / 2;
-          drawMoth(cx, y - row * 1.1, -HPI, wingBeat(time * 4, 0.78, 0.19), cyan, Math.min(1.45 * u, row / 18), "#42bcff");
-          const offline = seat?.local || results.error;
-          fit(results.pending ? t("Checking this sky…") : offline ? t("Standings unavailable") : t("Be the first on this board"),
-            cx, y + row * 0.6, 16, width - edge * 2, ink);
-          fit(t("Land on a cocoon to wake a moth"), cx, y + row * 1.55, 13, width - edge * 2, muted);
-        }
+        if (tt >= 0.18) drawModes(cx, top + tabs / 2, width, tabs, u);
         for (let i = 0; i < rows.length; i++) {
-          const r = rows[i], y = top + tabs + picker + row * (i % count), mid = y + row / 2,
-            mine = (world ? seat.rank === i + 1 : local ? i === 0 : rank === i + 1),
-            col = wide ? width / 2 : width, x = left + Math.floor(i / count) * col,
-            size = Math.min(world ? 14 : 15, row * 0.65 / u), base = mid + size * u * 0.33;
+          const r = rows[i], mid = top + tabs + row * (i + 0.5),
+            mine = local ? i === 0 : rank === i + 1,
+            size = Math.min(15, row * 0.65 / u), base = mid + size * u * 0.33;
           g.globalAlpha = seg(tt, 0.2 + i * 0.032, 0.22);
-          const color = mine ? accent : ink;
-          text(i + 1, x + edge, base, size * 0.9 * u, muted, 600, "left");
-          const name = mine && !local && !world ? t("You · {name}", { name: r.name }) : r.name;
-          fit(name, x + 42 * u, base, size, col * 0.57, color, "left", mine ? 800 : 600);
-          fit(roman(r.score), x + col - edge, base, size, col * 0.2, color, "right");
+          const color = mine ? gold : ink;
+          text(i + 1, left + edge, base, size * 0.9 * u, muted, 600, "left");
+          const name = mine && !local ? t("You · {name}", { name: r.name }) : r.name;
+          fit(name, left + 42 * u, base, size, width * 0.57, color, "left", mine ? 800 : 600);
+          fit(roman(r.score), right - edge, base, size, width * 0.2, color, "right");
         }
         g.globalAlpha = seg(tt, 0.3, 0.2);
-        if (world) {
-          const summary = API ? t("{here} / {cap} flying", { here: selectedWorld()?.here || 0, cap: seat?.capacity || SEATS }) :
-            results.scripted ? t("Live · unranked") : seat?.local ? t("Solo practice") : t("Verified solo flights");
-          const primary = results.pending ? t("Checking this sky…") : seat?.stage >= 0 ?
-            t(results.error) || summary + "   ·   " + (seat.cleared === STAGES.length ? t("WORLDS COMPLETE") :
-              t("WORMHOLE") + "  " + roman(STAGES[seat.stage].target)) :
-            [summary, seat?.rank ? t("You #{rank}", { rank: seat.rank }) : t("Top ten"), t(results.error)].filter(Boolean).join("   ·   ");
-          fit(primary, cx, bottom - foot / 2 + 4 * u, 13, width - edge * 2, accent);
-        } else if (!onlyBest || !flight || boardMsg) {
+        if (!onlyBest || !flight || boardMsg) {
           if (showRank) {
-            const record = Math.max(solo?.best || 0, seat?.moths?.best || 0, best);
-            fit(t("You   #{rank}    ·    Best   {best}", { rank, best: roman(record) }), cx, bottom - foot * 0.57, 15, width - edge * 2, accent);
+            const record = Math.max(solo?.best || 0, best);
+            fit(t("You   #{rank}    ·    Best   {best}", { rank, best: roman(record) }), cx, bottom - foot * 0.57, 15, width - edge * 2, gold);
           }
           const status = boardMsg ? t(boardMsg) : (onlyBest ? t("Your best") : local ? t("Local flights") : solo ? t(solo.total === 1 ? "Global   ·   {n} moth" : "Global   ·   {n} moths", { n: solo.total }) : t("Loading…"));
           fit(status, cx, bottom - foot * (showRank ? 0.15 : 0.35), 12, width - edge * 2, muted, "center", 600);
         }
         menu.hits.push([left, top, right, bottom, null]);
-        const waiting = world && results.pending && !results.scripted;
-        const label = !world ? t("TAP TO LEAP") : waiting ? t("CHECKING…") : !seat ? t("RETRY") :
-          fullWorld() ? t("WORLD FULL · REFRESH") : onlineSky() ? t("JOIN WORLD") : seat.local ? t("PRACTICE SOLO") : t("FLY SOLO IN WORLD");
-        const by = world ? (bottom + H) / 2 : Math.max(H * 0.82, (bottom + H) / 2);
+        const by = Math.max(H * 0.82, (bottom + H) / 2);
         spaced("0.10em");
-        fit(label, cx, by + 5 * u, 14, width - edge, waiting ? muted : accent, "center", 800);
+        fit(t("TAP TO LEAP"), cx, by + 5 * u, 14, width - edge, gold, "center", 800);
         spaced("0px");
         g.globalAlpha = 1;
       }
+      function drawStage(cx, u) {
+        const stage = campaignIndex(), cleared = campaignCleared(), y = H * 0.838;
+        const col = stage >= 2 ? RATI.mint : "#9aeeff";
+        spaced("0.09em");
+        text(stageName(stage), cx, y + 5 * u, 15 * u, col, 800);
+        spaced("0px");
+        if (!cleared) return;
+        if (cleared === STAGES.length)
+          text(t("WORLDS COMPLETE"), cx, y - 15 * u, 10 * u, RATI.flare, 700);
+        const offset = Math.min(W * 0.37, 132 * u);
+        for (const dir of [-1, 1]) {
+          const x = cx + dir * offset, side = Math.max(22, 24 * u);
+          text(dir < 0 ? "‹" : "›", x, y + 7 * u, 26 * u, col, 700);
+          menu.hits.push([x - side, y - side, x + side, y + side,
+            () => switchSky(dir), dir < 0 ? "Previous" : "Next"]);
+        }
+      }
       function drawTitle(cx, full) {
-        const u = Math.min(full, H / 560);
+        const u = Math.min(full, H / 560), compact = H < 530;
         g.save();
         g.globalAlpha = eOut(seg(scrT, 0, 0.5));
-        drawMoth(cx, H * 0.165 + (RM ? 0 : Math.sin(time * 1.6) * 3 * u), -HPI,
-          wingBeat(time * 4, 0.84, 0.16), "#fff3cf", 4.5 * u, "#ffb02e");
+        const inline = compact && !WORLD;
+        drawMoth(inline ? cx - 60 * full : cx, H * (WORLD ? 0.165 : inline ? 0.115 : 0.09) + (RM ? 0 : Math.sin(time * 1.6) * 3 * u),
+          -HPI, wingBeat(time * 4, 0.84, 0.16), "#fff3cf", (WORLD ? 4.5 : 3.2) * u, "#ffb02e");
         if (!WORLD) {
+          spaced("0.28em");
+          text("MOTH", inline ? cx + 22 * full : cx, inline ? H * 0.115 + 7 * full : H * 0.195, 20 * full, RATI.ink, 800);
+          spaced("0px");
+          drawModes(cx, H * 0.25, Math.min(W - 24, 332 * full), Math.max(40, 44 * full), full);
+        }
+        if (menu.friends) return g.restore();
+        if (results.worlds && !WORLD) drawStage(cx, full);
+        else if (!WORLD) {
           const span = questSpan(quest);
           const gap = Math.min(34 * full, H * 0.068, (W - 40) / span);
           const y = H * 0.838;
@@ -6174,7 +6041,7 @@ void main(){
         w.stepN++;
         // Three title orbits take almost exactly 473 steps. Loop only this
         // idle animation so a long wait never consumes the replay budget.
-        if (daily && w.p.state === "ready" && w.p.ang >= HPI + 3 * TAU) {
+        if ((daily || soloCampaign) && w.p.state === "ready" && w.p.ang >= HPI + 3 * TAU) {
           w.p = w.moths[0] = mkMoth(w.p.node);
           w.stepN = 0;
         }
@@ -6223,7 +6090,12 @@ void main(){
         // Between 60 Hz steps the solo sky is unchanged on fast displays.
         // Always paint new input, resizes, menus, camera turns and network frames.
         let paint = redraw || !!WORLD || w.p.state !== "play" || w.freeze > 0;
-        if (WORLD && onlineSky()) netFrame(d);
+        if (tunnel) {
+          flyThrough(d);
+          music();
+          return requestAnimationFrame(frame);
+        }
+        if (WORLD) netFrame(d);
         else if (w.freeze > 0) {
           w.freeze -= d;
           // A deep hit stops the moth, but the turn glides on.
@@ -6236,9 +6108,15 @@ void main(){
             paint = true;
             step();
             acc -= STEP;
+            if (soloCampaign && w.charge >= STAGES[w.stage].target) {
+              unlockStages(w.stage + 1);
+              menu.hits = [];
+              tunnel = beginTunnel();
+              acc = 0;
+              break;
+            }
           }
         }
-        if (inPublicWorld && !onlineSky() && mine()?.departed) leaveSky();
         music();
         if (paint) {
           draw();
@@ -6251,13 +6129,6 @@ void main(){
         loadBest();
         reset();
         netConnect();
-      }
-      if (!API && window.mothLive) {
-        const refresh = window.mothLive.onchange = (ok) => {
-          scriptedAvailable = !!ok;
-          if (!WORLD) results.scripted = scriptedAvailable;
-        };
-        window.mothLive.available().then(refresh).catch(() => {});
       }
       if (WORLD) window.mothNet = net;
       try {
