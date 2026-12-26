@@ -1027,7 +1027,7 @@ const post = (port, body) =>
     const c = game("", "", { fetch: url => calls.push(url) });
     const run = src => vm.runInContext(src, c);
     assert(run('results.worlds && w.p.state === "ready" && !campaignCleared() && campaignIndex() === 0'));
-    assert(run("switchSky(1); campaignIndex() === 0"), "locked skies are skipped");
+    assert(run("selectStage(1); campaignIndex() === 0"), "locked skies are skipped");
     run("press()");
     assert(run('soloCampaign && inPublicWorld && !WORLD && !daily && w.stage === 0 && w.moths.length === 1'));
     assert(run('w.p.state === "play" && w.p.active && !w.p.node && w.p.canLift'), "the first tap launches");
@@ -1398,6 +1398,30 @@ const post = (port, body) =>
     pickMode("Worlds");
     assert(vm.runInContext("results.worlds && !menu.friends && !menuOn()", room));
 
+    const labels = [], hud = mkCanvas(labels);
+    const journey = game("", "", { document: { getElementById: () => hud.canvas, querySelector: () => null } });
+    const bar = vm.runInContext(`(() => {
+      const widths = [];
+      panel = (x, y, width) => widths.push(width);
+      w.stage = 1;
+      for (const charge of [0, 15, 65]) { w.charge = charge; drawJourney(1); }
+      return widths;
+    })()`, journey);
+    assert(labels.includes("Light stars to open the wormhole") && !labels.includes("XV / LX"));
+    assert.deepEqual([...bar], [bar[0], bar[0], bar[0] / 4, bar[0], bar[0]], "empty, quarter and capped wormhole charge");
+
+    const trail = src => vm.runInContext(src, journey);
+    trail("unlockStages(2); menu.hits = []; drawStage(200, 1)");
+    assert(labels.includes("NIGHT SKY") && labels.includes("JUNGLE I"));
+    const stop = id => trail(`(([x,y,r,b]) => menuAt((x+r)/2,(y+b)/2))(menu.hits.find(h => h[5] === "${id}"))`);
+    stop("jungle-3");
+    assert.equal(trail("campaignIndex()"), 2, "future stars are visible but locked");
+    stop("night-2");
+    assert.equal(trail("campaignIndex()"), 1, "tap a cleared star to replay it");
+    trail("menu.hits = []; drawStage(200, 1)");
+    stop("jungle-1");
+    assert.equal(trail("campaignIndex()"), 2, "tap the open star to resume");
+
     const inkEs = [];
     const { attrs: esAttrs, canvas: esCanvas } = mkCanvas(inkEs);
     const docEs = { documentElement: { lang: "en" }, getElementById: () => esCanvas, querySelector: () => ({ content: "" }) };
@@ -1434,6 +1458,7 @@ const post = (port, body) =>
     inkEs.length = 0;
     runEs("press(); draw()");
     assert(runEs("soloCampaign && !WORLD"));
+    assert(inkEs.join(" ").includes("Ilumina estrellas para abrir el agujero de gusano"));
     assert(inkEs.some(s => s.includes("CIELO NOCTURNO")));
     runEs('(([x,y,r,b]) => menuAt((x+r)/2,(y+b)/2))(menu.hits.find(h => h[5] === "Leave"))');
     assert(runEs('!soloCampaign && w.p.state === "ready"'));

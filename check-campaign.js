@@ -125,7 +125,6 @@ function campaignContext() {
 const flight = campaignContext();
 vm.runInContext(`
   draw = () => {};
-  drawTunnel = () => {};
   let clock = 0;
   for (const [i, goal] of STAGES.entries()) {
     assert.equal(w.stage, i);
@@ -142,15 +141,29 @@ vm.runInContext(`
     assert(tunnel && w.charge >= goal.target, goal.id + " opens the wormhole");
     assert(boosts && soloCampaign && !daily && !WORLD && w.moths.length === 1);
     assert.equal(+store(campaignKey), i + 1);
-    const stepBefore = w.stepN;
+    const stepBefore = w.stepN, score = w.p.pot.score, spawned = w.idN;
+    const at = progress => {
+      while (tunnel.t + 1e-7 < progress) frame(clock += Math.min(75, (progress - tunnel.t) * 1000 * FLIGHT_SECONDS));
+      assert.equal(w.stepN, stepBefore, "the crossing never resumes normal play");
+      assert.equal(w.idN, spawned, "no new stars during the collapse");
+      assert.equal(w.p.pot.score, score, "the last bounce is free");
+      return Math.hypot(w.p.x, w.p.y);
+    };
     press();
-    frame(clock += 30);
-    assert.equal(w.stepN, stepBefore, "the wormhole suspends controls and gravity");
-    for (let j = 0; j < 30 && tunnel; j++) frame(clock += 100);
+    const start = at(0);
+    assert(at(0.2) < start && tunnel.bodies.every(({ n, d }) => n.eaten || Math.hypot(n.x, n.y) < d),
+      "the moth and every remaining star fall inward");
+    const contact = at(IMPACT);
+    assert(Math.abs(contact - w.hz - 7) < 0.01);
+    assert(at((IMPACT + RETURN) / 2) > contact + 80, "one visible bounce away from the horizon");
+    assert(Math.abs(at(RETURN) - contact) < 0.01);
+    assert.equal(w.nodes.length + w.holes.length, 0, "the old sky has fallen into the hole");
+    assert(at(0.64) < 0.01, "the moth enters the center before switching stages");
+    for (let j = 0; j < 16 && tunnel; j++) frame(clock += 100);
     assert(!tunnel);
   }
   assert(daily && !soloCampaign && results.worlds && campaignCleared() === 5);
-  switchSky(2);
+  selectStage(2);
   assert.equal(campaignIndex(), 2);
   press(); leaveSky();
   assert.equal(campaignCleared(), 5);

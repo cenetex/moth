@@ -269,7 +269,7 @@
         WORLDS: "MUNDOS",
         "NIGHT SKY": "CIELO NOCTURNO",
         JUNGLE: "SELVA",
-        WORMHOLE: "AGUJERO DE GUSANO",
+        "Light stars to open the wormhole": "Ilumina estrellas para abrir el agujero de gusano",
         "WORLDS COMPLETE": "MUNDOS COMPLETADOS",
         "World changed": "El mundo cambió",
         "Stage locked": "Etapa bloqueada",
@@ -634,9 +634,9 @@
         clearedStages = Math.max(count, savedCount(campaignKey, STAGES.length));
         store(campaignKey, clearedStages);
       }
-      function switchSky(delta) {
-        const count = Math.min(clearedStages + 1, STAGES.length);
-        selectedStage = (campaignIndex() + delta + count) % count;
+      function selectStage(next) {
+        if (!STAGES[next] || next > clearedStages) return;
+        selectedStage = next;
         reset(selectedStage);
       }
       function selectBoard(worlds) {
@@ -666,10 +666,13 @@
         tap();
       }
       function flyThrough(dt) {
-        const duration = RM ? 0.6 : 2.3;
         const before = tunnel.t;
-        tunnel.t = Math.min(duration, before + dt);
-        if (before < duration / 2 && tunnel.t >= duration / 2) {
+        tunnel.t = Math.min(1, before + dt / FLIGHT_SECONDS);
+        const p = tunnel.t;
+        time += dt;
+        if (before < IMPACT && p >= IMPACT) beep(330, 0.32, "triangle", 0.08);
+        if (p < CROSS) sinkSky(p);
+        if (before < CROSS && p >= CROSS) {
           const next = campaignStage + 1;
           if (next === STAGES.length) {
             selectedStage = 0;
@@ -679,8 +682,8 @@
             reset();
           }
         }
-        drawTunnel(tunnel.t / duration);
-        if (tunnel.t >= duration) {
+        drawTunnel(p);
+        if (p >= 1) {
           tunnel = null;
           redraw = true;
         }
@@ -2943,7 +2946,7 @@
         }
         if (title && !menu.friends && results.worlds && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
           e.preventDefault();
-          return switchSky(e.code === "ArrowUp" ? -1 : 1);
+          return selectStage(campaignIndex() + (e.code === "ArrowUp" ? -1 : 1));
         }
         if (e.code === "Escape" && WORLD) return inPublicWorld ? leaveSky() : enterWorld("");
         if (e.code === "Space" || e.code === "Enter") {
@@ -3636,11 +3639,31 @@
         else if (net.agree === false) text(t("screens differ"), cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, RATI.danger, 600);
       }
       function drawJourney(u) {
-        const target = STAGES[w.stage].target;
-        const charge = roman(Math.min(w.charge, target)) + " / " + roman(target);
-        text("‹  " + stageName(w.stage), 16 * u, 29 * u, 13 * u, RATI.ink, 700, "left");
-        menu.hits.push([0, 0, 132 * u, 48 * u, leaveSky, "Leave"]);
-        text(charge, W - 16 * u, 29 * u, 15 * u, RATI.mint, 800, "right");
+        const fraction = clamp01(w.charge / STAGES[w.stage].target);
+        const stage = "‹  " + stageName(w.stage);
+        g.save();
+        g.shadowColor = RATI.void;
+        g.shadowBlur = 5 * u;
+        text(stage, 16 * u, 29 * u, 13 * u, RATI.ink, 700, "left");
+        const left = Math.max(132 * u, 24 * u + g.measureText(stage).width);
+        menu.hits.push([0, 0, left, 48 * u, leaveSky, "Leave"]);
+        const width = Math.max(1, Math.min(260 * u, W - left - 24 * u)), x = W - 16 * u - width;
+        g.font = "600 " + Math.max(11, 12 * u) + "px " + FONT;
+        g.textAlign = "center";
+        const label = t("Light stars to open the wormhole");
+        const wrap = g.measureText(label).width > width * 1.1;
+        const cut = wrap ? label.lastIndexOf(" ", Math.ceil(label.length / 2)) : -1;
+        const y = (wrap ? 40 : 31) * u;
+        if (wrap) g.fillText(label.slice(0, cut), x + width / 2, 16 * u, width);
+        g.fillText(label.slice(cut + 1), x + width / 2, y - 10 * u, width);
+        panel(x, y, width, 5 * u, 3 * u, "#10192bea", "#a9f5ff66");
+        if (fraction > 0) {
+          g.shadowColor = RATI.mint;
+          g.shadowBlur = 7 * u;
+          panel(x, y, width * fraction, 5 * u, 3 * u, RATI.mint);
+          questStar(x + width * fraction, y + 2.5 * u, 5 * u, "#f0fff8", true);
+        }
+        g.restore();
       }
       function drawWorld(u) {
         const left = 16 * u;
@@ -4290,7 +4313,7 @@ void main(){
       // Each zone begins at an aurora. Two of [radius, hue, strength]: your zone's, and the next one up.
       function rings() {
         const out = new Float32Array(6);
-        if (w.p.state !== "play") return out;
+        if (tunnel || w.p.state !== "play") return out;
         w.high = RM ? w.p.pot.score : w.high + (w.p.pot.score - w.high) * 0.03;
         const z = Math.floor((w.high - 3) / 30);
         for (let i = 0; i < 2; i++) {
@@ -4630,112 +4653,173 @@ void main(){
         g.restore();
       }
 
+      const IMPACT = 0.29, RETURN = 0.53, CROSS = 0.69;
+      const REBOUND = RM ? 48 : 116, FLIGHT_SECONDS = RM ? 2.25 : 3.75;
       function beginTunnel() {
-        return { t: 0, jungle: w.stage >= 1 && w.stage + 1 < STAGES.length, beat: time * 17 };
+        const m = w.p;
+        const bodies = [...w.nodes, ...w.holes].map(n => ({
+          n, d: Math.hypot(n.x, n.y), a: Math.atan2(n.y, n.x), r: n.r, o: n.o,
+        }));
+        trail = []; parts = []; picks = []; novas = []; pops = [];
+        recoil = null;
+        danger = 0;
+        const start = { d: Math.hypot(m.x, m.y), a: Math.atan2(m.y, m.x),
+          head: m.node ? m.ang + m.dir * HPI : Math.atan2(m.vy, m.vx) };
+        m.node = m.boostTo = null;
+        return { t: 0, jungle: w.stage >= 1 && w.stage + 1 < STAGES.length, bodies, start };
       }
 
+      // Only the bodies present on the winning step fall. No new shell is generated.
+      function sinkSky(p) {
+        for (const { n, d, a, r, o } of tunnel.bodies) {
+          if (n.eaten) continue;
+          const fall = clamp01(p / (0.16 + 0.28 * Math.sqrt(clamp01((d - w.hz) / 1200))));
+          const dist = d - (d - w.hz * 0.8) * fall * fall;
+          const turn = a + (RM ? 0 : 1.3 * fall ** 3);
+          const shrink = Math.max(0.01, clamp01((dist - w.hz * 0.8) / Math.max(1, Math.min(2 * r, d - w.hz * 0.8))));
+          n.x = Math.cos(turn) * dist;
+          n.y = Math.sin(turn) * dist;
+          n.r = r * shrink;
+          if (o !== undefined) n.o = o * shrink;
+          if (fall === 1) n.eaten = true;
+        }
+        w.nodes = w.nodes.filter(n => !n.eaten);
+        w.holes = w.holes.filter(n => !n.eaten);
+        const m = w.p, { start } = tunnel, rim = w.hz + 7;
+        const fall = clamp01(p / IMPACT);
+        const bounce = clamp01((p - IMPACT) / (RETURN - IMPACT));
+        const plunge = clamp01((p - RETURN) / 0.09);
+        const radius = (start.d + (rim - start.d) * fall ** 2 + 4 * REBOUND * bounce * (1 - bounce)) * (1 - plunge);
+        const a = start.a + (RM ? 0 : 0.35 * fall ** 2 + 0.52 * bounce + 1.25 * plunge);
+        m.x = radius * Math.cos(a);
+        m.y = radius * Math.sin(a);
+      }
+      function smooth(t) {
+        const k = clamp01(t);
+        return k * k * (3 - 2 * k);
+      }
       function drawTunnel(p) {
+        const x = camX, y = camY, scale = S;
+        const entering = p < CROSS;
+        const pan = entering ? smooth(p / 0.36) : 1 - smooth((p - 0.79) / 0.21);
+        const dive = entering ? smooth((p - 0.565) / 0.115) : 1 - smooth((p - 0.73) / 0.17);
+        const span = Math.min(W, H);
+        const bounceScale = Math.min(scale, span * 0.44 / (w.hz + 7 + REBOUND));
+        const wide = Math.min(bounceScale, span * 0.72 / (tunnel.start.d + w.hz));
+        const fit = entering ? scale + (wide - scale) * smooth(p / 0.13) +
+          (bounceScale - wide) * smooth((p - 0.15) / 0.15) : scale;
+        camX = x * (1 - pan);
+        camY = y * (1 - pan);
+        if (RM) {
+          S = fit;
+          const opacity = smooth((Math.abs(p - CROSS) - 0.025) / 0.08);
+          if (cv.style && glc.style) cv.style.opacity = glc.style.opacity = opacity === 1 ? "" : String(opacity);
+        } else S = fit * Math.pow(Math.hypot(W, H) * 0.6 / (w.hz * fit), dive);
         draw();
-        const u = Math.min(W, H), reach = Math.hypot(W, H), { jungle } = tunnel;
-        const ease = (t) => {
-          const q = clamp01(t);
-          return q * q * (3 - 2 * q);
-        };
-        const ride = RM ? 0.5 : p, speed = ease((ride - 0.08) / 0.8);
-        const cx = W * 0.5 + u * 0.095 * Math.sin(speed * TAU),
-          cy = H * 0.5 - u * (0.18 - 0.12 * speed + 0.04 * Math.sin(speed * TAU));
-        const rim = u * 0.23 * ease(ride / 0.15) + reach * ease((ride - 0.15) / 0.28),
-          exit = u * 0.12 * ease((ride - 0.54) / 0.14) + reach * ease((ride - 0.68) / 0.32);
-        const hue = jungle ? 248 - 84 * ease((ride - 0.18) / 0.5) : 258 - 51 * speed;
+        S = scale;
+        camX = x;
+        camY = y;
+      }
+
+      // Draw inside the same horizon and camera transform as the black hole.
+      function drawThroat(p) {
+        const alpha = smooth((p - IMPACT) / 0.17) * (1 - smooth((p - 0.82) / 0.15));
+        if (!alpha) return;
+        const rim = w.hz * S, speed = RM ? 0.5 : smooth((p - IMPACT) / 0.65);
+        const hue = tunnel.jungle ? 272 - 108 * speed : 285 - 78 * speed;
         const light = (h, l, a = 1) => `hsla(${h},95%,${l}%,${a})`;
         g.save();
-        g.translate(cx, cy);
+        g.rotate(-camRot);
+        g.scale(1 / S, 1 / S);
         g.shadowBlur = 0;
-        const alpha = RM ? ease(Math.min(p, 1 - p) * 2.5) : 1;
-        if (rim > 0 && exit < reach) {
-          g.globalAlpha = alpha;
-          const r = Math.min(rim, u * 0.7);
-          const sky = g.createRadialGradient(0, 0, 0, 0, 0, r);
-          sky.addColorStop(0, "#060619");
-          sky.addColorStop(0.075, "#0e0a28");
-          sky.addColorStop(0.12, light(hue - 28, 56));
-          sky.addColorStop(0.16, light(hue, 28));
-          sky.addColorStop(0.32, light(hue + 36, 16));
-          sky.addColorStop(0.62, light(hue, 12));
-          sky.addColorStop(1, "#030615");
-          g.save();
+        g.globalAlpha = alpha;
+        const r = Math.min(rim, Math.min(W, H) * 0.7);
+        const sky = g.createRadialGradient(0, 0, 0, 0, 0, r);
+        sky.addColorStop(0, "#060619");
+        sky.addColorStop(0.075, "#0e0a28");
+        sky.addColorStop(0.12, light(hue - 28, 56));
+        sky.addColorStop(0.16, light(hue, 28));
+        sky.addColorStop(0.32, light(hue + 36, 16));
+        sky.addColorStop(0.62, light(hue, 12));
+        sky.addColorStop(1, "#030615");
+        g.save();
+        g.beginPath();
+        g.arc(0, 0, rim, 0, TAU);
+        g.clip();
+        g.fillStyle = sky;
+        g.fillRect(-rim, -rim, 2 * rim, 2 * rim);
+        g.globalCompositeOperation = "lighter";
+        g.lineCap = "round";
+        // Project a twisting tube. Each dust streak travels at a fixed speed in depth.
+        const project = (a, z) => {
+          const d = r / z, bend = Math.log(z), turn = a + bend * 0.72 + speed * 2;
+          return [d * (Math.cos(turn) + 0.23 * Math.sin(bend * 2 + speed * 8)),
+            d * (Math.sin(turn) + 0.18 * Math.cos(bend * 2 + speed * 7))];
+        };
+        for (let i = 0; i < 62; i++) {
+          const a = i * 2.4, col = light(hue + 39 * Math.sin(i * 1.76), 58);
           g.beginPath();
-          g.arc(0, 0, rim, 0, TAU);
-          if (exit > 0) {
-            g.moveTo(exit, 0);
-            g.arc(0, 0, exit, 0, TAU, true);
+          for (let j = 0; j <= 40; j++) {
+            const z = 11 * Math.exp(-0.108 * j);
+            g.lineTo(...project(a + 0.11 * Math.sin(z + i + speed * 13), z));
           }
-          g.clip();
-          g.fillStyle = sky;
-          g.fillRect(-rim, -rim, 2 * rim, 2 * rim);
-          g.globalCompositeOperation = "lighter";
-          g.lineCap = "round";
-          // Project a twisting tube. Each dust streak travels at a fixed speed in depth.
-          const project = (a, z) => {
-            const d = r / z, bend = Math.log(z), turn = a + bend * 0.72 + speed * 2;
-            return [d * (Math.cos(turn) + 0.23 * Math.sin(bend * 2 + speed * 8)),
-              d * (Math.sin(turn) + 0.18 * Math.cos(bend * 2 + speed * 7))];
-          };
-          for (let i = 0; i < 62; i++) {
-            const a = i * 2.4, col = light(hue + 39 * Math.sin(i * 1.76), 58);
-            g.beginPath();
-            for (let j = 0; j <= 40; j++) {
-              const z = 11 * Math.exp(-0.108 * j);
-              g.lineTo(...project(a + 0.11 * Math.sin(z + i + speed * 13), z));
-            }
-            g.strokeStyle = col;
-            g.globalAlpha = alpha * (0.024 + 0.016 * Math.sin(i));
-            g.lineWidth = r * (0.018 + (i % 7) * 0.009);
+          g.strokeStyle = col;
+          g.globalAlpha = alpha * (0.024 + 0.016 * Math.sin(i));
+          g.lineWidth = r * (0.018 + (i % 7) * 0.009);
+          g.stroke();
+          if (i % 3 === 1) {
+            g.lineWidth = 0.7 + i % 2;
+            g.globalAlpha = alpha * 0.26;
             g.stroke();
-            if (i % 3 === 1) {
-              g.lineWidth = 0.7 + i % 2;
-              g.globalAlpha = alpha * 0.26;
-              g.stroke();
-            }
-          }
-          for (let i = 0; i < 380; i++) {
-            const a = i * 2.39996, z = 0.14 + ((i * 3.817 + 30 - speed * 27) % 10);
-            const len = Math.min(z * 0.38, 0.055 + (i % 8) * 0.06);
-            g.globalAlpha = alpha * clamp01((10 - z) * 0.35) * (0.4 + (i % 5) * 0.14);
-            g.strokeStyle = i % 11 === 0 ? "#ffcb75" : light(hue + i % 58 - 23, 68 + i % 27);
-            g.lineWidth = Math.max(0.6, Math.min(4, r * 0.011 / z));
-            g.beginPath();
-            g.moveTo(...project(a, z));
-            g.quadraticCurveTo(...project(a, z + len * 0.45), ...project(a, z + len));
-            g.stroke();
-          }
-          g.restore();
-          for (const d of [rim, exit]) {
-            if (d < 1 || d > reach) continue;
-            const band = Math.min(d, u * 0.135);
-            const halo = g.createRadialGradient(0, 0, d - band, 0, 0, d + band);
-            for (const [stop, l, a] of [[0, 45, 0], [0.42, 62, 0.49], [0.5, 97, 1], [0.54, 75, 0.68], [1, 42, 0]])
-              halo.addColorStop(stop, light(hue, l, a));
-            g.fillStyle = halo;
-            g.fillRect(-d - band, -d - band, 2 * (d + band), 2 * (d + band));
           }
         }
+        for (let i = 0; i < 380; i++) {
+          const a = i * 2.39996, z = 0.14 + ((i * 3.817 + 30 - speed * 27) % 10);
+          const len = Math.min(z * 0.38, 0.055 + (i % 8) * 0.06);
+          g.globalAlpha = alpha * clamp01((10 - z) * 0.35) * (0.4 + (i % 5) * 0.14);
+          g.strokeStyle = i % 11 === 0 ? "#ffcb75" : light(hue + i % 58 - 23, 68 + i % 27);
+          g.lineWidth = Math.max(0.6, Math.min(4, r * 0.011 / z));
+          g.beginPath();
+          g.moveTo(...project(a, z));
+          g.quadraticCurveTo(...project(a, z + len * 0.45), ...project(a, z + len));
+          g.stroke();
+        }
         g.restore();
-        const m = w.p, dx = m.x - camX, dy = m.y - camY;
-        const x = W / 2 + shX + (dx * Math.cos(camRot) - dy * Math.sin(camRot)) * S,
-          y = H * 0.52 + shY + (dx * Math.sin(camRot) + dy * Math.cos(camRot)) * S;
-        const h = camRot + (m.node ? m.ang + m.dir * HPI : Math.atan2(m.vy, m.vx));
-        const fly = ease(Math.min(p, 1 - p) * (RM ? 2.5 : 3.1));
-        const spin = speed * TAU;
-        const mx = x + (cx - x + (RM ? 0 : 0.105 * u * Math.sin(spin + 0.5))) * fly;
-        const my = y + (cy - y + (RM ? 0 : u * (0.15 + 0.05 * Math.cos(spin)))) * fly;
-        const head = -HPI - (RM ? 0 : 0.46 * Math.cos(spin));
-        const a = h + Math.atan2(Math.sin(head - h), Math.cos(head - h)) * fly;
-        const pose = wingBeat(tunnel.beat + 9 * TAU * ride);
-        pose.bank = RM ? 0 : Math.sin(spin) * 0.28 * fly;
-        pose.sweep = fly * 0.36;
-        const tier = tierAt(m.pot.score, m.pot.bounceN), size = 1.25 * S * (1 + fly * (0.55 - 0.45 * Math.cos(spin)));
-        drawMoth(mx, my, a, pose, fly === 1 ? "#ffedab" : TIERS[tier], size, fly === 1 ? "#ff9b36" : HALOS[tier]);
+        const band = Math.min(rim * 0.38, Math.min(W, H) * 0.135);
+        const halo = g.createRadialGradient(0, 0, rim - band, 0, 0, rim + band);
+        for (const [stop, l, a] of [[0, 45, 0], [0.42, 62, 0.49], [0.5, 97, 1], [0.54, 75, 0.68], [1, 42, 0]])
+          halo.addColorStop(stop, light(hue, l, a));
+        g.fillStyle = halo;
+        g.fillRect(-rim - band, -rim - band, 2 * (rim + band), 2 * (rim + band));
+        g.restore();
+      }
+
+      function drawCrossing(p) {
+        drawThroat(p);
+        const m = w.p, entering = p < CROSS;
+        const exit = smooth((p - 0.78) / 0.22);
+        const depth = entering ? smooth((p - RETURN) / 0.09) : 1 - smooth((p - 0.78) / 0.09);
+        const x = entering ? m.x : m.x * exit, y = entering ? m.y : m.y * exit;
+        const rim = w.hz + 7;
+        if (!RM && p > IMPACT && p < IMPACT + 0.11) {
+          const k = (p - IMPACT) / 0.11;
+          g.lineWidth = 3 * (1 - k);
+          g.strokeStyle = ratiA(RATI.flareLight, 1 - k);
+          g.beginPath();
+          g.arc(0, 0, rim + 72 * k, 0, TAU);
+          g.stroke();
+        }
+        if (depth === 1) return;
+        const start = tunnel.start.head;
+        const radial = Math.atan2(y, x);
+        const turn = smooth((p - IMPACT + 0.01) / 0.04) - smooth((p - (IMPACT + RETURN) / 2 + 0.04) / 0.08);
+        const angle = entering ? radial + Math.PI * (1 - turn) : m.ang + m.dir * HPI;
+        const head = start + Math.atan2(Math.sin(angle - start), Math.cos(angle - start)) * smooth(p / 0.1);
+        const pose = wingBeat(time * 23);
+        pose.sweep = 0.65 * depth;
+        const tier = tierAt(m.pot.score, m.pot.bounceN);
+        const size = 1.25 * (1 - depth) * Math.min(1.6, Math.min(W / 400, H / 640) / S);
+        drawMoth(x, y, head, pose, TIERS[tier], size, HALOS[tier]);
       }
 
       function skyTransform() {
@@ -4832,7 +4916,7 @@ void main(){
               g.stroke();
             }
         }
-        drawBest();
+        if (!tunnel) drawBest();
         // A mint ring marks each unspent bounce, even without WebGL.
         for (const h of w.holes) {
           if (!glOn) {
@@ -4852,7 +4936,7 @@ void main(){
           g.stroke();
         }
         // Skim bands.
-        if (w.p.state === "play") {
+        if (!tunnel && w.p.state === "play") {
           g.lineWidth = 1;
           g.setLineDash([2, 9]);
           for (const [r, col] of [
@@ -4888,7 +4972,7 @@ void main(){
         for (const n of w.nodes) {
           if (!onScreen(n.x, n.y, glOn ? 120 : Math.max(120, 3.4 * n.r))) continue;
           const nextN =
-            w.p.state === "play" && n.con && !n.seen && need(n.con).includes(n.k)
+            !tunnel && w.p.state === "play" && n.con && !n.seen && need(n.con).includes(n.k)
               ? n
               : null;
           g.save();
@@ -4904,13 +4988,13 @@ void main(){
           const kind = starKind(n), color = !WORLD && !n.seen ? questColors[kind] : null;
           g.strokeStyle = color ? color + "24" : "rgba(90,225,255,.12)";
           g.lineWidth = 1;
-          if (n.type === "drift") {
+          if (!tunnel && n.type === "drift") {
             g.beginPath();
             g.moveTo(n.bx - n.amp, n.y);
             g.lineTo(n.bx + n.amp, n.y);
             g.stroke();
           }
-          if (n.type === "twin") {
+          if (!tunnel && n.type === "twin") {
             g.beginPath();
             g.arc(n.bx, n.by, n.tw, 0, TAU);
             g.stroke();
@@ -5225,6 +5309,7 @@ void main(){
         // Keep the silhouette and the timing cue clear of flares and score pops.
         for (const m of w.moths)
           if (m !== w.p && m.state !== "dead") drawPlayer(m);
+        if (tunnel) drawCrossing(tunnel.t);
         if (!tunnel && target) drawBoostAim(target);
         if (!tunnel && w.p.state !== "dead") drawPlayer(w.p, gather);
         g.restore();
@@ -5258,7 +5343,15 @@ void main(){
           g.fillStyle = vg;
           g.fillRect(0, 0, W, H);
         }
-        if (tunnel) return;
+        if (tunnel) {
+          if (tunnel.t < 0.09) {
+            g.globalAlpha = 1 - smooth(tunnel.t / 0.09);
+            drawJourney(Math.max(0.8, Math.min(W / 400, H / 640, 1.6)));
+            menu.hits = [];
+            g.globalAlpha = 1;
+          }
+          return;
+        }
         if (w.p.state === "play") drawHud(cx, u);
         if (WORLD && w.stage < 0 && w.p.state === "play") drawTrack(u);
         if (WORLD && w.stage < 0 && banner > 0 && w.p.state === "play") {
@@ -5834,7 +5927,7 @@ void main(){
         if (w.p.charged || w.p.comet) held.push("comet");
         if (w.slow) held.push("slow");
         if ((WORLD || soloCampaign) && w.p.signMul > 1)
-          text("×" + w.p.signMul, cx, (held.length ? 82 : 48) * u, 24 * u, "#6fe9ff", 800);
+          text("×" + w.p.signMul, cx, ((held.length ? 82 : 48) + (soloCampaign ? 20 : 0)) * u, 24 * u, "#6fe9ff", 800);
         held.forEach((k, i) =>
           icon(
             k,
@@ -5953,21 +6046,51 @@ void main(){
         g.globalAlpha = 1;
       }
       function drawStage(cx, u) {
-        const stage = campaignIndex(), cleared = campaignCleared(), y = H * 0.838;
-        const col = stage >= 2 ? RATI.mint : "#9aeeff";
-        spaced("0.09em");
-        text(stageName(stage), cx, y + 5 * u, 15 * u, col, 800);
-        spaced("0px");
-        if (!cleared) return;
-        if (cleared === STAGES.length)
-          text(t("WORLDS COMPLETE"), cx, y - 15 * u, 10 * u, RATI.flare, 700);
-        const offset = Math.min(W * 0.37, 132 * u);
-        for (const dir of [-1, 1]) {
-          const x = cx + dir * offset, side = Math.max(22, 24 * u);
-          text(dir < 0 ? "‹" : "›", x, y + 7 * u, 26 * u, col, 700);
-          menu.hits.push([x - side, y - side, x + side, y + side,
-            () => switchSky(dir), dir < 0 ? "Previous" : "Next"]);
+        const stage = campaignIndex(), cleared = campaignCleared(), last = STAGES.length - 1;
+        const gap = Math.min(74 * u, (W - 64 * u) / last), y = H * 0.855 - Math.min(64 * u, H * 0.111);
+        const wave = Math.min(15 * u, H * 0.029);
+        const px = i => cx + (i - last / 2) * gap;
+        const py = i => y + wave * Math.cos(i * 2.3);
+        const tint = i => i < 2 ? "#9aeeff" : RATI.mint;
+        shadeQuest(cx, y, gap * (last / 2 + 1), wave * 4);
+        g.save();
+        g.lineCap = "round";
+        for (let i = 1; i <= last; i++) {
+          const mid = px(i - 0.5), reached = i <= cleared;
+          g.strokeStyle = reached ? RATI.gold : "#92afc6aa";
+          g.lineWidth = 2 * u;
+          g.setLineDash(reached ? [] : [u, 6 * u]);
+          g.beginPath();
+          g.moveTo(px(i - 1), py(i - 1));
+          g.bezierCurveTo(mid, py(i - 1), mid, py(i), px(i), py(i));
+          g.stroke();
         }
+        g.setLineDash([]);
+        let first = 0;
+        for (const [i, stop] of STAGES.entries()) {
+          const x = px(i), h = py(i), current = i === stage;
+          if (current) {
+            g.fillStyle = RATI.void;
+            g.beginPath();
+            g.arc(x, h, 14 * u, 0, TAU);
+            g.fill();
+            drawMoth(x, h - 2 * u, -HPI, wingBeat(time * 5, 0.84, 0.15), "#fff4d2", 1.32 * u, RATI.flare);
+          } else questStar(x, h, 8 * u, i < cleared ? RATI.flare : i === cleared ? tint(i) : ratiA(tint(i), 0.53), i < cleared);
+          const side = Math.min(gap / 2, Math.max(22, 24 * u));
+          if (!current) menu.hits.push([x - side, h - side, x + side, h + side,
+            i <= cleared ? () => selectStage(i) : null, stop.id]);
+          if (STAGES[i + 1]?.name !== stop.name) {
+            const here = first <= stage && stage <= i;
+            spaced("0.06em");
+            text(here ? stageName(stage) : t(stop.name), px((first + i) / 2), H * 0.855, 13 * u,
+              here ? tint(i) : RATI.muted, here ? 800 : 600);
+            spaced("0px");
+            first = i + 1;
+          }
+        }
+        if (cleared === STAGES.length)
+          text(t("WORLDS COMPLETE"), cx, y - wave - 18 * u, 10 * u, RATI.flare, 700);
+        g.restore();
       }
       function drawTitle(cx, full) {
         const u = Math.min(full, H / 560), compact = H < 530;

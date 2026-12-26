@@ -28,13 +28,13 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 
 | Mode | How to start | How scores work |
 | --- | --- | --- |
-| Worlds | Tap to continue, or use the chevrons or up and down keys to revisit unlocked stages. | New stars and completed signs charge the wormhole. Bounces and falls keep your charge. |
+| Worlds | Tap to continue. Pick a lit star on the trail or use the up and down keys to revisit a stage. | New stars and completed signs charge the wormhole. Bounces and falls keep your charge. |
 | Solo | Select **Solo** for classic Moth. | Everyone flies the same daily sky. Ghosts reset daily. The global board keeps your best verified flight across days under the same rules. |
 | Friends | Select **Friends** to join or create a room, or open a [room link](https://moth-lanterns.fly.dev/?world=lanterns). | The room shares a score, bounce costs and free bounces. Each moth keeps its own combo and sign multiplier. These rounds are unranked. |
 
 ### Worlds
 
-Fly through two Night Sky stages and three Jungle stages. Tap when your wings spread and glow mint at the top of a leap for one extra push away from the hole. A fallen moth hatches again. When you reach the target, the wormhole carries you to the next perch.
+Fly through two Night Sky stages and three Jungle stages. Tap when your wings spread and glow mint at the top of a leap for one extra push away from the hole. A fallen moth hatches again. When the bar fills, the stars fall into the black hole. Your moth bounces once and dives through the wormhole to the next perch.
 
 Completed stages are saved in this browser on this site when storage is available. Press **Escape** or tap the stage name to return to the title. Leaving resets the current stage’s charge.
 
