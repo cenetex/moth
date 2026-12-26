@@ -1,0 +1,113 @@
+"use strict";
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const { gameContext, replay, worldReplay } = require("./replay");
+
+// Recorded on 3611029, before the Worlds changes.
+const solo = replay("2026-12-26", [0, 13, 27, 66, 152, 186, 211, 274, 289, 299, 325, 336, 356, 375, 425, 483, 554, 583, 604, 644]);
+assert.deepEqual({ ...solo }, { dead: true, score: 48, lights: 28, used: 20, sim: 119 });
+const friends = worldReplay("lanterns", 2, [
+  [0, 0], [52, 0], [122, 1], [158, 1], [247, 1], [278, 0], [322, 0], [336, 0], [381, 0], [435, 0],
+  [444, 1], [476, 1], [487, 0], [528, 1], [536, 0], [543, 1], [561, 0], [593, 1], [621, 0], [664, 1],
+], 10000);
+assert.deepEqual([friends.done, friends.pot, friends.hash, friends.steps, friends.sim], [true, 31, "db1ea864", 1811, 119]);
+
+const ctx = gameContext();
+ctx.assert = assert;
+vm.runInContext(`
+  inPublicWorld = true; WORLD = "sky-001"; daily = false; ghosting = true;
+  net.n = SEATS; net.me = 0; net.r = 1;
+  function start(stage) {
+    net.ins.clear(); net.changes.clear(); net.snaps.clear();
+    campaignStage = stage; reset();
+    assert.equal(w.stage, stage);
+    assert.equal(w.charge, 0);
+  }
+  assert.equal(STAGES.length, 5);
+  assert.equal(new Set(STAGES.map(s => s.id)).size, STAGES.length);
+  for (const [stage, type] of [[2, "drift"], [3, "twin"], [4, "pulsar"]]) {
+    start(stage);
+    assert(w.nodes.some(n => n.type === type), "Jungle opens with " + type);
+  }
+  for (const [stage, goal] of STAGES.entries()) {
+    start(stage);
+    addChange(0, 0, "join");
+    let lifts = 0;
+    while (w.stepN < 9000 && w.charge < goal.target && !mine().departed) {
+      if (mine().state === "play" && ((mine().node && w.stepN % 46 === 0) || canRecover(mine())))
+        addIn(w.stepN, 0);
+      const armed = mine().canLift;
+      netStep(true);
+      if (armed && mine().lift > 0) lifts++;
+    }
+    assert(w.charge >= goal.target && lifts && mine().contributed, goal.id + " clears alone using only taps");
+  }
+
+  start(0);
+  addChange(0, 0, "join");
+  for (let i = 0; i < 900 && !mine().departed; i++) netStep(true);
+  assert(mine().departed && !mine().contributed && !w.charge, "idle drift cannot earn a clear");
+
+  function wake(i) {
+    changePlayer(i, "join");
+    w.p = w.moths[i];
+    wakeMoth(w.p, w.p.node, false);
+    act();
+    return w.p;
+  }
+  const touch = n => land(n, false, 18, 18, 0);
+  start(0);
+  const a = wake(0);
+  const sign = w.sign = { z: ZODIAC[0], n: 4, lit: 0 };
+  sign.pts = sign.z.o.map(k => mkNode(120 * k, -380, 24, { con: sign, k }));
+  sign.pts.forEach(touch);
+  assert.equal(a.pot.score, 11);
+  assert(a.contributed && w.charge === a.pot.score, "the sign bonus and landing count exactly once");
+  bounceOff(0, -1, 300);
+  assert(a.pot.score === 10 && w.charge === 11, "a personal bounce spends no team charge");
+  die("test");
+  const b = wake(1);
+  touch(sign.pts[0]);
+  assert(!b.contributed && w.charge === 11, "a second visit to a lit star earns nothing");
+  touch(a.node);
+  assert(b.contributed && a.contributed && a.state === "play" && a.pot.score === 0 && w.charge === 11,
+    "rescue qualifies the rescuer and keeps the fallen player's contribution");
+  touch(mkNode(0, -400, 20));
+  assert.equal(w.charge, 12, "another player adds to the same goal");
+  changePlayer(1, "leave"); changePlayer(1, "join");
+  assert(!w.moths[1].contributed && w.charge === 12, "a reused seat has no claim on an earlier clear");
+
+  // Isolate the flight from catches. The leap, turn and tap all use real simulation steps.
+  start(2);
+  changePlayer(0, "join"); wakeMoth(mine(), mine().node, false);
+  const perch = mkNode(0, -250, 25, { seen: true });
+  w.nodes = [perch]; w.holes = []; w.front = 4000;
+  Object.assign(mine(), { x: -25, y: -250, node: perch, ang: Math.PI, dir: 1 });
+  const advance = count => { for (let i = 0; i < count; i++) netStep(); };
+  addIn(0, 0); advance(1);
+  assert(mine().canLift && !mine().node);
+  for (let i = 0; i < 100 && !(mine().apexAt > 0); i++) advance(1);
+  assert(mine().apexAt > 0 && mine().fly >= FLY, "a long outward leap opens a recovery window");
+  const turn = copyWorld(w);
+  const s = w.stepN;
+  const snapshot = () => JSON.stringify(skySnapshot());
+  addIn(s, 0); advance(1);
+  const p = mine();
+  assert(p.lift > 0 && !p.canLift && p.buf <= 0 && p.x * p.vx + p.y * p.vy > 0, "second tap lifts the moth outward once");
+  const lifted = snapshot(), { vx, vy, lift } = p;
+  act();
+  assert(p.vx === vx && p.vy === vy && p.lift === lift, "repeated taps cannot refresh the lift");
+  restoreSky(JSON.parse(lifted)); advance(8);
+  assert(mine().lift < lift);
+  const expected = snapshot();
+  w = copyWorld(turn); net.ins.clear(); advance(9);
+  assert.notEqual(snapshot(), expected);
+  addIn(s, 0); rewind(s);
+  assert.equal(snapshot(), expected, "late recovery replay matches a mid-lift snapshot");
+  w = copyWorld(turn); net.ins.clear(); advance(13);
+  assert(canRecover(mine()), "the fourteenth step is still recoverable");
+  advance(1);
+  act();
+  assert(!mine().lift && mine().buf > 0, "after the window, a tap keeps normal launch buffering");
+`, ctx);
+console.log("Campaign and classic replay checks passed.");
