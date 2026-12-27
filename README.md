@@ -34,7 +34,7 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 
 ### Worlds
 
-Fly through two Night Sky stages and three Jungle stages. Tap when your wings spread and glow mint at the top of a leap for one extra push away from the hole. If you fall, tap to retry that stage with an empty bar. When the bar fills, the black hole opens into a wormhole. Keep leaping as the last stars fall in. The moth bounces once for free and crosses when it falls back to the rim. The next stage starts with a free bounce off the new hole toward the first star.
+Fly through eight Night Sky and Jungle stages. The last three use Morse code to space stars into short and long leaps. Tap when your wings spread and glow mint at the top of a leap for one extra push away from the hole. If you fall, tap to retry that stage with an empty bar. When the bar fills, the black hole opens into a wormhole. Keep leaping as the last stars fall in. The moth bounces once for free and crosses when it falls back to the rim. The moth and stars burst out together. Tap during the crossing or as you emerge to boost the free bounce.
 
 Completed stages are saved in this browser on this site when storage is available. Press **Escape** or tap the stage name to return to the title. Leaving resets the current stage’s charge.
 
@@ -74,7 +74,7 @@ lua5.4 blazium/check-lobby.lua
 ```
 
 - [check.js](check.js) covers physics, replays, cocoon revivals, menus, Friends rooms, scores and the packaged Blazium page.
-- [check-campaign.js](check-campaign.js) checks all five stages, apex recovery and classic replay results.
+- [check-campaign.js](check-campaign.js) checks all eight stages, apex recovery and classic replay results.
 - [check-seats.js](check-seats.js) tests public World entry, version mismatches, idle departures, shared clears, save recovery and persistence.
 - [blazium/check-live.js](blazium/check-live.js) tests the browser adapter with a simulated SDK and lobby service. The Lua checks exercise the hosted callbacks offline. Test live admission separately.
 

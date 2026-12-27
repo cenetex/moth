@@ -398,15 +398,27 @@
       const SIM = 119;
       // Public Worlds have their own rules. Solo ghosts and Friends keep their original simulation.
       const WORLD_SIM = 2;
+      const MORSE = { E: ".", T: "-", U: "..-", S: "...", O: "---", M: "--", H: "...." };
+      function signalStage(word, name, number, target, mix) {
+        const beats = Array.from(word).flatMap(letter => Array.from(MORSE[letter], (mark, i) => ({
+          gap: mark === "." ? 160 : 248,
+          rest: i === MORSE[letter].length - 1,
+        })));
+        return { id: word.toLowerCase(), name, number, target, mix, word, beats };
+      }
       const STAGES = [
         { id: "night-1", name: "NIGHT SKY", number: 1, target: 40, mix: [] },
         { id: "night-2", name: "NIGHT SKY", number: 2, target: 60, mix: ["fade"] },
         { id: "jungle-1", name: "JUNGLE", number: 1, target: 40, mix: ["drift"] },
         { id: "jungle-2", name: "JUNGLE", number: 2, target: 60, mix: ["twin", "drift"] },
         { id: "jungle-3", name: "JUNGLE", number: 3, target: 75, mix: ["pulsar", "drift"] },
+        signalStage("ETU", "NIGHT SKY", 3, 40, []),
+        signalStage("SOS", "JUNGLE", 4, 60, ["drift"]),
+        signalStage("MOTH", "NIGHT SKY", 4, 75, ["pulsar"]),
       ];
       let campaignStage = -1;
       const stageName = i => t(STAGES[i].name) + " " + roman(STAGES[i].number);
+      const isJungle = i => STAGES[i]?.name === "JUNGLE";
       const keys = () =>
         daily
           ? ["moth.open.daily." + DAY + ".v" + SIM, "moth.open.dailyHops." + DAY + ".v" + SIM]
@@ -692,20 +704,43 @@
           }
         }
         if (p >= CROSS && soloCampaign) {
-          const arc = 1 - clamp01((1 - p) / 0.32);
-          w.p.y = -(w.hz + 7) * smooth((p - 0.53) / 0.15) - (RM ? 64 : 160) * arc * (1 - arc);
+          const lift = clamp01((p - 0.73) / 0.27);
+          w.p.y = -(w.hz + 7) * lift * lift;
+          scatterStars((p - 1) * FLIGHT_SECONDS);
           if (p === 1) {
             w.startStep = w.stepN;
+            w.arrival = 0;
             w.p.vy = 1;
+            if (tunnel.boost) w.p.flyTap = w.stepN;
             rebound(0, -1, speed() * 2.5);
-            burst(w.p.x, w.p.y, 24, RATI.mint, 240);
             beep(660, 0.3, "triangle", 0.12);
           }
         }
-        drawTunnel(p);
-        if (p >= 1) {
-          tunnel = null;
-          redraw = true;
+        if (p < 1) return drawTunnel(p);
+        tunnel = null;
+        if (RM && cv.style && glc.style) cv.style.opacity = glc.style.opacity = "";
+        draw();
+      }
+
+      // Expand from the rim into the live orbits, clearing the launch lane first.
+      function scatterStars(age) {
+        for (const n of w.nodes) {
+          if (age <= 0) {
+            n.x = n.bx;
+            n.y = n.by;
+            moveStar(n, n, 0);
+          }
+          const d = far(n.x, n.y);
+          const t = clamp01(age / (0.14 + Math.min(0.5, d * 0.00052)));
+          if (t === 1 || n === w.p.node) continue;
+          const tail = (1 - t) ** 2, arc = tail * (0.3 + 0.09 * (n.i % 4));
+          const rim = Math.min(1, (w.hz + 43 + (n.i % 7) * 6) / d);
+          const scale = smooth(1 + age / 0.08) * (1 - (1 - rim) * tail * (1 - 1.65 * t));
+          const c = dcos(arc) * scale, s = dsin(arc) * scale;
+          const x = n.x;
+          n.x = x * c - n.y * s;
+          n.y = x * s + n.y * c;
+          n.o = n.r = starRadius(n, d, w.runT) * (0.08 + 0.92 * smooth(t * 1.5));
         }
       }
       function playResults() {
@@ -964,14 +999,14 @@
         ac.createMediaElementSource(el).connect(vol).connect(ac.destination);
       }
       function music(touch) {
-        const jungle = inPublicWorld && w.stage >= 2;
+        const jungle = inPublicWorld && isJungle(w.stage);
         if (jungle && !jungleActive) {
           const first = store("moth.jungleNext") === jungleSongs[1] ? 1 : 0;
           enqueue(jungleSongs[first]);
           enqueue(jungleSongs[1 - first]);
         }
         jungleActive = jungle;
-        if (w.stage >= 2) songTop = 0;
+        if (isJungle(w.stage)) songTop = 0;
         else {
           songTop = Math.min(songTop, w.p.pot.zoneTop);
           while (songTop < w.p.pot.zoneTop) {
@@ -1483,29 +1518,34 @@
       const clearOf = (x, y, q) =>
         !w.nodes.some((m) => far(m.bx - x, m.by - y) < q);
       // One ring of stars, added far outside the view.
-      function addShell() {
-        // Keep six lanes at the start. Each 52 units of growth adds one lane
-        // around the playable band. Spread partial lanes over successive rings.
-        const target = 6 + (w.hz - START_HZ) / 52 + w.laneCarry,
+      function addShell(openingGap) {
+        const stage = STAGES[w.stage], beats = stage?.beats;
+        const beat = beats && !openingGap ? beats[w.shell++ % beats.length] : null;
+        // Spread partial lanes over successive rings as the horizon grows.
+        const target = (beats ? 10 : 6) + (w.hz - START_HZ) / 52 + w.laneCarry,
           lanes = Math.floor(target),
-          off = rr(0, TAU),
+          off = beats ? -HPI : rr(0, TAU),
           z = zoneOf(climb(4)),
           d = Math.min(climb(4), 40) / 40,
           kinds = ["fade", "drift", "twin", "pulsar"];
         w.laneCarry = target - lanes;
-        w.front += 110;
-        for (let k = 0; k < lanes; k++) {
-          const th = off + ((k + rr(-0.3, 0.3)) * TAU) / lanes,
-            R = w.front + rr(-35, 35),
+        w.front += openingGap ?? beat?.gap ?? 110;
+        const sway = openingGap ? 8 : 38;
+        // Reserve the path from the hole to the starting perch.
+        for (let k = openingGap ? 1 : 0; k < lanes; k++) {
+          const th = beats
+              ? off + (k * TAU) / lanes + rr(-sway, sway) / w.front
+              : off + ((k + rr(-0.3, 0.3)) * TAU) / lanes,
+            R = w.front + (beats ? rr(-10, 10) : rr(-35, 35)),
             x = dcos(th) * R,
             y = dsin(th) * R,
-            r = 46 - 18 * d + rr(-3, 3),
+            r = 46 - 18 * d + rr(-3, 3) + (beat?.rest ? 8 : 0),
             roll = rnd(),
             gold = rnd() < 0.05 && w.p.hops > 3,
             ph = rr(0, TAU),
             pw = rnd();
           if (!clearOf(x, y, 120)) continue;
-          const mix = STAGES[w.stage]?.mix;
+          const mix = stage?.mix;
           const type = mix ? (mix.length && roll < 0.44 ? mix[Math.floor(roll * mix.length / 0.44)] : "plain") :
             z === 0 || z === 5 || roll > 0.6
               ? "plain"
@@ -2035,6 +2075,7 @@
         w.stage = inPublicWorld ? campaignStage : preview;
         w.charge = 0;
         w.gate = null;
+        w.arrival = null;
         w.ra = w.stage >= 0 ? seeded("moth campaign " + STAGES[w.stage].id) : WORLD ? seeded("moth world " + WORLD) : daily ? seeded("moth " + DAY) : null;
         w.nodes = [];
         w.zone = 0;
@@ -2082,6 +2123,11 @@
           }
         w.p = w.moths[0];
         w.front = 30;
+        w.shell = 0;
+        if (STAGES[w.stage]?.beats) {
+          addShell(110);
+          addShell(s0.d - w.front);
+        }
         while (w.front < w.hz + 1000) addShell();
         camX = 0;
         camRot = rotTo = rotV = fr = frV = 0;
@@ -2752,7 +2798,11 @@
       // A tap from the player: alone it acts at once; in a world it goes to everyone.
       function press() {
         redraw = true;
-        if (tunnel || w.p.state === "cocoon") return;
+        if (tunnel) {
+          tunnel.boost = true;
+          return;
+        }
+        if (w.p.state === "cocoon") return;
         if (menu.friends) return;
         if (!WORLD && results.worlds && w.p.state === "ready" && !soloCampaign) return launchCampaign();
         if (w.p.state === "dead" && !WORLD) return playResults();
@@ -2849,7 +2899,7 @@
         { passive: false },
       );
       cv.addEventListener("pointerdown", (e) => {
-        if (e.button || tunnel) return;
+        if (e.button) return;
         e.preventDefault();
         try {
           cv.focus({ preventScroll: true });
@@ -2864,7 +2914,8 @@
         press();
       });
       addEventListener("keydown", (e) => {
-        if (e.repeat || tunnel) return;
+        if (e.repeat) return;
+        if (tunnel && e.code !== "Space" && e.code !== "Enter") return;
         if (pad) {
           if (/^[0-9]$/.test(e.key)) padKey(e.key);
           else if (e.key === "Backspace" || e.key === "Delete") padKey("<");
@@ -3842,7 +3893,8 @@
             } else bounceOff(ux, uy, speed() * 2.5);
           }
           if (!ghosting && lead && !w.gate) {
-            danger = Math.max(0, Math.min(1, 1 - (hd - w.hz) / 90));
+            const rising = w.arrival != null && !w.p.node && w.p.x * w.p.vx + w.p.y * w.p.vy > 0;
+            danger = rising ? 0 : clamp01(1 - (hd - w.hz) / 90);
             hb -= dt;
             if (danger > 0.5 && hb <= 0) {
               hb = 0.5;
@@ -3910,6 +3962,14 @@
         if (inPublicWorld)
           for (const m of w.moths) if (m.canLift && m.apexAt < 0) m.lastGap = far(m.x, m.y) - w.hz;
         if (w.p.state === "play") w.runT += dt;
+        if (w.arrival != null) {
+          for (const n of w.nodes) {
+            n.x = n.bx;
+            n.y = n.by;
+            moveStar(n, n, w.runT - dt);
+          }
+          w.arrival = w.runT < 0.85 ? w.runT : null;
+        }
         if (w.gate) drainSky(dt);
         else if (w.p.state === "play") {
           // The sky falls as fast as the dark used to rise, and the hole is never far behind.
@@ -3946,6 +4006,7 @@
           if (!w.gate && tickFuse(n, dt)) (spent ??= []).push(n);
         }
         if (!w.gate && w.p.state === "play") jostle(7 * dt / STEP);
+        if (w.arrival != null) scatterStars(w.arrival);
         // Tick every fuse before lighting the next wave, regardless of star order.
         if (spent) for (const n of spent) blow(n);
         if (!ghosting) {
@@ -4394,7 +4455,7 @@ void main(){
         // Stars in view, nearest first. Those past the edge dim out before they drop.
         near.length = 0;
         for (const n of w.nodes) {
-          if (n.gone) continue;
+          if (n.gone || (tunnel && within(n.x, n.y, w.hz))) continue;
           const x = vx(n.x, n.y), y = vy(n.x, n.y);
           const past = Math.max(0, Math.abs(x) - W / S / 2, Math.abs(y) - (H / S) * 0.52);
           const reach = n.seen ? 220 : 80;
@@ -4455,7 +4516,7 @@ void main(){
         gl.uniform1f(u.uOX, (W / 2 + shX) * GLS);
         gl.uniform1f(u.uCy, (H * 0.52 + shY) * GLS);
         gl.uniform1f(u.uScroll, (bgY * 0.3) % 8192);
-        gl.uniform1f(u.uHue, w.stage >= 2 ? 0.46 : hueCur / 360);
+        gl.uniform1f(u.uHue, isJungle(w.stage) ? 0.46 : hueCur / 360);
         gl.uniform1f(u.uScrollX, (bgX * 0.3) % 8192);
         gl.uniform3f(u.uC, vx(0, 0), vy(0, 0), w.hz);
         gl.uniform2f(
@@ -4684,10 +4745,10 @@ void main(){
         }
       }
 
-      const CROSS = 0.34, FLIGHT_SECONDS = RM ? 1.05 : 1.75;
+      const CROSS = 0.46, FLIGHT_SECONDS = RM ? 0.32 : 0.64;
       function enterWormhole() {
         const m = w.p;
-        tunnel = { t: 0, jungle: w.stage >= 1 && w.stage + 1 < STAGES.length,
+        tunnel = { t: 0, jungle: isJungle(w.stage + 1),
           radius: far(m.x, m.y), angle: Math.atan2(m.y, m.x), head: Math.atan2(m.vy, m.vx) };
         m.node = m.boostTo = null;
         menu.hits = [];
@@ -4701,7 +4762,7 @@ void main(){
       function drawTunnel(p = 0) {
         const x = camX, y = camY, scale = S;
         const entering = p < CROSS;
-        const dive = entering ? smooth((p - 0.07) / 0.25) : 1 - smooth((p - 0.42) / 0.37);
+        const dive = entering ? smooth((p - 0.07) / 0.38) : 1 - smooth((p - CROSS) / 0.49);
         let fit = scale;
         if (entering) {
           const open = smooth(w.gate.age / 0.55);
@@ -4718,7 +4779,7 @@ void main(){
         }
         if (RM) {
           S = fit;
-          const opacity = smooth((Math.abs(p - CROSS) - 0.025) / 0.08);
+          const opacity = entering ? smooth((CROSS - p) / 0.16) : smooth((p - 0.78) / 0.22);
           if (cv.style && glc.style) cv.style.opacity = glc.style.opacity = opacity === 1 ? "" : String(opacity);
         } else S = fit * Math.pow(Math.hypot(W, H) * 0.6 / (w.hz * fit), dive);
         draw();
@@ -4802,12 +4863,12 @@ void main(){
 
       function drawCrossing(p) {
         const m = w.p, entering = p < CROSS;
-        const exit = soloCampaign ? 1 : smooth((p - 0.53) / 0.47);
-        const depth = entering ? smooth(p / 0.19) : 1 - smooth((p - 0.53) / 0.19);
+        const exit = soloCampaign ? 1 : smooth((p - CROSS) / (1 - CROSS));
+        const depth = entering ? smooth(p / 0.19) : 1 - smooth((p - 0.73) / 0.27);
         if (depth === 1) return;
         const x = m.x * exit, y = m.y * exit;
         const head = entering ? tunnel.head + (RM ? 0 : depth * 1.25) :
-          soloCampaign ? -HPI + Math.PI * (smooth((p - 0.8) / 0.08) - smooth((p - 0.94) / 0.06)) :
+          soloCampaign ? -HPI :
           m.ang + m.dir * HPI;
         const pose = wingBeat(time * 23);
         pose.sweep = 0.65 * depth;
@@ -4844,7 +4905,7 @@ void main(){
         };
         if (glOn) g.clearRect(0, 0, W, H);
         else {
-          const hue = w.stage >= 2 ? 166 : Math.round(hueCur);
+          const hue = isJungle(w.stage) ? 166 : Math.round(hueCur);
           const bg = g.createLinearGradient(0, 0, 0, H);
           bg.addColorStop(0, `hsl(${hue},45%,7%)`);
           bg.addColorStop(1, `hsl(${hue + 30},50%,13%)`);
@@ -4859,7 +4920,7 @@ void main(){
           }
         }
         g.globalAlpha = 1;
-        if (w.stage >= 2) drawCanopy(S);
+        if (isJungle(w.stage)) drawCanopy(S);
 
         g.save();
         skyTransform();
@@ -4964,6 +5025,7 @@ void main(){
         const wanted = !WORLD && w.stage < 0 && (w.p.state === "play" || w.p.state === "ready")
           ? quest.slots.filter((_, i) => !quest.lit[i]) : null;
         for (const n of w.nodes) {
+          if (tunnel && within(n.x, n.y, w.hz)) continue;
           if (!onScreen(n.x, n.y, glOn ? 120 : Math.max(120, 3.4 * n.r))) continue;
           const nextN =
             !tunnel && w.p.state === "play" && n.con && !n.seen && need(n.con).includes(n.k)
@@ -4982,13 +5044,13 @@ void main(){
           const kind = starKind(n), color = !WORLD && !n.seen ? questColors[kind] : null;
           g.strokeStyle = color ? color + "24" : "rgba(90,225,255,.12)";
           g.lineWidth = 1;
-          if (!w.gate && !tunnel && n.type === "drift") {
+          if (!w.gate && !tunnel && w.arrival == null && n.type === "drift") {
             g.beginPath();
             g.moveTo(n.bx - n.amp, n.y);
             g.lineTo(n.bx + n.amp, n.y);
             g.stroke();
           }
-          if (!w.gate && !tunnel && n.type === "twin") {
+          if (!w.gate && !tunnel && w.arrival == null && n.type === "twin") {
             g.beginPath();
             g.arc(n.bx, n.by, n.tw, 0, TAU);
             g.stroke();
@@ -5304,6 +5366,7 @@ void main(){
         for (const m of w.moths)
           if (m !== w.p && m.state !== "dead") drawPlayer(m);
         if (w.gate || tunnel) drawThroat(tunnel?.t || 0);
+        if (w.arrival != null) drawEruption(w.arrival);
         if (tunnel) drawCrossing(tunnel.t);
         if (!tunnel && target) drawBoostAim(target);
         if (!tunnel && w.p.state !== "dead") drawPlayer(w.p, gather);
@@ -5412,6 +5475,59 @@ void main(){
           g.stroke();
         }
       }
+      function drawEruption(age) {
+        const r = w.hz, t = clamp01(age / 0.85);
+        if (t === 1) return;
+        g.save();
+        g.globalCompositeOperation = "lighter";
+        const core = g.createRadialGradient(0, 0, 0, 0, 0, r * 1.6);
+        core.addColorStop(0, "#fffff6");
+        core.addColorStop(0.32, "#ffefcf");
+        core.addColorStop(0.55, "#99dfff");
+        core.addColorStop(0.64, "#977afa7a");
+        core.addColorStop(1, "#8559ff00");
+        g.globalAlpha = (RM ? 0.42 : 1) * (1 - t) ** 3;
+        g.fillStyle = core;
+        g.fillRect(-2 * r, -2 * r, 4 * r, 4 * r);
+        if (!RM) {
+          const wave = r * (1 + 3.6 * eOut(t)), width = 9 + 35 * t;
+          const light = g.createRadialGradient(0, 0, wave - width, 0, 0, wave + width);
+          light.addColorStop(0, "#9484ff00");
+          light.addColorStop(0.42, "#77daff4d");
+          light.addColorStop(0.5, "#ffefd9ab");
+          light.addColorStop(0.58, "#e4afff47");
+          light.addColorStop(1, "#ceadff00");
+          g.globalAlpha = 0.6 * (1 - t) ** 2;
+          g.fillStyle = light;
+          const edge = wave + width;
+          g.fillRect(-edge, -edge, 2 * edge, 2 * edge);
+
+          // A few filaments of the twisting throat unwind past the rim.
+          g.lineCap = "round";
+          for (let i = 0; i < 26; i++) {
+            const u = clamp01((age - (i % 4) * 0.018) / (0.43 + (i % 5) * 0.08));
+            if (!u || u === 1) continue;
+            const reach = 65 + (i * 67) % 145;
+            const head = r * 0.75 + reach * eOut(u), tail = r * 0.75 + reach * u;
+            const a = -HPI + 0.5 + (TAU - 1) * i / 25 + 0.18 * Math.sin(i * 7) * u;
+            g.save();
+            g.rotate(a);
+            g.strokeStyle = i % 3 === 0 ? "#ffcf8a" : "#95dcff";
+            g.beginPath();
+            g.moveTo(tail, -0.22 * (head - tail));
+            g.quadraticCurveTo((head + tail) / 2, 0, head, 0);
+            g.globalAlpha = 0.1 * (1 - u) ** 2;
+            g.lineWidth = 5;
+            g.stroke();
+            g.globalAlpha *= 5;
+            g.lineWidth = 0.8 + (i % 3) * 0.4;
+            g.stroke();
+            g.restore();
+          }
+        }
+        g.restore();
+      }
+
       // The hindwings follow the leading pair a fraction of a beat later.
       function wingBeat(phase, span = 0.73, arc = 0.27) {
         const spread = (t) => RM ? 0.88 : span + arc * Math.sin(t);
@@ -5444,6 +5560,13 @@ void main(){
         pose.fore *= 1 - 0.34 * pose.sweep;
         pose.hind *= 1 - 0.22 * pose.sweep;
         pose.length += 0.25 * pose.sweep;
+        if (m === w.p && w.arrival != null && !m.sprung && m.landAt < 0 && !m.boostTo) {
+          const flare = smooth((w.arrival - 0.04) / 0.13), weight = 1 - smooth((w.arrival - 0.17) / 0.14);
+          pose.fore += (0.31 + 0.96 * flare - pose.fore) * weight;
+          pose.hind += (0.29 + 0.85 * smooth((w.arrival - 0.07) / 0.13) - pose.hind) * weight;
+          pose.sweep += (1 - flare - pose.sweep) * weight;
+          pose.length += (1.36 - 0.41 * flare - pose.length) * weight;
+        }
         return pose;
       }
 
@@ -6034,11 +6157,11 @@ void main(){
       }
       function drawStage(cx, u) {
         const stage = campaignIndex(), cleared = campaignCleared(), last = STAGES.length - 1;
-        const gap = Math.min(74 * u, (W - 64 * u) / last), y = H * 0.855 - Math.min(64 * u, H * 0.111);
+        const gap = Math.min(74 * u, (W - 48 * u) / last), y = H * 0.855 - Math.min(64 * u, H * 0.111);
         const wave = Math.min(15 * u, H * 0.029);
         const px = i => cx + (i - last / 2) * gap;
         const py = i => y + wave * Math.cos(i * 2.3);
-        const tint = i => i < 2 ? "#9aeeff" : RATI.mint;
+        const tint = i => isJungle(i) ? RATI.mint : "#9aeeff";
         shadeQuest(cx, y, gap * (last / 2 + 1), wave * 4);
         g.save();
         g.lineCap = "round";
@@ -6053,7 +6176,6 @@ void main(){
           g.stroke();
         }
         g.setLineDash([]);
-        let first = 0;
         for (const [i, stop] of STAGES.entries()) {
           const x = px(i), h = py(i), current = i === stage;
           if (current) {
@@ -6066,15 +6188,10 @@ void main(){
           const side = Math.min(gap / 2, Math.max(22, 24 * u));
           if (!current) menu.hits.push([x - side, h - side, x + side, h + side,
             i <= cleared ? () => selectStage(i) : null, stop.id]);
-          if (STAGES[i + 1]?.name !== stop.name) {
-            const here = first <= stage && stage <= i;
-            spaced("0.06em");
-            text(here ? stageName(stage) : t(stop.name), px((first + i) / 2), H * 0.855, 13 * u,
-              here ? tint(i) : RATI.muted, here ? 800 : 600);
-            spaced("0px");
-            first = i + 1;
-          }
         }
+        spaced("0.06em");
+        text(stageName(stage), cx, H * 0.855, 13 * u, tint(stage), 800);
+        spaced("0px");
         if (cleared === STAGES.length)
           text(t("WORLDS COMPLETE"), cx, y - wave - 18 * u, 10 * u, RATI.flare, 700);
         g.restore();
