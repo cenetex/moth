@@ -5449,6 +5449,59 @@ void main(){
           g.stroke();
         }
       }
+      function drawEruption(age) {
+        const r = w.hz, t = clamp01(age / 0.85);
+        if (t === 1) return;
+        g.save();
+        g.globalCompositeOperation = "lighter";
+        const core = g.createRadialGradient(0, 0, 0, 0, 0, r * 1.6);
+        core.addColorStop(0, "#fffff6");
+        core.addColorStop(0.32, "#ffefcf");
+        core.addColorStop(0.55, "#99dfff");
+        core.addColorStop(0.64, "#977afa7a");
+        core.addColorStop(1, "#8559ff00");
+        g.globalAlpha = (RM ? 0.42 : 1) * (1 - t) ** 3;
+        g.fillStyle = core;
+        g.fillRect(-2 * r, -2 * r, 4 * r, 4 * r);
+        if (!RM) {
+          const wave = r * (1 + 3.6 * eOut(t)), width = 9 + 35 * t;
+          const light = g.createRadialGradient(0, 0, wave - width, 0, 0, wave + width);
+          light.addColorStop(0, "#9484ff00");
+          light.addColorStop(0.42, "#77daff4d");
+          light.addColorStop(0.5, "#ffefd9ab");
+          light.addColorStop(0.58, "#e4afff47");
+          light.addColorStop(1, "#ceadff00");
+          g.globalAlpha = 0.6 * (1 - t) ** 2;
+          g.fillStyle = light;
+          const edge = wave + width;
+          g.fillRect(-edge, -edge, 2 * edge, 2 * edge);
+
+          // A few filaments of the twisting throat unwind past the rim.
+          g.lineCap = "round";
+          for (let i = 0; i < 26; i++) {
+            const u = clamp01((age - (i % 4) * 0.018) / (0.43 + (i % 5) * 0.08));
+            if (!u || u === 1) continue;
+            const reach = 65 + (i * 67) % 145;
+            const head = r * 0.75 + reach * eOut(u), tail = r * 0.75 + reach * u;
+            const a = -HPI + 0.5 + (TAU - 1) * i / 25 + 0.18 * Math.sin(i * 7) * u;
+            g.save();
+            g.rotate(a);
+            g.strokeStyle = i % 3 === 0 ? "#ffcf8a" : "#95dcff";
+            g.beginPath();
+            g.moveTo(tail, -0.22 * (head - tail));
+            g.quadraticCurveTo((head + tail) / 2, 0, head, 0);
+            g.globalAlpha = 0.1 * (1 - u) ** 2;
+            g.lineWidth = 5;
+            g.stroke();
+            g.globalAlpha *= 5;
+            g.lineWidth = 0.8 + (i % 3) * 0.4;
+            g.stroke();
+            g.restore();
+          }
+        }
+        g.restore();
+      }
+
       // The hindwings follow the leading pair a fraction of a beat later.
       function wingBeat(phase, span = 0.73, arc = 0.27) {
         const spread = (t) => RM ? 0.88 : span + arc * Math.sin(t);
@@ -5481,6 +5534,13 @@ void main(){
         pose.fore *= 1 - 0.34 * pose.sweep;
         pose.hind *= 1 - 0.22 * pose.sweep;
         pose.length += 0.25 * pose.sweep;
+        if (m === w.p && w.arrival != null && !m.sprung && m.landAt < 0 && !m.boostTo) {
+          const flare = smooth((w.arrival - 0.04) / 0.13), weight = 1 - smooth((w.arrival - 0.17) / 0.14);
+          pose.fore += (0.31 + 0.96 * flare - pose.fore) * weight;
+          pose.hind += (0.29 + 0.85 * smooth((w.arrival - 0.07) / 0.13) - pose.hind) * weight;
+          pose.sweep += (1 - flare - pose.sweep) * weight;
+          pose.length += (1.36 - 0.41 * flare - pose.length) * weight;
+        }
         return pose;
       }
 
