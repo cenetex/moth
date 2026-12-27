@@ -116,7 +116,7 @@ function saveJSON(file, value) {
 const recordsFile = path.join(DATA, "moths.v" + SIM + ".json");
 const records = fs.existsSync(recordsFile) ? JSON.parse(fs.readFileSync(recordsFile, "utf8")) : {};
 const recordKey = (id) => crypto.createHash("sha256").update("moth-record:" + id).digest("hex");
-const stageIds = vm.runInContext("STAGES.filter(s => !s.word).map(s => s.id)", gameContext());
+const stageIds = vm.runInContext("PUBLIC_STAGES.map(s => s.id)", gameContext());
 const campaignFile = path.join(DATA, "campaign.v1.json");
 let campaign = fs.existsSync(campaignFile) ? JSON.parse(fs.readFileSync(campaignFile, "utf8")) : {};
 function clearedBy(id) {

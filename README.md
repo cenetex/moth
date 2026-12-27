@@ -34,7 +34,7 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 
 ### Worlds
 
-Fly through eight Night Sky and Jungle stages. The last three use Morse code to space stars into short and long leaps. Tap when your wings spread and glow mint at the top of a leap for one extra push away from the hole. If you fall, tap to retry that stage with an empty bar. When the bar fills, the black hole opens into a wormhole. Keep leaping as the last stars fall in. The moth bounces once for free and crosses when it falls back to the rim. The moth and stars burst out together. Tap during the crossing or as you emerge to boost the free bounce.
+Fly through eight Night Sky and Jungle stages. The last three use Morse code to space stars into short and long leaps. Tap when your wings spread and glow mint at the top of a leap for one extra push away from the hole. Lighting stars fills the Morse dots and dashes at the top of the sky. Each completed group turns into a letter. Finish the word to open the wormhole. If you fall, tap to start the word again. Keep leaping as the last stars fall in. The moth bounces once for free and crosses when it falls back to the rim. The moth and stars burst out together. Tap during the crossing or as you emerge to boost the free bounce.
 
 Completed stages are saved in this browser on this site when storage is available. Press **Escape** or tap the stage name to return to the title. Leaving resets the current stage’s charge.
 

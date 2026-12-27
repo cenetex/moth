@@ -1425,13 +1425,14 @@ const post = (port, body) =>
     const trail = src => vm.runInContext(src, journey);
     const words = "THE MOON CALLS ME HOME ETU SOS MOTH".split(" ");
     assert.deepEqual([...trail("STAGES.map(s => s.word)")], words);
-    const marks = { A: 2, C: 4, E: 1, H: 4, L: 4, M: 2, N: 2, O: 3, S: 3, T: 1, U: 3 };
+    const codes = ["- .... .", "-- --- --- -.", "-.-. .- .-.. .-.. ...", "-- .", ".... --- -- .", ". - ..-", "... --- ...", "-- --- - ...."];
     for (const [i, word] of words.entries()) {
       const target = trail(`reset(${i}); STAGES[w.stage].target`);
       const title = "‹  " + trail("stageName(w.stage)");
-      const total = [...word].reduce((sum, letter) => sum + marks[letter], 0);
+      assert.equal(trail('signals[w.stage].groups.map(g => g.marks.map(m => m === 1 ? "." : "-").join("")).join(" ")'), codes[i]);
+      const total = codes[i].replaceAll(" ", "").length;
       let count = 0;
-      const thresholds = [...word].map(letter => Math.ceil((count += marks[letter]) * target / total));
+      const thresholds = codes[i].split(" ").map(group => Math.ceil((count += group.length) * target / total));
       for (let charge = 0; charge <= target + 1; charge++) {
         trail(`w.charge = ${charge}; drawJourney(1); w.runT += 0.5`);
         labels.length = 0;
