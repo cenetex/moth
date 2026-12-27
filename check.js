@@ -1422,23 +1422,31 @@ const post = (port, body) =>
 
     const labels = [], hud = mkCanvas(labels);
     const journey = game("", "", { document: { getElementById: () => hud.canvas, querySelector: () => null } });
-    const bar = vm.runInContext(`(() => {
-      const widths = [];
-      panel = (x, y, width) => widths.push(width);
-      w.stage = 1;
-      for (const charge of [0, 15, 65]) { w.charge = charge; drawJourney(1); }
-      return widths.slice();
-    })()`, journey);
-    assert(labels.length && labels.every(label => label === "‹  NIGHT SKY II"), "only the current stage needs text");
+    const trail = src => vm.runInContext(src, journey);
+    const words = "THE MOON CALLS ME HOME ETU SOS MOTH".split(" ");
+    assert.deepEqual([...trail("STAGES.map(s => s.word)")], words);
+    const codes = ["- .... .", "-- --- --- -.", "-.-. .- .-.. .-.. ...", "-- .", ".... --- -- .", ". - ..-", "... --- ...", "-- --- - ...."];
+    for (const [i, word] of words.entries()) {
+      const target = trail(`reset(${i}); STAGES[w.stage].target`);
+      const title = "‹  " + trail("stageName(w.stage)");
+      assert.equal(trail('signals[w.stage].groups.map(g => g.marks.map(m => m === 1 ? "." : "-").join("")).join(" ")'), codes[i]);
+      const total = codes[i].replaceAll(" ", "").length;
+      let count = 0;
+      const thresholds = codes[i].split(" ").map(group => Math.ceil((count += group.length) * target / total));
+      for (let charge = 0; charge <= target + 1; charge++) {
+        trail(`w.charge = ${charge}; drawJourney(1); w.runT += 0.5`);
+        labels.length = 0;
+        trail("drawJourney(1)");
+        const earned = thresholds.filter(at => charge >= at).length;
+        assert.deepEqual(labels, [title, ...word.slice(0, earned)], `${word} at ${charge}/${target}`);
+      }
+    }
     assert.equal(vm.runInContext(`(() => {
       const stops = [];
       drawDestination = (x, y, u, next) => stops.push(next?.id || "finish");
       for (let i = 0; i < STAGES.length; i++) { w.stage = i; drawJourney(1); }
       return stops.join();
     })()`, journey), "night-2,jungle-1,jungle-2,jungle-3,etu,sos,moth,finish");
-    assert.deepEqual([...bar], [bar[0], bar[0], bar[0] / 4, bar[0], bar[0]], "empty, quarter and capped wormhole charge");
-
-    const trail = src => vm.runInContext(src, journey);
     labels.length = 0;
     trail("unlockStages(2); menu.hits = []; drawStage(200, 1)");
     assert.deepEqual(labels, ["JUNGLE I"], "one label for the active stop");
