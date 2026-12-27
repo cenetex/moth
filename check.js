@@ -1427,12 +1427,13 @@ const post = (port, body) =>
       drawDestination = (x, y, u, next) => stops.push(next?.id || "finish");
       for (let i = 0; i < STAGES.length; i++) { w.stage = i; drawJourney(1); }
       return stops.join();
-    })()`, journey), "night-2,jungle-1,jungle-2,jungle-3,finish");
+    })()`, journey), "night-2,jungle-1,jungle-2,jungle-3,etu,sos,moth,finish");
     assert.deepEqual([...bar], [bar[0], bar[0], bar[0] / 4, bar[0], bar[0]], "empty, quarter and capped wormhole charge");
 
     const trail = src => vm.runInContext(src, journey);
+    labels.length = 0;
     trail("unlockStages(2); menu.hits = []; drawStage(200, 1)");
-    assert(labels.includes("NIGHT SKY") && labels.includes("JUNGLE I"));
+    assert.deepEqual(labels, ["JUNGLE I"], "one label for the active stop");
     const stop = id => trail(`(([x,y,r,b]) => menuAt((x+r)/2,(y+b)/2))(menu.hits.find(h => h[5] === "${id}"))`);
     stop("jungle-3");
     assert.equal(trail("campaignIndex()"), 2, "future stars are visible but locked");
@@ -1441,6 +1442,15 @@ const post = (port, body) =>
     trail("menu.hits = []; drawStage(200, 1)");
     stop("jungle-1");
     assert.equal(trail("campaignIndex()"), 2, "tap the open star to resume");
+    trail("unlockStages(5); menu.hits = []; drawStage(200, 1)");
+    stop("etu");
+    assert.equal(trail("stageName(w.stage)"), "NIGHT SKY III", "five previous clears unlock ETU");
+    trail("unlockStages(7); menu.hits = []; drawStage(200, 1)");
+    stop("moth");
+    assert.equal(trail("stageName(w.stage)"), "NIGHT SKY IV");
+    trail("menu.hits = []; drawStage(200, 1)");
+    stop("sos");
+    assert.equal(trail("stageName(w.stage)"), "JUNGLE IV");
 
     const inkEs = [];
     const { attrs: esAttrs, canvas: esCanvas } = mkCanvas(inkEs);
@@ -1558,6 +1568,11 @@ const post = (port, body) =>
     assert.strictEqual(first.src, "songs/amen-drift.m4a");
     assert.strictEqual(runMusic("w.stage = 3; music(); w.stage = 4; music(); el"), first);
     assert.strictEqual(first.plays, 1, "crossing between Jungle stages keeps the same playback");
+    assert(runMusic("w.stage = 5; music(); !jungleActive"));
+    assert(runMusic("w.stage = 6; music(); jungleActive"));
+    assert(runMusic("w.stage = 7; music(); !jungleActive"));
+    assert.strictEqual(first.plays, 1, "alternating Worlds never interrupt the current song");
+    runMusic("w.stage = 4; music()");
     assert.strictEqual(runMusic("el.onended(); el.src"), "songs/tape-worn-momentum.m4a");
     assert(runMusic("document.hidden = true; music(); el.paused"));
     assert(runMusic("document.hidden = false; music(); !el.paused"));

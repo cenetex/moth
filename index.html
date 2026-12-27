@@ -407,6 +407,7 @@
       ];
       let campaignStage = -1;
       const stageName = i => t(STAGES[i].name) + " " + roman(STAGES[i].number);
+      const isJungle = i => STAGES[i]?.name === "JUNGLE";
       const keys = () =>
         daily
           ? ["moth.open.daily." + DAY + ".v" + SIM, "moth.open.dailyHops." + DAY + ".v" + SIM]
@@ -985,14 +986,14 @@
         ac.createMediaElementSource(el).connect(vol).connect(ac.destination);
       }
       function music(touch) {
-        const jungle = inPublicWorld && w.stage >= 2;
+        const jungle = inPublicWorld && isJungle(w.stage);
         if (jungle && !jungleActive) {
           const first = store("moth.jungleNext") === jungleSongs[1] ? 1 : 0;
           enqueue(jungleSongs[first]);
           enqueue(jungleSongs[1 - first]);
         }
         jungleActive = jungle;
-        if (w.stage >= 2) songTop = 0;
+        if (isJungle(w.stage)) songTop = 0;
         else {
           songTop = Math.min(songTop, w.p.pot.zoneTop);
           while (songTop < w.p.pot.zoneTop) {
@@ -4491,7 +4492,7 @@ void main(){
         gl.uniform1f(u.uOX, (W / 2 + shX) * GLS);
         gl.uniform1f(u.uCy, (H * 0.52 + shY) * GLS);
         gl.uniform1f(u.uScroll, (bgY * 0.3) % 8192);
-        gl.uniform1f(u.uHue, w.stage >= 2 ? 0.46 : hueCur / 360);
+        gl.uniform1f(u.uHue, isJungle(w.stage) ? 0.46 : hueCur / 360);
         gl.uniform1f(u.uScrollX, (bgX * 0.3) % 8192);
         gl.uniform3f(u.uC, vx(0, 0), vy(0, 0), w.hz);
         gl.uniform2f(
@@ -4880,7 +4881,7 @@ void main(){
         };
         if (glOn) g.clearRect(0, 0, W, H);
         else {
-          const hue = w.stage >= 2 ? 166 : Math.round(hueCur);
+          const hue = isJungle(w.stage) ? 166 : Math.round(hueCur);
           const bg = g.createLinearGradient(0, 0, 0, H);
           bg.addColorStop(0, `hsl(${hue},45%,7%)`);
           bg.addColorStop(1, `hsl(${hue + 30},50%,13%)`);
@@ -4895,7 +4896,7 @@ void main(){
           }
         }
         g.globalAlpha = 1;
-        if (w.stage >= 2) drawCanopy(S);
+        if (isJungle(w.stage)) drawCanopy(S);
 
         g.save();
         skyTransform();
@@ -6131,11 +6132,11 @@ void main(){
       }
       function drawStage(cx, u) {
         const stage = campaignIndex(), cleared = campaignCleared(), last = STAGES.length - 1;
-        const gap = Math.min(74 * u, (W - 64 * u) / last), y = H * 0.855 - Math.min(64 * u, H * 0.111);
+        const gap = Math.min(74 * u, (W - 48 * u) / last), y = H * 0.855 - Math.min(64 * u, H * 0.111);
         const wave = Math.min(15 * u, H * 0.029);
         const px = i => cx + (i - last / 2) * gap;
         const py = i => y + wave * Math.cos(i * 2.3);
-        const tint = i => i < 2 ? "#9aeeff" : RATI.mint;
+        const tint = i => isJungle(i) ? RATI.mint : "#9aeeff";
         shadeQuest(cx, y, gap * (last / 2 + 1), wave * 4);
         g.save();
         g.lineCap = "round";
@@ -6150,7 +6151,6 @@ void main(){
           g.stroke();
         }
         g.setLineDash([]);
-        let first = 0;
         for (const [i, stop] of STAGES.entries()) {
           const x = px(i), h = py(i), current = i === stage;
           if (current) {
@@ -6163,15 +6163,10 @@ void main(){
           const side = Math.min(gap / 2, Math.max(22, 24 * u));
           if (!current) menu.hits.push([x - side, h - side, x + side, h + side,
             i <= cleared ? () => selectStage(i) : null, stop.id]);
-          if (STAGES[i + 1]?.name !== stop.name) {
-            const here = first <= stage && stage <= i;
-            spaced("0.06em");
-            text(here ? stageName(stage) : t(stop.name), px((first + i) / 2), H * 0.855, 13 * u,
-              here ? tint(i) : RATI.muted, here ? 800 : 600);
-            spaced("0px");
-            first = i + 1;
-          }
         }
+        spaced("0.06em");
+        text(stageName(stage), cx, H * 0.855, 13 * u, tint(stage), 800);
+        spaced("0px");
         if (cleared === STAGES.length)
           text(t("WORLDS COMPLETE"), cx, y - wave - 18 * u, 10 * u, RATI.flare, 700);
         g.restore();
