@@ -673,8 +673,12 @@
         tunnel.t = Math.min(1, before + dt / FLIGHT_SECONDS);
         const p = tunnel.t;
         time += dt;
-        if (before < IMPACT && p >= IMPACT) beep(330, 0.32, "triangle", 0.08);
-        if (p < CROSS) sinkSky(p);
+        if (p < CROSS) {
+          const plunge = clamp01(p / 0.19), radius = tunnel.radius * (1 - plunge);
+          const angle = tunnel.angle + (RM ? 0 : 1.25 * plunge);
+          w.p.x = radius * Math.cos(angle);
+          w.p.y = radius * Math.sin(angle);
+        }
         if (before < CROSS && p >= CROSS) {
           const next = campaignStage + 1;
           if (next === STAGES.length) {
@@ -688,8 +692,8 @@
           }
         }
         if (p >= CROSS && soloCampaign) {
-          const arc = clamp01((p - 0.85) / 0.15);
-          w.p.y = -(w.hz + 7) * smooth((p - 0.78) / 0.07) - (RM ? 64 : 160) * arc * (1 - arc);
+          const arc = 1 - clamp01((1 - p) / 0.32);
+          w.p.y = -(w.hz + 7) * smooth((p - 0.53) / 0.15) - (RM ? 64 : 160) * arc * (1 - arc);
           if (p === 1) {
             w.startStep = w.stepN;
             w.p.vy = 1;
@@ -1793,7 +1797,7 @@
         const range = speedNow * FLY + 230;
         // Comets pass through stars. Another player leading the fall can
         // change its speed mid-leap. In either case, show only the dust.
-        if (!m.charged && (w.moths.length === 1 || m === lead())) {
+        if (!w.gate && !m.charged && (w.moths.length === 1 || m === lead())) {
           for (const n of w.nodes) {
             if (n.gone || !within(n.x - m.x, n.y - m.y, range)) continue;
             const a = aimStars[count++] ??= {};
@@ -1806,7 +1810,7 @@
             a.gone = false;
           }
         }
-        for (const h of w.holes) {
+        if (!w.gate) for (const h of w.holes) {
           if (!within(h.x - m.x, h.y - m.y, range + 280)) continue;
           const b = aimHoles[holes++] ??= {};
           b.x = h.x; b.y = h.y; b.r = h.r; b.gone = false;
@@ -1824,7 +1828,7 @@
             kick = Math.min(push, 300 * dt),
             q = skyDrop(probe, holding, pull, dt, probe.hz) - kick, side = pull * 0.24;
           push -= kick;
-          carry(probe, q, side);
+          if (!w.gate) carry(probe, q, side);
           for (let j = 0; j < holes; j++) {
             const h = aimHoles[j];
             if (h.gone) continue;
@@ -2030,6 +2034,7 @@
         if (!ghosting) flown = { xy: [], sc: [] };
         w.stage = inPublicWorld ? campaignStage : preview;
         w.charge = 0;
+        w.gate = null;
         w.ra = w.stage >= 0 ? seeded("moth campaign " + STAGES[w.stage].id) : WORLD ? seeded("moth world " + WORLD) : daily ? seeded("moth " + DAY) : null;
         w.nodes = [];
         w.zone = 0;
@@ -2196,15 +2201,15 @@
         const gap = far(m.x, m.y) - w.hz;
         if (gap < 6 + (10 * STEP * Math.max(0, -(m.vx * m.x + m.vy * m.y) / (gap + w.hz)))) return false;
         const x = m.x + m.vx * STEP, y = m.y + m.vy * STEP;
-        return !w.nodes.some(n => !n.gone && (n !== m.from || m.left) &&
+        return !w.nodes.some(n => !n.gone && !sinking(n) && (n !== m.from || m.left) &&
           within(x - n.x, y - n.y, catchReach(n, n.r, catchMargin()))) &&
-          !w.holes.some(h => within(x - h.x, y - h.y, h.r + 10));
+          (!!w.gate || !w.holes.some(h => within(x - h.x, y - h.y, h.r + 10)));
       }
       function liftOff(m) {
         const d = far(m.x, m.y) || 1, ux = m.x / d, uy = m.y / d;
         let dx = ux, dy = uy, best = 210;
         for (const n of w.nodes) {
-          if (n.gone || n === m.from) continue;
+          if (n.gone || sinking(n) || n === m.from) continue;
           const x = n.x - m.x, y = n.y - m.y, r = far(x, y);
           if (r < best && x * ux + y * uy > 0.5 * r) {
             best = r;
@@ -2398,7 +2403,7 @@
           w.p.pot.peak = Math.max(w.p.pot.peak, w.p.pot.score);
           findZone();
           w.freeze = deep ? 0.08 : perfect ? 0.04 : 0;
-          if (n.gold && perfect) {
+          if (n.gold && perfect && !w.gate) {
             w.push += 140;
             pops.push({
               x: n.x,
@@ -3722,7 +3727,7 @@
               w.p.boostTo = null;
             else steerBoost(far(w.p.vx, w.p.vy));
           }
-          for (const h of w.holes) {
+          if (!w.gate) for (const h of w.holes) {
             const hx = h.x - w.p.x,
               hy = h.y - w.p.y,
               d2 = hx * hx + hy * hy;
@@ -3777,6 +3782,7 @@
           for (const n of w.nodes) {
             // A boost can cross the lit stretch without catching an intervening star.
             if (n.gone || (w.p.boostTo && n !== w.p.boostTo)) continue;
+            if (sinking(n)) continue;
             const dx = w.p.x - n.x,
               dy = w.p.y - n.y,
               reach = catchReach(n, n.r, margin);
@@ -3807,11 +3813,17 @@
         }
 
         if (w.p.state === "play") {
+          if (soloCampaign && w.charge >= STAGES[w.stage].target) {
+            if (!w.gate) openWormhole();
+            w.freeze = 0;
+          }
           const hd = far(w.p.x, w.p.y);
           if (hd < w.hz + 6) {
-            if ((inPublicWorld && !w.p.active) || (!w.p.pot.free && w.p.pot.score < toll())) return die(t("The black hole took you"));
-            const ux = w.p.x / hd,
-              uy = w.p.y / hd;
+            if (w.gate?.bounced) return enterWormhole();
+            if (!w.gate && ((inPublicWorld && !w.p.active) || (!w.p.pot.free && w.p.pot.score < toll())))
+              return die(t("The black hole took you"));
+            const ux = hd ? w.p.x / hd : 0,
+              uy = hd ? w.p.y / hd : -1;
             if (w.p.node) {
               w.p.from = w.p.node;
               w.p.node = null;
@@ -3821,9 +3833,15 @@
             w.p.y = uy * (w.hz + 12);
             w.p.vx = -ux;
             w.p.vy = -uy;
-            bounceOff(ux, uy, speed() * 2.5);
+            if (w.gate) {
+              w.gate.bounced = true;
+              resetLift(w.p);
+              rebound(ux, uy, 300);
+              burst(w.p.x, w.p.y, 24, RATI.mint, 240);
+              beep(330, 0.32, "triangle", 0.08);
+            } else bounceOff(ux, uy, speed() * 2.5);
           }
-          if (!ghosting && lead) {
+          if (!ghosting && lead && !w.gate) {
             danger = Math.max(0, Math.min(1, 1 - (hd - w.hz) / 90));
             hb -= dt;
             if (danger > 0.5 && hb <= 0) {
@@ -3892,7 +3910,8 @@
         if (inPublicWorld)
           for (const m of w.moths) if (m.canLift && m.apexAt < 0) m.lastGap = far(m.x, m.y) - w.hz;
         if (w.p.state === "play") w.runT += dt;
-        if (w.p.state === "play") {
+        if (w.gate) drainSky(dt);
+        else if (w.p.state === "play") {
           // The sky falls as fast as the dark used to rise, and the hole is never far behind.
           // A sign you have begun holds the sky up while you finish it.
           const holding = w.sign && w.sign.lit && !w.sign.done;
@@ -3912,17 +3931,21 @@
         for (const n of w.nodes) {
           n.d = far(n.x, n.y);
           n.r = starRadius(n, n.d, w.runT);
+          if (w.gate) {
+            n.r *= 1 - w.gate.pull * (1 - Math.max(0.04, smooth((n.d - w.hz) / 190)));
+            n.o = Math.min(n.o, n.r);
+          }
           if (!n.seen) n.ot = n.r;
           else if (n.ot > n.r) n.ot = n.r;
           if (!ghosting) {
             if (n.pulse) n.pulse = Math.max(0, n.pulse - dt * 2.5);
             n.o += (n.ot - n.o) * ease;
           }
-          moveStar(n, n, w.runT);
+          if (!w.gate) moveStar(n, n, w.runT);
           if (n.type === "pulsar" && !n.seen) n.o = n.ot = n.r;
-          if (tickFuse(n, dt)) (spent ??= []).push(n);
+          if (!w.gate && tickFuse(n, dt)) (spent ??= []).push(n);
         }
-        if (w.p.state === "play") jostle(7 * dt / STEP);
+        if (!w.gate && w.p.state === "play") jostle(7 * dt / STEP);
         // Tick every fuse before lighting the next wave, regardless of star order.
         if (spent) for (const n of spent) blow(n);
         if (!ghosting) {
@@ -3966,7 +3989,7 @@
         w.nodes = w.nodes.filter((n) => {
           if (!within(n.x, n.y, w.hz + n.r * 0.2 + 1e-6)) return true;
           if (far(n.x, n.y) > w.hz + n.r * 0.2) return true;
-          if (n.type === "fade") blow(n);
+          if (!w.gate && n.type === "fade") blow(n);
           else if (held(n)) return true;
           w.hz = growHorizon(w.hz);
           burst(n.x, n.y, 6, n.seen ? "#ff9d1f" : "#2fe6ff", 110);
@@ -4000,7 +4023,7 @@
             w.sign = null;
             w.signAt = w.p.hops + 4;
           }
-        } else if (w.p.hops >= w.signAt && w.p.node) addSign();
+        } else if (!w.gate && w.p.hops >= w.signAt && w.p.node) addSign();
         if (!inPublicWorld && w.moths.length > 1) revives();
       }
 
@@ -4287,7 +4310,7 @@ void main(){
       // Each zone begins at an aurora. Two of [radius, hue, strength]: your zone's, and the next one up.
       function rings() {
         const out = new Float32Array(6);
-        if (tunnel || w.p.state !== "play") return out;
+        if (w.gate || tunnel || w.p.state !== "play") return out;
         w.high = RM ? w.p.pot.score : w.high + (w.p.pot.score - w.high) * 0.03;
         const z = Math.floor((w.high - 3) / 30);
         for (let i = 0; i < 2; i++) {
@@ -4627,63 +4650,72 @@ void main(){
         g.restore();
       }
 
-      const IMPACT = 0.29, RETURN = 0.53, CROSS = 0.69;
-      const REBOUND = RM ? 48 : 116, FLIGHT_SECONDS = RM ? 2.25 : 3.75;
-      function beginTunnel() {
-        const m = w.p;
-        const bodies = [...w.nodes, ...w.holes].map(n => ({
-          n, d: Math.hypot(n.x, n.y), a: Math.atan2(n.y, n.x), r: n.r, o: n.o,
-        }));
-        trail = []; parts = []; picks = []; novas = []; pops = [];
-        recoil = null;
-        danger = 0;
-        const start = { d: Math.hypot(m.x, m.y), a: Math.atan2(m.y, m.x),
-          head: m.node ? m.ang + m.dir * HPI : Math.atan2(m.vy, m.vx) };
-        m.node = m.boostTo = null;
-        return { t: 0, jungle: w.stage >= 1 && w.stage + 1 < STAGES.length, bodies, start };
+      function openWormhole() {
+        unlockStages(w.stage + 1);
+        w.gate = { age: 0, pull: 0, bounced: false };
+        danger = w.push = 0;
+        w.p.boostTo = w.sign = null;
+        for (const n of w.nodes) n.con = null;
       }
 
-      // Only the bodies present on the winning step fall. No new shell is generated.
-      function sinkSky(p) {
-        for (const { n, d, a, r, o } of tunnel.bodies) {
-          if (n.eaten) continue;
-          const fall = clamp01(p / (0.16 + 0.28 * Math.sqrt(clamp01((d - w.hz) / 1200))));
-          const dist = d - (d - w.hz * 0.8) * fall * fall;
-          const turn = a + (RM ? 0 : 1.3 * fall ** 3);
-          const shrink = Math.max(0.01, clamp01((dist - w.hz * 0.8) / Math.max(1, Math.min(2 * r, d - w.hz * 0.8))));
-          n.x = Math.cos(turn) * dist;
-          n.y = Math.sin(turn) * dist;
-          n.r = r * shrink;
-          if (o !== undefined) n.o = o * shrink;
-          if (fall === 1) n.eaten = true;
+      function sinking(n) {
+        return w.gate && within(n.x, n.y, w.hz + 8 + 107 * w.gate.pull);
+      }
+
+      // Pull only the stars and smaller holes. A flying moth keeps its own momentum.
+      function drainSky(dt) {
+        const gate = w.gate, m = w.p;
+        gate.age += dt;
+        gate.pull = gate.bounced ? 1 : smooth(gate.age * 2);
+        const pull = gate.bounced ? 2 : gate.pull;
+        const sink = n => {
+          const d = far(n.x, n.y);
+          const drop = Math.min(d, (160 + 2.6 * Math.max(0, d - w.hz)) * pull * dt);
+          carry(n, drop, RM ? 0 : drop * 0.36);
+        };
+        for (const n of w.nodes) sink(n);
+        for (const h of w.holes) sink(h);
+        if (m.node && sinking(m.node)) {
+          m.from = m.node;
+          m.node = null;
+          m.left = false;
+          tangent(m, m, speed());
+          m.fly = FLY;
         }
-        w.nodes = w.nodes.filter(n => !n.eaten);
-        w.holes = w.holes.filter(n => !n.eaten);
-        const m = w.p, { start } = tunnel, rim = w.hz + 7;
-        const fall = clamp01(p / IMPACT);
-        const bounce = clamp01((p - IMPACT) / (RETURN - IMPACT));
-        const plunge = clamp01((p - RETURN) / 0.09);
-        const radius = (start.d + (rim - start.d) * fall ** 2 + 4 * REBOUND * bounce * (1 - bounce)) * (1 - plunge);
-        const a = start.a + (RM ? 0 : 0.35 * fall ** 2 + 0.52 * bounce + 1.25 * plunge);
-        m.x = radius * Math.cos(a);
-        m.y = radius * Math.sin(a);
+      }
+
+      const CROSS = 0.34, FLIGHT_SECONDS = RM ? 1.05 : 1.75;
+      function enterWormhole() {
+        const m = w.p;
+        tunnel = { t: 0, jungle: w.stage >= 1 && w.stage + 1 < STAGES.length,
+          radius: far(m.x, m.y), angle: Math.atan2(m.y, m.x), head: Math.atan2(m.vy, m.vx) };
+        m.node = m.boostTo = null;
+        menu.hits = [];
+        trail = []; parts = []; picks = []; novas = []; pops = [];
+        recoil = null;
       }
       function smooth(t) {
         const k = clamp01(t);
         return k * k * (3 - 2 * k);
       }
-      function drawTunnel(p) {
+      function drawTunnel(p = 0) {
         const x = camX, y = camY, scale = S;
         const entering = p < CROSS;
-        const pan = entering ? smooth(p / 0.36) : 1 - smooth((p - 0.79) / 0.21);
-        const dive = entering ? smooth((p - 0.565) / 0.115) : 1 - smooth((p - 0.73) / 0.17);
-        const span = Math.min(W, H);
-        const bounceScale = Math.min(scale, span * 0.44 / (w.hz + 7 + REBOUND));
-        const wide = Math.min(bounceScale, span * 0.72 / (tunnel.start.d + w.hz));
-        const fit = entering ? scale + (wide - scale) * smooth(p / 0.13) +
-          (bounceScale - wide) * smooth((p - 0.15) / 0.15) : scale;
-        camX = x * (1 - pan);
-        camY = y * (1 - pan);
+        const dive = entering ? smooth((p - 0.07) / 0.25) : 1 - smooth((p - 0.42) / 0.37);
+        let fit = scale;
+        if (entering) {
+          const open = smooth(w.gate.age / 0.55);
+          const rc = Math.cos(camRot), rs = Math.sin(camRot);
+          const dx = Math.abs(w.p.x * rc - w.p.y * rs), dy = Math.abs(w.p.x * rs + w.p.y * rc);
+          const wide = Math.min(scale, W * 0.76 / (dx + w.hz + 60), H * 0.7 / (dy + w.hz + 60));
+          fit += (wide - scale) * open;
+          camX = (x + (w.p.x * 0.45 - x) * open) * (1 - dive);
+          camY = (y + (w.p.y * 0.45 - y) * open) * (1 - dive);
+        } else {
+          const pan = smooth((p - 0.55) / 0.45);
+          camX *= pan;
+          camY *= pan;
+        }
         if (RM) {
           S = fit;
           const opacity = smooth((Math.abs(p - CROSS) - 0.025) / 0.08);
@@ -4697,13 +4729,13 @@ void main(){
 
       // Draw inside the same horizon and camera transform as the black hole.
       function drawThroat(p) {
-        const alpha = smooth((p - IMPACT) / 0.17) * (1 - smooth((p - 0.82) / 0.15));
+        const alpha = (tunnel ? 1 : smooth(w.gate.age / 0.35)) * (1 - smooth((p - 0.62) / 0.32));
         if (!alpha) return;
-        const rim = w.hz * S, speed = RM ? 0.5 : smooth((p - IMPACT) / 0.65);
-        const hue = tunnel.jungle ? 272 - 108 * speed : 285 - 78 * speed;
+        const rim = w.hz * S, speed = RM ? 0.5 : smooth(p / 0.88);
+        const hue = 285 - (tunnel?.jungle ? 121 : 78) * speed;
         const light = (h, l, a = 1) => `hsla(${h},95%,${l}%,${a})`;
         g.save();
-        g.rotate(-camRot);
+        g.rotate(-camRot + (RM ? 0 : time * 0.8));
         g.scale(1 / S, 1 / S);
         g.shadowBlur = 0;
         g.globalAlpha = alpha;
@@ -4769,28 +4801,14 @@ void main(){
       }
 
       function drawCrossing(p) {
-        drawThroat(p);
         const m = w.p, entering = p < CROSS;
-        const exit = soloCampaign ? 1 : smooth((p - 0.78) / 0.22);
-        const depth = entering ? smooth((p - RETURN) / 0.09) : 1 - smooth((p - 0.78) / 0.09);
-        const x = entering ? m.x : m.x * exit, y = entering ? m.y : m.y * exit;
-        const rim = w.hz + 7;
-        if (!RM && p > IMPACT && p < IMPACT + 0.11) {
-          const k = (p - IMPACT) / 0.11;
-          g.lineWidth = 3 * (1 - k);
-          g.strokeStyle = ratiA(RATI.flareLight, 1 - k);
-          g.beginPath();
-          g.arc(0, 0, rim + 72 * k, 0, TAU);
-          g.stroke();
-        }
+        const exit = soloCampaign ? 1 : smooth((p - 0.53) / 0.47);
+        const depth = entering ? smooth(p / 0.19) : 1 - smooth((p - 0.53) / 0.19);
         if (depth === 1) return;
-        const start = tunnel.start.head;
-        const radial = Math.atan2(y, x);
-        const turn = smooth((p - IMPACT + 0.01) / 0.04) - smooth((p - (IMPACT + RETURN) / 2 + 0.04) / 0.08);
-        const angle = entering ? radial + Math.PI * (1 - turn) :
-          soloCampaign ? -HPI + Math.PI * (smooth((p - 0.905) / 0.04) - smooth((p - 0.97) / 0.03)) :
+        const x = m.x * exit, y = m.y * exit;
+        const head = entering ? tunnel.head + (RM ? 0 : depth * 1.25) :
+          soloCampaign ? -HPI + Math.PI * (smooth((p - 0.8) / 0.08) - smooth((p - 0.94) / 0.06)) :
           m.ang + m.dir * HPI;
-        const head = start + Math.atan2(Math.sin(angle - start), Math.cos(angle - start)) * smooth(p / 0.1);
         const pose = wingBeat(time * 23);
         pose.sweep = 0.65 * depth;
         const tier = tierAt(m.pot.score, m.pot.bounceN);
@@ -4892,7 +4910,7 @@ void main(){
               g.stroke();
             }
         }
-        if (!tunnel) drawBest();
+        if (!w.gate && !tunnel) drawBest();
         // A mint ring marks each unspent bounce, even without WebGL.
         for (const h of w.holes) {
           if (!glOn) {
@@ -4912,7 +4930,7 @@ void main(){
           g.stroke();
         }
         // Skim bands.
-        if (!tunnel && w.p.state === "play") {
+        if (!w.gate && !tunnel && w.p.state === "play") {
           g.lineWidth = 1;
           g.setLineDash([2, 9]);
           for (const [r, col] of [
@@ -4964,13 +4982,13 @@ void main(){
           const kind = starKind(n), color = !WORLD && !n.seen ? questColors[kind] : null;
           g.strokeStyle = color ? color + "24" : "rgba(90,225,255,.12)";
           g.lineWidth = 1;
-          if (!tunnel && n.type === "drift") {
+          if (!w.gate && !tunnel && n.type === "drift") {
             g.beginPath();
             g.moveTo(n.bx - n.amp, n.y);
             g.lineTo(n.bx + n.amp, n.y);
             g.stroke();
           }
-          if (!tunnel && n.type === "twin") {
+          if (!w.gate && !tunnel && n.type === "twin") {
             g.beginPath();
             g.arc(n.bx, n.by, n.tw, 0, TAU);
             g.stroke();
@@ -5285,6 +5303,7 @@ void main(){
         // Keep the silhouette and the timing cue clear of flares and score pops.
         for (const m of w.moths)
           if (m !== w.p && m.state !== "dead") drawPlayer(m);
+        if (w.gate || tunnel) drawThroat(tunnel?.t || 0);
         if (tunnel) drawCrossing(tunnel.t);
         if (!tunnel && target) drawBoostAim(target);
         if (!tunnel && w.p.state !== "dead") drawPlayer(w.p, gather);
@@ -5299,7 +5318,7 @@ void main(){
         }
 
         const cx = W / 2,
-          u = Math.max(0.8, Math.min(S, 1.6));
+          u = Math.max(0.8, Math.min(W / 400, H / 640, 1.6));
         if (w.p.state !== scrState) {
           scrState = w.p.state;
           scrT = 0;
@@ -5319,15 +5338,7 @@ void main(){
           g.fillStyle = vg;
           g.fillRect(0, 0, W, H);
         }
-        if (tunnel) {
-          if (tunnel.t < 0.09) {
-            g.globalAlpha = 1 - smooth(tunnel.t / 0.09);
-            drawJourney(Math.max(0.8, Math.min(W / 400, H / 640, 1.6)));
-            menu.hits = [];
-            g.globalAlpha = 1;
-          }
-          return;
-        }
+        if (tunnel) return;
         if (w.p.state === "play") drawHud(cx, u);
         if (WORLD && w.stage < 0 && w.p.state === "play") drawTrack(u);
         if (WORLD && w.stage < 0 && banner > 0 && w.p.state === "play") {
@@ -6207,10 +6218,7 @@ void main(){
             paint = true;
             step();
             acc -= STEP;
-            if (soloCampaign && w.charge >= STAGES[w.stage].target) {
-              unlockStages(w.stage + 1);
-              menu.hits = [];
-              tunnel = beginTunnel();
+            if (tunnel) {
               acc = 0;
               break;
             }
@@ -6218,7 +6226,8 @@ void main(){
         }
         music();
         if (paint) {
-          draw();
+          if (w.gate) drawTunnel();
+          else draw();
           redraw = false;
         }
         requestAnimationFrame(frame);
