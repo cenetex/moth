@@ -398,12 +398,23 @@
       const SIM = 119;
       // Public Worlds have their own rules. Solo ghosts and Friends keep their original simulation.
       const WORLD_SIM = 2;
+      const MORSE = { E: ".", T: "-", U: "..-", S: "...", O: "---", M: "--", H: "...." };
+      function signalStage(word, name, number, target, mix) {
+        const beats = Array.from(word).flatMap(letter => Array.from(MORSE[letter], (mark, i) => ({
+          gap: mark === "." ? 160 : 248,
+          rest: i === MORSE[letter].length - 1,
+        })));
+        return { id: word.toLowerCase(), name, number, target, mix, word, beats };
+      }
       const STAGES = [
         { id: "night-1", name: "NIGHT SKY", number: 1, target: 40, mix: [] },
         { id: "night-2", name: "NIGHT SKY", number: 2, target: 60, mix: ["fade"] },
         { id: "jungle-1", name: "JUNGLE", number: 1, target: 40, mix: ["drift"] },
         { id: "jungle-2", name: "JUNGLE", number: 2, target: 60, mix: ["twin", "drift"] },
         { id: "jungle-3", name: "JUNGLE", number: 3, target: 75, mix: ["pulsar", "drift"] },
+        signalStage("ETU", "NIGHT SKY", 3, 40, []),
+        signalStage("SOS", "JUNGLE", 4, 60, ["drift"]),
+        signalStage("MOTH", "NIGHT SKY", 4, 75, ["pulsar"]),
       ];
       let campaignStage = -1;
       const stageName = i => t(STAGES[i].name) + " " + roman(STAGES[i].number);
@@ -1505,29 +1516,34 @@
       const clearOf = (x, y, q) =>
         !w.nodes.some((m) => far(m.bx - x, m.by - y) < q);
       // One ring of stars, added far outside the view.
-      function addShell() {
-        // Keep six lanes at the start. Each 52 units of growth adds one lane
-        // around the playable band. Spread partial lanes over successive rings.
-        const target = 6 + (w.hz - START_HZ) / 52 + w.laneCarry,
+      function addShell(openingGap) {
+        const stage = STAGES[w.stage], beats = stage?.beats;
+        const beat = beats && !openingGap ? beats[w.shell++ % beats.length] : null;
+        // Spread partial lanes over successive rings as the horizon grows.
+        const target = (beats ? 10 : 6) + (w.hz - START_HZ) / 52 + w.laneCarry,
           lanes = Math.floor(target),
-          off = rr(0, TAU),
+          off = beats ? -HPI : rr(0, TAU),
           z = zoneOf(climb(4)),
           d = Math.min(climb(4), 40) / 40,
           kinds = ["fade", "drift", "twin", "pulsar"];
         w.laneCarry = target - lanes;
-        w.front += 110;
-        for (let k = 0; k < lanes; k++) {
-          const th = off + ((k + rr(-0.3, 0.3)) * TAU) / lanes,
-            R = w.front + rr(-35, 35),
+        w.front += openingGap ?? beat?.gap ?? 110;
+        const sway = openingGap ? 8 : 38;
+        // Reserve the path from the hole to the starting perch.
+        for (let k = openingGap ? 1 : 0; k < lanes; k++) {
+          const th = beats
+              ? off + (k * TAU) / lanes + rr(-sway, sway) / w.front
+              : off + ((k + rr(-0.3, 0.3)) * TAU) / lanes,
+            R = w.front + (beats ? rr(-10, 10) : rr(-35, 35)),
             x = dcos(th) * R,
             y = dsin(th) * R,
-            r = 46 - 18 * d + rr(-3, 3),
+            r = 46 - 18 * d + rr(-3, 3) + (beat?.rest ? 8 : 0),
             roll = rnd(),
             gold = rnd() < 0.05 && w.p.hops > 3,
             ph = rr(0, TAU),
             pw = rnd();
           if (!clearOf(x, y, 120)) continue;
-          const mix = STAGES[w.stage]?.mix;
+          const mix = stage?.mix;
           const type = mix ? (mix.length && roll < 0.44 ? mix[Math.floor(roll * mix.length / 0.44)] : "plain") :
             z === 0 || z === 5 || roll > 0.6
               ? "plain"
@@ -2105,6 +2121,11 @@
           }
         w.p = w.moths[0];
         w.front = 30;
+        w.shell = 0;
+        if (STAGES[w.stage]?.beats) {
+          addShell(110);
+          addShell(s0.d - w.front);
+        }
         while (w.front < w.hz + 1000) addShell();
         camX = 0;
         camRot = rotTo = rotV = fr = frV = 0;
