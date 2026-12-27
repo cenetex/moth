@@ -1057,6 +1057,14 @@ const post = (port, body) =>
 
   {
     const c = game();
+    c.localStorage.setItem("moth.worlds.cleared", "5");
+    const continued = game("", "", { localStorage: c.localStorage });
+    assert(vm.runInContext('STAGES[w.stage].word === "ETU" && campaignIndex() === 5', continued),
+      "a five-stage save resumes at the first new sky");
+  }
+
+  {
+    const c = game();
     vm.runInContext("gotBoard({ day: DAY, top: [], campaignCleared: 3 })", c);
     const restored = game("", "", { localStorage: c.localStorage });
     assert(vm.runInContext("campaignIndex() === 3 && w.stage === 3", restored));

@@ -23,7 +23,18 @@ vm.runInContext(`
     assert.equal(w.stage, stage);
     assert.equal(w.charge, 0);
   }
-  assert.equal(STAGES.length, 5);
+  assert.equal(STAGES.length, 8);
+  for (const [i, signal] of [". - ..-", "... --- ...", "-- --- - ...."].entries()) {
+    start(i + 5);
+    const stage = STAGES[w.stage];
+    assert.equal(stage.beats.map(b => (b.gap === 160 ? "." : "-") + (b.rest ? " " : "")).join("").trim(), signal);
+    for (let k = 0; k < 2 * stage.beats.length; k++) {
+      const beat = stage.beats[w.shell % stage.beats.length], r = w.front, count = w.nodes.length;
+      addShell();
+      assert.equal(w.front - r, beat.gap);
+      assert(w.nodes.slice(count).some(n => Math.abs(n.d - w.front) <= 11), "each signal creates a playable ring");
+    }
+  }
   assert.equal(new Set(STAGES.map(s => s.id)).size, STAGES.length);
   for (const [stage, type] of [[2, "drift"], [3, "twin"], [4, "pulsar"]]) {
     start(stage);
@@ -136,6 +147,7 @@ vm.runInContext(`
       assert(w.p.canLift);
     } else {
       assert.equal(w.p.state, "play");
+      assert.equal(w.arrival, 0);
       assert(w.p.y === -w.hz - 7 && w.p.vy < 0 && w.p.bounceAt === 0);
       assert(!w.p.pot.score && !w.p.pot.bounceN && !w.p.pot.free);
     }
@@ -179,7 +191,7 @@ vm.runInContext(`
     for (let j = 0; j < 20 && tunnel; j++) frame(clock += 100);
     assert(!tunnel);
   }
-  assert(daily && !soloCampaign && results.worlds && campaignCleared() === 5);
+  assert(daily && !soloCampaign && results.worlds && campaignCleared() === STAGES.length);
   selectStage(2);
   assert.equal(campaignIndex(), 2);
   press();
@@ -191,7 +203,7 @@ vm.runInContext(`
   for (let i = 0; i < 18; i++) flyMoth(STEP, STEP, false);
   assert(Math.abs(w.p.y + 390) < 0.01, "90 units of unopposed lift");
   leaveSky();
-  assert.equal(campaignCleared(), 5);
+  assert.equal(campaignCleared(), STAGES.length);
   selectStage(0);
   press();
   w.charge = STAGES[0].target - 1;
@@ -212,4 +224,36 @@ vm.runInContext(`
   selectBoard(false); press();
   assert(w.stage === -1 && daily && !w.p.canLift);
 `, flight);
+const arrivals = campaignContext();
+vm.runInContext(`
+  draw = () => {};
+  unlockStages(STAGES.length);
+  for (const stage of [5, 6, 7]) for (const tapAt of [-1, 0, SPRING, null]) {
+    selectStage(stage - 1);
+    press();
+    w.nodes = [];
+    openWormhole();
+    enterWormhole();
+    if (tapAt === -1) { press(); press(); }
+    while (tunnel) flyThrough(1 / 60);
+    const first = w.nodes[0], count = w.nodes.length;
+    assert.equal(w.stage, stage);
+    assert(w.nodes.every(n => far(n.x,n.y) < w.hz + 90), "all stars emerge together");
+    assert.equal(w.p.sprung, tapAt === -1);
+    for (let stepN = 0; stepN < 60 && !w.p.node; stepN++) {
+      if (stepN === tapAt) press();
+      if (stepN === 0 && tapAt != null && tapAt <= 0) assert.equal(w.p.vy, -speed() * 2.5 * 1.35);
+      step();
+      if (stepN === 4) {
+        assert(w.arrival > 0 && w.p.vy < 0 && first.y < -140 && !danger);
+        assert.equal(w.nodes.length, count);
+      }
+    }
+    assert.equal(w.p.node, first, "the same perch catches free and boosted exits");
+    assert.equal(w.p.sprung, tapAt !== null);
+    assert(!w.charge && !w.p.pot.score && !w.p.pot.bounceN);
+    leaveSky();
+    assert.equal(w.arrival, null);
+  }
+`, arrivals);
 console.log("Campaign and classic replay checks passed.");

@@ -718,12 +718,12 @@
         }
         if (p < 1) return drawTunnel(p);
         tunnel = null;
+        if (RM && cv.style && glc.style) cv.style.opacity = glc.style.opacity = "";
         draw();
       }
 
-      // From the throat to the live orbit. Nearby stars clear the launch lane first.
+      // Expand from the rim into the live orbits, clearing the launch lane first.
       function scatterStars(age) {
-        if (RM) return;
         for (const n of w.nodes) {
           if (age <= 0) {
             n.x = n.bx;
@@ -731,14 +731,16 @@
             moveStar(n, n, 0);
           }
           const d = far(n.x, n.y);
-          const t = clamp01((age + 0.12) / (0.16 + Math.min(0.53, d * 0.00048)));
-          if (t === 1) continue;
-          const tail = 1 - t, arc = tail * tail * (0.6 + 0.14 * (n.i % 4));
-          const scale = 1 - tail * tail * (1 - 1.55 * t);
+          const t = clamp01(age / (0.14 + Math.min(0.5, d * 0.00052)));
+          if (t === 1 || n === w.p.node) continue;
+          const tail = (1 - t) ** 2, arc = tail * (0.3 + 0.09 * (n.i % 4));
+          const rim = Math.min(1, (w.hz + 43 + (n.i % 7) * 6) / d);
+          const scale = smooth(1 + age / 0.08) * (1 - (1 - rim) * tail * (1 - 1.65 * t));
           const c = dcos(arc) * scale, s = dsin(arc) * scale;
           const x = n.x;
           n.x = x * c - n.y * s;
           n.y = x * s + n.y * c;
+          n.o = n.r = starRadius(n, d, w.runT) * (0.08 + 0.92 * smooth(t * 1.5));
         }
       }
       function playResults() {
@@ -3891,7 +3893,8 @@
             } else bounceOff(ux, uy, speed() * 2.5);
           }
           if (!ghosting && lead && !w.gate) {
-            danger = Math.max(0, Math.min(1, 1 - (hd - w.hz) / 90));
+            const rising = w.arrival != null && !w.p.node && w.p.x * w.p.vx + w.p.y * w.p.vy > 0;
+            danger = rising ? 0 : clamp01(1 - (hd - w.hz) / 90);
             hb -= dt;
             if (danger > 0.5 && hb <= 0) {
               hb = 0.5;
@@ -4452,7 +4455,7 @@ void main(){
         // Stars in view, nearest first. Those past the edge dim out before they drop.
         near.length = 0;
         for (const n of w.nodes) {
-          if (n.gone) continue;
+          if (n.gone || (tunnel && within(n.x, n.y, w.hz))) continue;
           const x = vx(n.x, n.y), y = vy(n.x, n.y);
           const past = Math.max(0, Math.abs(x) - W / S / 2, Math.abs(y) - (H / S) * 0.52);
           const reach = n.seen ? 220 : 80;
@@ -4776,7 +4779,7 @@ void main(){
         }
         if (RM) {
           S = fit;
-          const opacity = smooth((Math.abs(p - CROSS) - 0.025) / 0.08);
+          const opacity = entering ? smooth((CROSS - p) / 0.16) : smooth((p - 0.78) / 0.22);
           if (cv.style && glc.style) cv.style.opacity = glc.style.opacity = opacity === 1 ? "" : String(opacity);
         } else S = fit * Math.pow(Math.hypot(W, H) * 0.6 / (w.hz * fit), dive);
         draw();
@@ -5022,6 +5025,7 @@ void main(){
         const wanted = !WORLD && w.stage < 0 && (w.p.state === "play" || w.p.state === "ready")
           ? quest.slots.filter((_, i) => !quest.lit[i]) : null;
         for (const n of w.nodes) {
+          if (tunnel && within(n.x, n.y, w.hz)) continue;
           if (!onScreen(n.x, n.y, glOn ? 120 : Math.max(120, 3.4 * n.r))) continue;
           const nextN =
             !tunnel && w.p.state === "play" && n.con && !n.seen && need(n.con).includes(n.k)
