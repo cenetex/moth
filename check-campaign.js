@@ -141,33 +141,42 @@ vm.runInContext(`
     }
     assert(w.p.active && !w.p.node);
     let boosts = 0;
-    for (let j = 0; j < 12000 && !tunnel && soloCampaign; j++) {
+    for (let j = 0; j < 12000 && !w.gate && soloCampaign; j++) {
       if (canRecover(w.p)) { press(); boosts++; }
       else if (w.p.node && j % (i === 4 ? 42 : 46) === 0) press();
       frame(clock += 1000 / 60);
     }
-    assert(tunnel && w.charge >= goal.target, goal.id + " opens the wormhole, got " + w.charge + " " + w.p.state);
+    assert(w.gate && !tunnel && w.charge >= goal.target, goal.id + " opens the wormhole, got " + w.charge + " " + w.p.state);
     assert(boosts && soloCampaign && !daily && !WORLD && w.moths.length === 1);
     assert.equal(+store(campaignKey), i + 1);
-    const stepBefore = w.stepN, score = w.p.pot.score, spawned = w.idN;
-    const at = progress => {
-      while (tunnel.t + 1e-7 < progress) frame(clock += Math.min(75, (progress - tunnel.t) * 1000 * FLIGHT_SECONDS));
-      assert.equal(w.stepN, stepBefore, "the crossing never resumes normal play");
-      assert.equal(w.idN, spawned, "no new stars during the collapse");
-      assert.equal(w.p.pot.score, score, "the last bounce is free");
-      return Math.hypot(w.p.x, w.p.y);
-    };
-    press();
-    const start = at(0);
-    assert(at(0.2) < start && tunnel.bodies.every(({ n, d }) => n.eaten || Math.hypot(n.x, n.y) < d),
-      "the moth and every remaining star fall inward");
-    const contact = at(IMPACT);
-    assert(Math.abs(contact - w.hz - 7) < 0.01);
-    assert(at((IMPACT + RETURN) / 2) > contact + 80, "one visible bounce away from the horizon");
-    assert(Math.abs(at(RETURN) - contact) < 0.01);
-    assert.equal(w.nodes.length + w.holes.length, 0, "the old sky has fallen into the hole");
-    assert(at(0.64) < 0.01, "the moth enters the center before switching stages");
-    for (let j = 0; j < 16 && tunnel; j++) frame(clock += 100);
+    const opened = w.stepN, spawned = w.idN;
+    const before = w.nodes.map(n => [n, far(n.x, n.y)]);
+    assert(!w.freeze && w.p.node, "the winning catch is still playable");
+    if (i === 1) {
+      press();
+      assert(!w.p.node && w.p.canLift, "the winning star still launches the moth");
+    }
+    let bounced = false;
+    for (let j = 0; j < 800 && !tunnel; j++) {
+      const score = w.p.pot.score, bank = w.p.pot.free;
+      frame(clock += 1000 / 60);
+      assert.equal(w.idN, spawned, "no new shells or signs while the well is open");
+      assert.equal(w.stepN, opened + j + 1, "the winning step never pauses physics");
+      if (j === 8) assert(before.every(([n, d]) => n.eaten || far(n.x, n.y) < d));
+      if (!bounced && w.gate.bounced) {
+        bounced = true;
+        assert(!tunnel && w.p.x * w.p.vx + w.p.y * w.p.vy > 0);
+        assert.equal(w.p.pot.score, score);
+        assert.equal(w.p.pot.free, bank);
+        if (i === 2) {
+          press();
+          assert(w.p.sprung && far(w.p.vx, w.p.vy) > 300, "a tap boosts the live rebound");
+        }
+      }
+    }
+    assert(bounced && tunnel && far(w.p.x, w.p.y) < w.hz + 6, "capture needs actual return contact");
+    assert.equal(w.nodes.length + w.holes.length, 0, "the old sky has drained");
+    for (let j = 0; j < 20 && tunnel; j++) frame(clock += 100);
     assert(!tunnel);
   }
   assert(daily && !soloCampaign && results.worlds && campaignCleared() === 5);
@@ -183,6 +192,23 @@ vm.runInContext(`
   assert(Math.abs(w.p.y + 390) < 0.01, "90 units of unopposed lift");
   leaveSky();
   assert.equal(campaignCleared(), 5);
+  selectStage(0);
+  press();
+  w.charge = STAGES[0].target - 1;
+  w.p.comet = 1;
+  w.p.x = 0; w.p.y = -300; w.p.vx = 0; w.p.vy = -100;
+  w.nodes = [];
+  mkNode(0, -305, 25);
+  step();
+  w.holes = [{ x: w.p.x, y: w.p.y, r: 24 }];
+  assert(w.gate && !tunnel && !w.p.node, "an airborne finish keeps flying");
+  for (let j = 0; j < 300; j++) {
+    w.p.y = -1000;
+    step();
+  }
+  assert(!tunnel && !w.gate.bounced && !w.holes.length, "no timer forces the moth through");
+  leaveSky();
+  assert(!w.gate && !tunnel, "leaving an open well resets the sky");
   selectBoard(false); press();
   assert(w.stage === -1 && daily && !w.p.canLift);
 `, flight);

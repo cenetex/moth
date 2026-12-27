@@ -34,7 +34,7 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 
 ### Worlds
 
-Fly through two Night Sky stages and three Jungle stages. Tap when your wings spread and glow mint at the top of a leap for one extra push away from the hole. If you fall, tap to retry that stage with an empty bar. When the bar fills, the stars fall into the black hole. Your moth bounces once and dives through the wormhole. The next stage starts with a free bounce off the new hole toward the first star.
+Fly through two Night Sky stages and three Jungle stages. Tap when your wings spread and glow mint at the top of a leap for one extra push away from the hole. If you fall, tap to retry that stage with an empty bar. When the bar fills, the black hole opens into a wormhole. Keep leaping as the last stars fall in. The moth bounces once for free and crosses when it falls back to the rim. The next stage starts with a free bounce off the new hole toward the first star.
 
 Completed stages are saved in this browser on this site when storage is available. Press **Escape** or tap the stage name to return to the title. Leaving resets the current stage’s charge.
 
