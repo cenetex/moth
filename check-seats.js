@@ -65,6 +65,49 @@ function message(ws, type) {
   });
 }
 
+async function letters(stage, best, status = 200, client = "192.0.2.1") {
+  const r = await fetch(api + "/letters", {
+    method: "POST",
+    headers: { "content-type": "application/json", "fly-client-ip": client },
+    body: JSON.stringify({ stage, best }),
+  });
+  const data = await r.json();
+  assert.equal(r.status, status, JSON.stringify(data));
+  return data;
+}
+async function letterChecks() {
+  const tmp = path.join(dir, "letters.v1.json.tmp");
+  fs.mkdirSync(tmp);
+  const empty = { best: [0, 0, 0, 0, 0] };
+  assert.deepEqual(await letters("a-lamp"), empty);
+  assert.deepEqual(await letters("a-lamp", empty.best), empty);
+  for (const stage of [null, 1, ["moth"], "__proto__", "constructor", "night-1"]) await letters(stage, undefined, 400);
+  for (const best of [null, "11111", [1], [1, 1, 1, 1, 1, 1]]) await letters("a-lamp", best, 400);
+  for (const n of [-1, 1.5, 3, 4, 5, 7, "1", null]) await letters("a-lamp", [1, 0, 0, 0, n], 400);
+  await letters("moon", [1, 2, 0, 0], 400);
+  await letters("moth", [1, 6, 0, 0], 400);
+  const first = [2, 0, 1, 0, 0];
+  await letters("a-lamp", first, 503);
+  assert.deepEqual(await letters("a-lamp"), empty, "a failed write leaves memory unchanged");
+  fs.rmdirSync(tmp);
+  assert.deepEqual(await letters("a-lamp", first), { best: first });
+  const merged = { best: [2, 6, 1, 1, 0] };
+  assert.deepEqual(await letters("a-lamp", [1, 6, 0, 1, 0], 200, "192.0.2.2"), merged);
+  fs.mkdirSync(tmp);
+  assert.deepEqual(await letters("a-lamp", merged.best), merged, "ties do not write");
+  assert.deepEqual(await letters("a-lamp", first), merged, "stale reports cannot lower records");
+  fs.rmdirSync(tmp);
+  assert.deepEqual(await letters("moth"), { best: [0, 0, 0, 0] });
+  server.close();
+  await boot();
+  assert.deepEqual(await letters("a-lamp"), merged);
+  const wing = [5, 4, 0, 0, 0, 0, 0, 0, 0, 0];
+  assert.deepEqual(await letters("a-wing-burns", wing), { best: wing });
+  const circle = [3, 2, 0, 0, 0, 0, 0, 0, 0];
+  assert.deepEqual(await letters("i-circle-it", circle), { best: circle });
+  assert.deepEqual(await letters("a-lamp"), merged);
+}
+
 async function campaignChecks(game) {
   const pilot = player(60), partner = player(61), spectator = player(62);
   const resume = (id) => post(id, { stage: -1 });
@@ -303,10 +346,11 @@ async function main() {
   const restarted = await boot();
   assert.deepEqual((await post(first,{ name: second })).top, last.top);
   await campaignChecks(restarted);
+  await letterChecks();
   now += 60001;
   for (let i = 0; i < 30; i++) await post(first);
   await post(first, {}, 429);
-  console.log("ok: campaign clears, drop-in Worlds, individual scores, top ten, persistence, joins, idle exits and replays");
+  console.log("ok: letter records, campaign clears, drop-in Worlds, individual scores, top ten, persistence, joins, idle exits and replays");
 }
 
 setTimeout(() => { throw new Error("seat test timed out"); }, 30000);

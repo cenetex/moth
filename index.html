@@ -429,18 +429,9 @@
       ];
       const openingLength = STAGES.length, stanzaLength = 10;
       const skies = [[], ["drift"], ["fade"], ["twin", "drift"], ["pulsar"], ["fade", "drift"]];
-      const verses = poem().trim().split(/\n+/);
-      for (const [i, line] of verses.entries()) {
-        const stanza = Math.floor(i / stanzaLength), place = i % stanzaLength;
-        const jungle = stanza < 33 ? stanza % 4 !== 3 : stanza < 66 ? stanza % 3 === 0 : stanza >= 96;
-        const mix = place === 0 ? skies[0] : skies[1 + (stanza + place - 1) % (skies.length - 1)];
-        STAGES.push(signalStage(line, jungle ? "JUNGLE" : "NIGHT SKY", mix));
-      }
-      const anthologyStart = STAGES.length;
-      const legacyWorks = new Map();
+      const anthologyStart = openingLength;
       const morseWords = quote => quote.toUpperCase().replace(/[’']/g, "").replace(/[^A-Z]+/g, " ").trim();
       for (const work of anthology()) {
-        const pages = [];
         for (const [page, [, , quote]] of work.pages.entries()) {
           const i = STAGES.length - anthologyStart;
           const mix = i % 10 ? skies[1 + i % (skies.length - 1)] : skies[0];
@@ -448,10 +439,17 @@
           const id = work.id + ":" + (page + 1);
           const stage = signalStage(morseWords(quote), theme, mix, id, quote.endsWith("?"));
           STAGES.push({ ...stage, id, work, page });
-          pages.push(id);
         }
-        legacyWorks.set(work.id, pages);
       }
+      const versesStart = STAGES.length;
+      const verses = poem().trim().split(/\n+/);
+      for (const [i, line] of verses.entries()) {
+        const stanza = Math.floor(i / stanzaLength), place = i % stanzaLength;
+        const jungle = stanza < 33 ? stanza % 4 !== 3 : stanza < 66 ? stanza % 3 === 0 : stanza >= 96;
+        const mix = place === 0 ? skies[0] : skies[1 + (stanza + place - 1) % (skies.length - 1)];
+        STAGES.push(signalStage(line, jungle ? "JUNGLE" : "NIGHT SKY", mix));
+      }
+      const pageStart = i => STAGES[i].work ? i : i < versesStart ? 0 : i - (i - versesStart) % stanzaLength;
       const stageIds = new Set(STAGES.map(s => s.id));
       let campaignStage = -1;
       const stageAt = i => (WORLD ? PUBLIC_STAGES : STAGES)[i];
@@ -476,10 +474,12 @@
         return pattern.match(/\.|-+/g).map(g => g === "." ? 1 : 2 ** g.length);
       }
       const levelNeeds = level => patternNeeds(levelPattern(level));
+      const worldsKey = "moth.worlds.lamp.v2.";
+      const campaignKey = worldsKey + "cleared";
       const signals = [];
       function signalFor(i) {
         if (signals[i]) return signals[i];
-        const { word, id, question, work, page } = STAGES[i];
+        const { word, id, question } = STAGES[i];
         const words = word.split(" "), letters = [], beats = [];
         for (const part of words) {
           for (const letter of part) {
@@ -502,10 +502,9 @@
           const units = marks.reduce((n, length) => n + length + 1, -1);
           return { letter, needs, marks, units, slots: needs.map(() => "any"), lit: needs.map(() => "") };
         });
-        const key = "moth.worlds.groups." + (id === "moon" ? "night-2" : id) + "." + word;
-        return signals[i] = { rows, words, letters, beats, cells, wrap, question,
-          key: key + ".pairs", legacy: key, bank: 0, index: 0,
-          previous: page === 0 ? "moth.worlds.groups." + work.id + "." + work.legacyWord + ".pairs" : null };
+        const key = worldsKey + "groups." + id + "." + word;
+        return signals[i] = { rows, words, letters, beats, cells, wrap, question, key, id, marks: "", index: 0,
+          pairs: new Set(), best: rows.map(() => 0), global: rows.map(() => 0) };
       }
       const quest = { best: 0, signs: 0, added: 0, done: 0, earned: 0, last: null,
         slots: ["plain"], needs: [1], lit: [""], streak: 0, streakKind: "" };
@@ -613,48 +612,86 @@
         row.streakKind = "";
         return true;
       }
-      // All kinds can start a Worlds group. Only completed groups survive a retry.
+      function mergeLetters(into, ranks) {
+        if (ranks?.length !== into.length) return;
+        for (let i = 0; i < into.length; i++) {
+          const rank = +ranks[i];
+          if (Number.isInteger(rank) && rank > into[i] && rank <= 6) into[i] = rank;
+        }
+      }
+      async function syncLetters(signal, improved = false) {
+        if (!API) return;
+        const wait = (signal.nextSync || 0) - Date.now();
+        if (wait > 0 && signal.index < signal.rows.length) {
+          if (improved && !signal.pending) signal.pending = setTimeout(() => {
+            signal.pending = null;
+            syncLetters(signal, true);
+          }, wait);
+          return;
+        }
+        if (signal.pending) clearTimeout(signal.pending);
+        signal.pending = null;
+        signal.nextSync = Date.now() + 3000;
+        try {
+          const res = await fetch(API + "/letters", {
+            method: "POST", headers: { "content-type": "text/plain" },
+            body: JSON.stringify({ stage: signal.id, best: signal.best }),
+            keepalive: true, signal: AbortSignal.timeout?.(8000),
+          });
+          if (!res.ok) return;
+          mergeLetters(signal.global, (await res.json()).best);
+          redraw = true;
+        } catch (e) {}
+      }
+      // Keep the kind of each completed mark, never half a pair.
       function beginSignal(signal) {
         const { rows, key } = signal;
-        const total = rows.reduce((n, row) => n + row.needs.length, 0);
-        const saved = store(key);
-        if (saved == null && signal.previous) {
-          signal.bank = Math.min(total - 1, savedCount(signal.previous));
-          store(key, signal.bank);
-        } else if (saved == null && store(signal.legacy) != null) {
-          // Old saves counted each run of dashes as one completed group.
-          const groups = rows.flatMap(row => MORSE[row.letter].match(/\.|-+/g)
-            .map(run => run.length).sort((a, b) => a - b));
-          const count = savedCount(signal.legacy, groups.length - 1);
-          if (count) {
-            signal.bank = Math.max(signal.bank, groups.slice(0, count).reduce((n, length) => n + length, 0));
-            store(key, signal.bank);
-          }
-        }
-        signal.bank = Math.max(signal.bank, savedCount(key, total - 1));
-        let left = signal.bank;
+        const marks = store(key);
+        if (marks && marks.length > signal.marks.length && marks.length < signal.beats.length && /^[1-6]+$/.test(marks))
+          signal.marks = marks;
+        mergeLetters(signal.best, store(key + ".best"));
+        signal.pairs.clear();
+        let mark = 0;
         signal.index = 0;
         for (const row of rows) {
-          row.streak = 0;
-          row.streakKind = "";
           row.lit.fill("");
-          while (left && row.lit.includes("")) {
-            row.lit[nextGroup(row, "any")] = "any";
-            left--;
-          }
+          while (mark < signal.marks.length && row.lit.includes(""))
+            row.lit[nextGroup(row, "any")] = KINDS[signal.marks[mark++] - 1][0];
           row.revealed = row.lit.includes("") ? null : -1;
           if (row.revealed != null) signal.index++;
         }
+        if (!reading) syncLetters(signal);
       }
       function recordSignal(n, cr) {
         const signal = signals[w.stage], row = signal.rows[signal.index];
-        if (!row || !hitGroup(row, starKind(n), directHit(n, cr))) return;
+        if (!row) return;
+        const kind = starKind(n), c = n.con, direct = directHit(n, cr);
+        if (c) c.clean = direct && (c.lit === 1 || c.clean);
+        if (!direct) {
+          signal.pairs.delete(kind);
+          return;
+        }
+        if (c && (!c.done || !c.clean)) return;
+        const group = nextGroup(row, kind);
+        if (row.needs[group] === 2 && !signal.pairs.delete(kind)) {
+          signal.pairs.add(kind);
+          return;
+        }
+        row.lit[group] = kind;
+        signal.marks += kindRank[kind];
         if (!row.lit.includes("")) {
           row.revealed = w.runT;
-          signal.index++;
+          const i = signal.index++, rank = Math.max(...row.lit.map(k => kindRank[k]));
+          mergeLetters(signal.best, store(signal.key + ".best"));
+          const improved = rank > signal.best[i];
+          if (improved) {
+            signal.best[i] = rank;
+            store(signal.key + ".best", signal.best.join(""));
+          }
+          syncLetters(signal, improved);
+          if (signal.index === signal.rows.length) signal.marks = "";
         }
-        signal.bank = signal.index === signal.rows.length ? 0 : signal.bank + 1;
-        store(signal.key, String(signal.bank));
+        store(signal.key, signal.marks);
       }
       function recordLight(n, cr) {
         const k = starKind(n);
@@ -757,16 +794,10 @@
         myName = store("moth.name") || "";
       const results = { worlds: !WORLD };
       let inPublicWorld = false, soloCampaign = false, tunnel = null;
-      const campaignKey = "moth.worlds.lamp.v1.cleared";
       function savedLines() {
-        const raw = store(campaignKey);
-        if (raw == null) {
-          const old = savedCount("moth.worlds.cleared", 8);
-          return old === 8 ? ["moth", "moon"] : old >= 2 ? ["moon"] : [];
-        }
         try {
-          const ids = JSON.parse(raw);
-          if (Array.isArray(ids)) return ids.flatMap(id => legacyWorks.get(id) || (stageIds.has(id) ? [id] : []));
+          const ids = JSON.parse(store(campaignKey));
+          if (Array.isArray(ids)) return ids.filter(id => stageIds.has(id));
         } catch (e) {}
         return [];
       }
@@ -807,7 +838,7 @@
         const { start, work } = reading;
         const next = start + (side < 0 ? -1 : work ? 1 : stanzaLength);
         if (!cleared(next)) return;
-        const target = next < anthologyStart ? next - next % stanzaLength : next;
+        const target = pageStart(next);
         return () => selectStage(target, true);
       }
       function selectStage(next, read = false) {
@@ -818,7 +849,7 @@
           reading = { resume: reading?.resume ?? campaignIndex(), start: next, work };
           showPage(original);
         } else if (read && cleared(next)) {
-          const start = next - next % stanzaLength;
+          const start = pageStart(next);
           const lines = [];
           for (let i = start; i < start + stanzaLength; i++) {
             if (cleared(i)) lines.push({ stage: i, line: STAGES[i].word + (STAGES[i].question ? "?" : "") });
@@ -2605,6 +2636,7 @@
         if (!n.seen && n.paid) {
           // Lit again after a restart: it counts for the sign, not for points.
           lightSign(n);
+          if (soloCampaign && !w.gate) recordSignal(n, cr);
           beep(330, 0.1, "sine", 0.08);
         } else if (!n.seen) {
           n.paid = true;
@@ -3819,7 +3851,7 @@
         const limit = Math.max(12, width / u / (onTrail ? 16 : 14));
         if (signal.layout?.width === width && signal.layout.u === u && signal.layout.onTrail === onTrail) return signal.layout.ends;
         let ends = [words.length];
-        if (stage < anthologyStart) {
+        if (!STAGES[stage].work) {
           if (wrap && (cells * 20 + (onTrail ? 0 : 100)) * u > width) ends.unshift(wrap);
         } else if (cells > limit) {
           // Balance whole words once per width. Decoding a letter never moves a line break.
@@ -3841,6 +3873,7 @@
         signal.layout = { width, u, ends, onTrail };
         return ends;
       }
+      const phraseStep = 30;
       function drawPhrase(stage, cx, y, width, u, onTrail = false) {
         const active = signalFor(stage), ends = phraseLines(stage, width, u, onTrail);
         const { words, question } = active;
@@ -3856,7 +3889,7 @@
           let end = j;
           for (let i = from; i < to; i++) end += words[i].length;
           const cells = end - j + (to - from - 1) * 0.72 + (punctuate ? 0.66 : 0);
-          const room = onTrail ? 0 : stage >= anthologyStart ? Math.min(80 * u, width * .25)
+          const room = onTrail ? 0 : STAGES[stage].work ? Math.min(80 * u, width * .25)
             : Math.min(80 * u, Math.max(0, width - cells * 16 * u));
           const cell = Math.min(26 * u, (width - room) / cells);
           let entered = decoded(j - 1);
@@ -3877,7 +3910,7 @@
               if (focus > 0) {
                 const gap = Math.min(23 * u, (cell + room - 6 * u) / questSpan(row));
                 g.globalAlpha = smooth(focus / 0.3);
-                drawQuestStars(row, mid, baseline, gap * focus, -1, live);
+                drawQuestStars(row, mid, baseline, gap * focus, -1, live, active.pairs);
               }
               if (j >= count && focus < 0.28) {
                 const unit = Math.min(3.4 * u, cell / (row.units + 3.5));
@@ -3886,32 +3919,37 @@
                 for (let k = 0; k < row.marks.length; k++) {
                   const length = row.marks[k] * unit;
                   const height = Math.min(length, Math.max(2.4 * u, unit));
-                  const color = live ? (row.lit[k] ? RATI.flare : RATI.mint) : (current ? RATI.ink : "#a6bad3");
+                  const color = live ? (questColors[row.lit[k]] || RATI.mint) : (current ? RATI.ink : "#bfcee5");
                   panel(dx, baseline - height / 2, length, height, height / 2, color);
                   dx += length + unit;
                 }
               }
+              const best = active.best[j], high = active.global[j];
+              const color = best ? KINDS[best - 1][1] : RATI.ink;
               if (reveal > 0) {
                 const size = Math.min(16 * u, cell * 0.81) * (0.45 + 0.55 * eOut(reveal));
                 if (reveal < 1) g.globalAlpha = reveal;
-                g.shadowColor = RATI.flare;
-                g.shadowBlur = (3 + 7 * (1 - reveal)) * u;
-                text(row.letter, mid, baseline + size * 0.36, size, RATI.flareLight, 800);
+                g.shadowColor = color;
+                g.shadowBlur = (2 + 7 * (1 - reveal)) * u;
+                text(row.letter, mid, baseline + size * 0.36, size, color, 800);
                 if (punctuate && j === active.rows.length - 1)
-                  text("?", mid + cell * 0.74, baseline + size * 0.36, size, RATI.flareLight, 800);
+                  text("?", mid + cell * 0.74, baseline + size * 0.36, size, color, 800);
               }
               g.restore();
+              questStar(mid, baseline + 13 * u, Math.min((high ? 4.5 : 3.5) * u, cell * .32),
+                high ? KINDS[high - 1][1] : "#585574", high > 0 && best === high, 1);
             }
             x += cell * 0.72;
           }
         }
         for (let i = 0; i < ends.length; i++)
-          line(i ? ends[i - 1] : 0, ends[i], y + (i - (ends.length - 1) / 2) * 20 * u);
+          line(i ? ends[i - 1] : 0, ends[i], y + (i - (ends.length - 1) / 2) * phraseStep * u);
       }
       function drawJourney(u) {
         const back = journeyBack(u), width = W - 2 * back;
-        const lines = phraseLines(w.stage, width, u).length, y = (lines * 10 + 7) * u;
-        shadeQuest(W / 2, y, W * 0.82, (lines * 10 + 18) * u);
+        const half = (phraseLines(w.stage, width, u).length - 1) * phraseStep / 2;
+        const y = (half + 16) * u;
+        shadeQuest(W / 2, y + 5 * u, W * 0.82, (half + 33) * u);
         g.save();
         g.shadowColor = RATI.void;
         g.shadowBlur = 4 * u;
@@ -4897,7 +4935,7 @@ void main(){
         const matches = landscapes.filter(([name, , , pattern]) =>
           i < openingLength ? name === openingScenes[i] : pattern.test(stage.word));
         if (!matches.length) {
-          const start = i - i % stanzaLength;
+          const start = pageStart(i);
           const verse = stage.work ? stage.work.pages[stage.page][0].join(" ").toUpperCase()
             : STAGES.slice(start, start + stanzaLength).map(s => s.word).join(" ");
           matches.push(...landscapes.filter(([, , , pattern]) => pattern.test(verse)));
@@ -6482,8 +6520,9 @@ void main(){
         g.fillRect(-1, -1, 2, 2);
         g.restore();
       }
+      const kindRank = Object.fromEntries(KINDS.slice(0, 6).map(([kind], i) => [kind, i + 1]));
       const questColors = Object.fromEntries(KINDS);
-      function questStar(x, y, r, color, lit) {
+      function questStar(x, y, r, color, lit, stroke = 1.3) {
         const d = r * 0.36;
         g.save();
         g.lineJoin = "round";
@@ -6497,7 +6536,7 @@ void main(){
         g.lineTo(x - r, y);
         g.lineTo(x - d, y - d);
         g.closePath();
-        g.lineWidth = Math.max(1.3, r * 0.19);
+        g.lineWidth = Math.max(stroke, r * 0.19);
         g.strokeStyle = color;
         g.fillStyle = lit ? color : "#0d0a21";
         g.shadowColor = color;
@@ -6528,15 +6567,20 @@ void main(){
         g.stroke();
         g.restore();
       }
-      function drawQuestStars(row, cx, y, gap, age = -1, live = false) {
+      function drawQuestStars(row, cx, y, gap, age = -1, live = false, pairs) {
         const span = questSpan(row);
-        const active = live && row.streak ? nextGroup(row, row.streakKind) : -1;
+        const pending = live && pairs?.size ? [...pairs] : null;
+        const current = pending ? nextGroup(row, "any") : -1;
+        const active = pending ? (row.needs[current] === 2 ? current : -1)
+          : live && row.streak ? nextGroup(row, row.streakKind) : -1;
+        const streak = pending ? 1 : row.streak;
+        const streakKind = pending ? pending.at(-1) : row.streakKind;
         let x = cx - gap * span / 2, starIdx = 0;
         row.slots.forEach((kind, i) => {
           const need = row.needs[i];
           const lit = !!row.lit[i];
-          const color = questColors[row.lit[i] || (i === active ? row.streakKind : kind)] || RATI.ink;
-          const filled = lit ? need : (i === active ? Math.min(need, row.streak) : 0);
+          const color = questColors[row.lit[i] || (i === active ? streakKind : kind)] || RATI.ink;
+          const filled = lit ? need : (i === active ? Math.min(need, streak) : 0);
           const startX = x + gap * 0.5, step = gap * QUEST_STEP;
           for (let j = 0; j < need - 1; j++) {
             const pulse = RM ? 0 : Math.sin(Math.PI * clamp01((age - (starIdx + j) * 0.045) / 0.32));
@@ -6546,7 +6590,18 @@ void main(){
           for (let j = 0; j < need; j++) {
             const pulse = RM ? 0 : Math.sin(Math.PI * clamp01((age - starIdx++ * 0.045) / 0.32));
             const r = gap * (0.35 + pulse * 0.09);
-            questStar(startX + j * step, y, r, color, j < filled);
+            const mid = startX + j * step;
+            if (i === active && pending?.length > 1 && j === 0) {
+              for (let k = 0; k < pending.length; k++) {
+                g.save();
+                g.beginPath();
+                g.moveTo(mid, y);
+                g.arc(mid, y, r + 2, TAU * k / pending.length, TAU * (k + 1) / pending.length);
+                g.clip();
+                questStar(mid, y, r, questColors[pending[k]], true);
+                g.restore();
+              }
+            } else questStar(mid, y, r, color, j < filled);
           }
           x += (questGroupSpan(need) + QUEST_SEP) * gap;
         });
@@ -6566,7 +6621,7 @@ void main(){
         const held = [];
         if (w.p.charged || w.p.comet) held.push("comet");
         if (w.slow) held.push("slow");
-        const offset = soloCampaign ? (phraseLines(w.stage, W - 2 * journeyBack(u), u).length - 1) * 20 : 0;
+        const offset = soloCampaign ? (phraseLines(w.stage, W - 2 * journeyBack(u), u).length - 1) * phraseStep + 8 : 0;
         if ((WORLD || soloCampaign) && w.p.signMul > 1)
           text("×" + w.p.signMul, cx, ((held.length ? 82 : 48) + offset) * u, 24 * u, "#6fe9ff", 800);
         held.forEach((k, i) =>
@@ -6895,8 +6950,9 @@ void main(){
         }
         const width = W - 32 * u;
         const lineCount = phraseLines(stage, width, u, true).length;
-        const baseline = H * (lineCount > 2 ? .51 : .843);
-        if (lineCount > 2) shadeQuest(cx, baseline, W, (lineCount + 2) * 16 * u);
+        const middle = lineCount > 2 || (lineCount === 2 && H < 600 * u);
+        const baseline = H * (middle ? .51 : .843) - 6 * u;
+        if (middle) shadeQuest(cx, baseline, W, (lineCount + 2) * 16 * u);
         drawPhrase(stage, cx, baseline, width, u, true);
         if (frontier >= openingLength && stage < openingLength)
           text(t(CHAPTER), cx, y - wave - 18 * u, 10 * u, RATI.flare, 700);
@@ -7025,6 +7081,10 @@ void main(){
         last = t;
         scrT += d;
         if (staleTitle()) startDaily();
+        if (API && soloCampaign && !tunnel && !w.gate) {
+          const signal = signals[w.stage];
+          if (Date.now() >= signal.nextSync + 17000) syncLetters(signal);
+        }
         // Between 60 Hz steps the solo sky is unchanged on fast displays.
         // Always paint new input, resizes, menus, camera turns and network frames.
         let paint = redraw || !!WORLD || w.p.state !== "play" || w.freeze > 0;
@@ -7074,7 +7134,7 @@ void main(){
 
       function anthology() {
         return [
-          { id: "swarth", legacyWord: "WHITE VELVET", title: "Moths", author: "Hélène Swarth", lang: "FR", url: "https://fr.wikisource.org/wiki/Octobre_en_fleur/2/016", pages: [
+          { id: "swarth", title: "Moths", author: "Hélène Swarth", lang: "FR", url: "https://fr.wikisource.org/wiki/Octobre_en_fleur/2/016", pages: [
             [["The room is full of moths.", "In they come like sighs", "from the warm evening dying of love."], ["La chambre est pleine de phalènes.", "Ils entrent comme les haleines", "Du tiède soir mourant d’amour,"], "The room is full of moths."],
             [["They flee the grey of twilight,", "mad for the burning gold.", "They wheel and wheel above."], ["Fuyant le gris du crépuscule,", "Tout affolés par l’or qui brûle,", "Ils volent, volent alentour."], "They wheel and wheel above."],
             [["I wave them off in vain.", "My hand falls back, weary,", "and white velvet bodies snow into my palm."], ["Et c’est en vain que je les chasse.", "Sur ma main qui retombe lasse", "Neigent leurs corps de velours blanc."], "I wave them off in vain."],
@@ -7082,23 +7142,23 @@ void main(){
             [["Desire, you whirl like mad", "round cruel Love, who promises joy", "and gives you death."], ["Désir qui follement tournoies", "Autour du prometteur de joies,", "Donnant la mort, l’atroce amour,"], "Desire, you whirl like mad round cruel Love, who promises joy and gives you death."],
             [["You burn and die like a moth.", "The room of my heart is full", "of all my longings burnt by love."], ["Tu meurs, brûlé comme un phalène.", "La chambre de mon cœur est pleine", "De mes désirs brûlés d’amour."], "You burn and die like a moth."],
           ] },
-          { id: "onofri", legacyWord: "I LIFT THE GLASS", title: "The Moth", author: "Arturo Onofri", lang: "IT", url: "https://www.filidaquilone.it/num004vigilante.html", pages: [
+          { id: "onofri", title: "The Moth", author: "Arturo Onofri", lang: "IT", url: "https://www.filidaquilone.it/num004vigilante.html", pages: [
             [["Through the window, open to the fragrant terrace,", "a moth comes fluttering in, shivering with cold.", "Her frail body rings against the oil lamp.", "She beats the glass so hard she seems quite mad."], ["Per la finestra, aperta sull'odorosa terrazza,", "entrata è una falena volubile e freddolosa,", "che tintinnando il fragile suo corpo alla lampa oleosa", "dà di cozzo nel vetro sì forte che sembra pazza."], "Her frail body rings against the oil lamp."],
             [["She rages, barred from burning up her wings", "in that small captive flame. A fierce pity", "seizes me… I lift the glass… and wonder", "if this is how the human soul seeks happiness."], ["Vedendola tanto irata perché non può struggere l'ale", "alla fiammella rinchiusa, una feroce pietà", "di lei mi prende... e il vetro sollevo... pensando se tale", "non sia l'anima umana che cerca felicità."], "A fierce pity seizes me…"],
           ] },
-          { id: "bryusov", legacyWord: "I KNOW MY END", title: "I Am a Moth of Night", author: "Valery Bryusov", lang: "RU", url: "https://ru.wikisource.org/wiki/Я_—_мотылёк_ночной._Послушно_(Брюсов)", pages: [
+          { id: "bryusov", title: "I Am a Moth of Night", author: "Valery Bryusov", lang: "RU", url: "https://ru.wikisource.org/wiki/Я_—_мотылёк_ночной._Послушно_(Брюсов)", pages: [
             [["I am a moth of night. I circle", "obedient above the candle’s glow.", "How coldly the flame shines.", "How tenderly its rays caress me!"], ["Я — мотылёк ночной. Послушно", "Кружусь над яркостью свечи.", "Сияет пламя равнодушно,", "Но так ласкательны лучи."], "I am a moth of night."],
             [["That tenderness can’t fool me.", "I know my end by heart.", "Still my wings beat on and on,", "and gladly I repeat, “So be it!”"], ["Я этой лаской не обманут,", "Я знаю гибель наизусть, —", "Но крылья биться не устанут,", "С усладой повторяю: пусть!"], "I know my end by heart."],
             [["The heat grows harder still to bear,", "each dizzy circle tighter,", "my fate so clear, so certain now—", "yet falling takes my breath away."], ["Вот всё невыносимей жгучесть,", "Тесней и опьяненней круг,", "Так явно неизбежна участь,", "Но в паданьи захвачен дух."], "The heat grows harder still to bear, each dizzy circle tighter, my fate so clear, so certain now— yet falling takes my breath away."],
             [["I long to drink my fill of burning death,", "to taste how sweet the fire can be.", "One more wild flutter of my wings", "and flame will wrap itself round me."], ["Хочу упиться смертью знойной,", "Изведать сладости огня.", "Еще один полет нестройный —", "И пламя обовьет меня."], "I long to drink my fill of burning death, to taste how sweet the fire can be."],
           ] },
-          { id: "costa", legacyWord: "SO QUICKLY", title: "The Moth", author: "J. Vieira Botelho da Costa", lang: "PT", url: "https://pt.wikisource.org/wiki/A_mariposa", pages: [
+          { id: "costa", title: "The Moth", author: "J. Vieira Botelho da Costa", lang: "PT", url: "https://pt.wikisource.org/wiki/A_mariposa", pages: [
             [["Gentle moth, you come so quickly", "seeking the flame that will burn you away.", "Do you fear death? No, poor thing,", "you seem to be longing for your last day."], ["Gentil mariposa que vens tão asinha", "A chamma buscando, que te hade queimar,", "Não temes a morte?... Nào temes, coitada,", "Parece desejas a vida findar."], "No, poor thing, you seem to be longing for your last day."],
             [["Ah, you seek the very light that kills you,", "chasing pleasure blindly, just as we do!", "That deadly gleam that draws you in", "is death’s own gleam. The light will burn you."], ["Ai triste procuras a luz que te mata,", "Qual nós vaes incauta seguindo o prazer!", "O brilho funesto, que sabe altrahir-te,", "E’ brilho de morte, na luz vaes arder...."], "The light will burn you."],
             [["But how to flee it? Who can outrun fate?", "How sweet it is to chase what we desire!", "Fate wills it so. We take delight in evil", "and scorn the good because it does not shine."], ["Mas como fugir-lhe?... Quem foge ao destino?!", "E’ sempre tão grato deleites seguir!...", "O fado assim manda.... o mal sempre agrada,", "E o bem desprezamos, só por não luzir."], "Who can outrun fate?"],
             [["Gentle moth, don’t go so quickly", "seeking the flame that will burn you away.", "Turn from the gleam of that deadly light.", "Don’t wish so soon for your last day."], ["Gentil mariposa, não vás tão asinha", "A chamma buscando que te hade queimar:", "O brilho despreza da luz que te mata,", "Nào queiras a vida tão cêdo findar."], "Turn from the gleam of that deadly light."],
           ] },
-          { id: "sturm", legacyWord: "OLD BOOKS", title: "Moths", author: "Julius Sturm", lang: "DE", url: "https://de.wikisource.org/wiki/Motten", pages: [
+          { id: "sturm", title: "Moths", author: "Julius Sturm", lang: "DE", url: "https://de.wikisource.org/wiki/Motten", pages: [
             [["“What’s old Greyhead doing in there?", "He turns the pages till night wears thin,", "through old books and back again,"], ["»Was nur dadrinnen der Graukopf macht?", "Er blättert bis tief in die späte Nacht", "In alten Büchern hin und her,"], "What’s old Greyhead doing in there?"],
             [["as though there were something hidden within!", "Why, look! He’s out! The coast is clear.", "Today I’ll sniff out his secret here.”"], ["Als ob drin was zu finden wär’.", "Ei sieh! er ist ja nicht zu Haus,", "Heut spür’ ich sein Geheimnis aus.«"], "Today I’ll sniff out his secret here."],
             [["A sparrow chirps and flutters in.", "There lie books both thick and thin.", "He picks the biggest with great care"], ["Ein Spätzlein piept’s und fliegt hinein;", "Da liegen Bücher gross und klein;", "Er wählt das grösste mit Bedacht"], "A sparrow chirps and flutters in."],
@@ -7106,16 +7166,16 @@ void main(){
             [["But wait!” A flash of clever eyes.", "He points his beak straight at the prize.", "“Two moths! And both so big and fat!”"], ["Doch halt!« – Sein kluges Aeuglein blitzt,", "Er hat sein Schnäblein flink gespitzt.", "»Zwei Motten! und wie gross und feist!«"], "He points his beak straight at the prize."],
             [["He snaps them up as quick as that", "and chirps, “Who knew? Who knew?", "Old Greyhead hunts for moths too!”"], ["Begierig hat er sie verspeist", "Und piept: »Wer hätte das gedacht:", "Dass der auch Jagd auf Motten macht.« –"], "Old Greyhead hunts for moths too!"],
           ] },
-          { id: "clotilde", legacyWord: "CLOSE YOUR EYES", title: "The Moth", author: "Francisca Clotilde", lang: "PT", url: "https://anameliamota.blogspot.com/2021/09/francisca-clotilde-sonetos-e-poemas.html", url2: "https://repositorio.ufc.br/bitstream/riufc/56911/7/2021_dis_cpcastro.pdf#page=71", pages: [
+          { id: "clotilde", title: "The Moth", author: "Francisca Clotilde", lang: "PT", url: "https://anameliamota.blogspot.com/2021/09/francisca-clotilde-sonetos-e-poemas.html", url2: "https://repositorio.ufc.br/bitstream/riufc/56911/7/2021_dis_cpcastro.pdf#page=71", pages: [
             [["A heedless moth dances round the light,", "all fluttering wings, bewitched by flame,", "till, scorched and lifeless, she falls", "into the very fire that drew her in."], ["Incauta mariposa em torno à luz", "Viceja pela chama fascinada,", "Até que enfim exânime, crestada", "Cai em meio do fogo que a seduz."], "A heedless moth dances round the light, all fluttering wings, bewitched by flame, till, scorched and lifeless, she falls into the very fire that drew her in."],
             [["The flame that shines out of your eyes", "torments my soul with longing.", "The more I try to flee, the more I burn", "in this rising flood of love."], ["A chama que dos olhos teus transluz", "Tem minha alma em desejos torturada", "E se tento fugir mais abrasada", "Me sinto neste amor que cresce a flux."], "The more I try to flee, the more I burn in this rising flood of love."],
             [["Oh, close your eyes, so dark, so beguiling!", "Don’t burn me in the fever of a passion", "so wild, so ravenous, so strong."], ["Oh! Fecha os negros olhos sedutores!", "Não me queimes nos férvidos ardores", "De uma louca paixão voraz e forte."], "Oh, close your eyes, so dark, so beguiling!"],
             [["I fear my soul, worn out, will fall", "into this gulf of light like the fire moth", "that seeks delight and finds its death."], ["Receio que minha alma caia exausta", "Neste abismo de luz como a pyrausta", "Que buscando o prazer encontra a morte."], "I fear my soul, worn out, will fall into this gulf of light like the fire moth that seeks delight and finds its death."],
           ] },
-          { id: "shiki", legacyWord: "THE MONK", title: "A Moth at the Light", author: "Masaoka Shiki · 1888", lang: "JA", url: "https://www2s.biglobe.ne.jp/~shunsei/shikiku.htm", pages: [
+          { id: "shiki", title: "A Moth at the Light", author: "Masaoka Shiki · 1888", lang: "JA", url: "https://www2s.biglobe.ne.jp/~shunsei/shikiku.htm", pages: [
             [["The sutra breaks off.", "The monk finds enlightenment.", "A moth at the flame."], ["経止めて", "僧のさとりぬ", "火取虫"], "The sutra breaks off."],
           ] },
-          { id: "chen", legacyWord: "WHITE WINGS", title: "Rhapsody on the Lamp Moth", author: "Chen Zhongshi", lang: "ZH", url: "https://zh.wikisource.org/zh/燈蛾賦（以「人皆曰子智」為韻）", pages: [
+          { id: "chen", title: "Rhapsody on the Lamp Moth", author: "Chen Zhongshi", lang: "ZH", url: "https://zh.wikisource.org/zh/燈蛾賦（以「人皆曰子智」為韻）", pages: [
             [["A lamp is fire. Hold it in awe. Stand well away.", "Why does this speck of life draw near, so tame?"], ["燈者火也，尊而不親。", "奚斯蟲之眇質，翻體密而意馴。"], "Why does this speck of life draw near, so tame?"],
             [["It won’t rest till it walks on fire. Can it think ice lies so near?", "A hand draws back from scalding water. The moth longs to clasp the heat."], ["必將蹈火而後止，是以疑冰之與鄰。", "雖異探湯，執熱之情可見；"], "The moth longs to clasp the heat."],
             [["Denied the light, it errs like one who casts a pearl in the dark.", "Geese in flight dodge the tethered arrow. Dragons at rest guard their spirit."], ["不蒙明照，暗投之罪則均。", "是以雁飛無忘於避繳，龍蟄有貴乎存神。"], "Dragons at rest guard their spirit."],
@@ -7134,61 +7194,61 @@ void main(){
             [["The blaze outside tells nothing of the heat within.", "One moment they warm each other at the lamp. The next they forget flesh and bone."], ["炎炎之著，非內熱之所懷。", "既油然相煦於膏火，亦瞥然相忘於形骸。"], "The blaze outside tells nothing of the heat within."],
             [["Now I see the same fate in those who give their bodies to the boiling cauldron."], ["吾所以知捐軀於鼎鑊，與是道而孔皆。"], "Now I see the same fate in those who give their bodies to the boiling cauldron."],
           ] },
-          { id: "attar-1", legacyWord: "BURN ME ANEW", title: "In the Moth’s Voice · 1", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh1", pages: [
+          { id: "attar-1", title: "In the Moth’s Voice · 1", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh1", pages: [
             [["“Candle,” said the moth, “your head’s on fire!", "Burn me anew, each time a different way.", "I can’t see how my story ends,", "but yours is plain to see. Burn a little less.”"], ["پروانه به شمع گفت: ای در سر سوز", "هر لحظه مرا به شیوهٔ دیگر سوز", "گر کارِ مرا هیچ سری پیدا نیست", "پیداست سرِ کارِ تُرا کمتر سوز"], "Burn me anew, each time a different way."],
           ] },
-          { id: "attar-2", legacyWord: "HOW LONG", title: "In the Moth’s Voice · 2", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh2", pages: [
+          { id: "attar-2", title: "In the Moth’s Voice · 2", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh2", pages: [
             [["“Candle,” said the moth, “how long will you blaze?", "Learn from me how sweetly you could burn.", "Each moment a new head rises in the flame.", "Away with you! You only burn from the neck up.”"], ["پروانه به شمع گفت: چند افروزی", "خوش سوزی اگر سوز ز من آموزی", "هر لحظه سری دگر برآری در سوز", "ای شمع برو که سرسری میسوزی"], "Learn from me how sweetly you could burn."],
           ] },
-          { id: "attar-3", legacyWord: "WASH ME", title: "In the Moth’s Voice · 3", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh3", pages: [
+          { id: "attar-3", title: "In the Moth’s Voice · 3", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh3", pages: [
             [["“Candle,” said the moth, “by our first vow,", "when I’m slain for love of you,", "wash me, I beg you, in your tears.”", "“No one washes a martyr,” said the candle."], ["پروانه به شمع گفت: «از روزِ نخست", "چون کشته شوم بر سرت از عهد درست", "زنهار به اشکِ خود بشویی تو مرا»", "شمعش گفتا: «شهید رانتوان شست»"], "“No one washes a martyr,” said the candle."],
           ] },
-          { id: "attar-4", legacyWord: "YOUR FEAST", title: "In the Moth’s Voice · 4", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh4", pages: [
+          { id: "attar-4", title: "In the Moth’s Voice · 4", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh4", pages: [
             [["“Candle,” said the moth, “how sweet your feast!", "Take me for your sacrifice. How sweet your bidding!", "How sweet your promise, sweet your threat!", "You my beloved, I your martyr—how sweet!”"], ["پروانه به شمع گفت: عیدِ تو خوش است", "قربانم کن که من یزیدِ تو خوش است", "هم وعدهٔ تو خوش و وعید تو خوش است", "تو شاهدِ ما و ما شهیدِ تو خوش است"], "Take me for your sacrifice."],
           ] },
-          { id: "attar-5", legacyWord: "AT MY SIDE", title: "In the Moth’s Voice · 5", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh5", pages: [
+          { id: "attar-5", title: "In the Moth’s Voice · 5", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh5", pages: [
             [["“Candle,” said the moth, “will you be my love?”", "“If you’ll die of love for me,” she said.", "“Go to the heart of the fire. Burn clean", "if you want to be here at my side.”"], ["پروانه به شمع گفت: یارم باشی", "گفتا که اگر کشتهٔ زارم باشی", "دَرْ رو به میان آتش و پاک بسوز", "گر میخواهی که در کنارم باشی"], "Go to the heart of the fire."],
           ] },
-          { id: "attar-6", legacyWord: "BEFORE YOU", title: "In the Moth’s Voice · 6", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh6", pages: [
+          { id: "attar-6", title: "In the Moth’s Voice · 6", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh6", pages: [
             [["“Candle,” said the moth, “I weep more blood", "than you, for all the pain you give me.", "Since you’ve no wish to go on living here,", "I died at your feet and went before you.”"], ["پروانه به شمع گفت: من بیش از تو", "خون میگریم به درد بر خویش از تو", "چون تو سر زندگی نداری اینجا", "در پای تو مُردم و شدم پیش از تو"], "Since you’ve no wish to go on living here, I died at your feet and went before you."],
           ] },
-          { id: "attar-7", legacyWord: "INTO THE FIRE", title: "In the Moth’s Voice · 7", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh7", pages: [
+          { id: "attar-7", title: "In the Moth’s Voice · 7", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh7", pages: [
             [["“Candle,” said the moth, “what luck to fall", "in with a headstrong soul like you!", "They say fire falls on what’s already burnt.", "How did your burnt one fall into the fire?”"], ["پروانه به شمع گفت: چون خوش افتاد", "حالی که مرا با چو تو سرکش افتاد", "گویند که در سوخته افتد آتش", "این سوختهٔ تو چون در آتش افتاد"], "They say fire falls on what’s already burnt."],
           ] },
-          { id: "attar-8", legacyWord: "FEAR NO FIRE", title: "In the Moth’s Voice · 8", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh8", pages: [
+          { id: "attar-8", title: "In the Moth’s Voice · 8", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh8", pages: [
             [["“Candle,” said the moth, “I’ve paid the price", "and once again escaped you with my life.”", "“Fear no fire now,” she said.", "“I bore that heart-searing fire on my head.”"], ["پروانه به شمع گفت: کیفر بردیم", "وز دستِ تو جان یک ره دیگر بردیم", "شمعش گفتا: کنون مترس از آتش", "کان آتشِ سینه سوز با سر بردیم"], "I bore that heart-searing fire on my head."],
           ] },
-          { id: "attar-9", legacyWord: "DO NOT WEEP", title: "In the Moth’s Voice · 9", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh9", pages: [
+          { id: "attar-9", title: "In the Moth’s Voice · 9", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh9", pages: [
             [["“Candle,” said the moth, “do not weep.”", "“Then stay close to me,” she said.", "“Fire on my head fell like tears at my feet.", "They behead me, saying, ‘Hold your head high!’”"], ["پروانه به شمع گفت: گرینده مباش", "شمعش گفتا: ز من پراکنده مباش", "کاتش بسرم چو اشک در پای افتاد", "سر میفکنندم که سر افکنده مباش"], "Fire on my head fell like tears at my feet."],
           ] },
-          { id: "attar-10", legacyWord: "UNTIL DAWN", title: "In the Moth’s Voice · 10", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh10", pages: [
+          { id: "attar-10", title: "In the Moth’s Voice · 10", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh10", pages: [
             [["“Candle,” said the moth, “I burn myself away.”", "“You don’t see far,” she said.", "“One flash and you were free of yourself.", "I have to burn from dusk until dawn.”"], ["پروانه به شمع گفت: میسوزم خویش", "شمعش گفتا که نیستی دور اندیش", "یک لحظه تو سوختی و رستی از خویش", "من شب تا روز سوختن دارم پیش"], "One flash and you were free of yourself."],
           ] },
-          { id: "attar-11", legacyWord: "WORSHIP", title: "In the Moth’s Voice · 11", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh11", pages: [
+          { id: "attar-11", title: "In the Moth’s Voice · 11", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh11", pages: [
             [["“Candle,” said the moth, “how bitterly I burn!”", "“Then let burning be your trade,” she said.", "“You burn because you worship fire.", "Renounce the fire. Give up your unbelief.”"], ["پروانه به شمع گفت: میسوزم زار", "شمعش گفتا که سوختن بادت کار", "زان میسوزی که میپرستی آتش", "آتش مپرست و کافری دست بدار"], "Renounce the fire."],
           ] },
-          { id: "attar-12", legacyWord: "ALL NIGHT", title: "In the Moth’s Voice · 12", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh12", pages: [
+          { id: "attar-12", title: "In the Moth’s Voice · 12", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh12", pages: [
             [["“Candle,” said the moth, “how long must I burn?”", "“Let me teach you how to burn,” she said.", "“In one breath you burn your wings. All night", "I burn and weep and shine.”"], ["پروانه به شمع گفت: چندی سوزم", "شمعش گفتا: سوختنت آموزم", "تو پر سوزی به یکدم و من همه شب", "میسوزم و میگریم و میافروزم"], "All night I burn and weep and shine."],
           ] },
-          { id: "attar-13", legacyWord: "ANOTHER CANDLE", title: "In the Moth’s Voice · 13", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh13", pages: [
+          { id: "attar-13", title: "In the Moth’s Voice · 13", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh13", pages: [
             [["“Candle,” said the moth, “spare me one glance!”", "“How little you know of me,” she said.", "“All night I’m a moth to another candle.", "You burn for me. I burn for another.”"], ["پروانه به شمع گفت: آخر نظری", "شمعش گفتا: ز من نداری خبری", "پروانهٔ شمعی دگرم من همه شب", "تو میسوزی از من و من از دگری"], "All night I’m a moth to another candle."],
           ] },
-          { id: "attar-14", legacyWord: "DAY WILL COME", title: "In the Moth’s Voice · 14", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh14", pages: [
+          { id: "attar-14", title: "In the Moth’s Voice · 14", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh14", pages: [
             [["“Candle,” said the moth, “burn me less.”", "“Don’t teach me how to burn,” she said.", "“All night I burn to be free at last.", "Day will come, and with it my last day.”"], ["پروانه به شمع گفت: کم سوز مرا", "شمعش گفتا: شیوه میاموز مرا", "شب میسوزم تا برهم روز آخر", "چون روز آید خود برسد روز مرا"], "“Don’t teach me how to burn,” she said."],
           ] },
-          { id: "attar-15", legacyWord: "MY LIFE", title: "In the Moth’s Voice · 15", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh15", pages: [
+          { id: "attar-15", title: "In the Moth’s Voice · 15", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh15", pages: [
             [["“Candle,” said the moth, “you see how close", "I stay to you, yet you take my head.", "My life is no plaything. Even so,", "who stakes a life on loving you as I do?”"], ["پروانه به شمع گفت: دمسازی من", "میبینی و میکنی سراندازی من", "با این همه گرچه نیست با جان بازی", "در عشق تو کس نیست به جانبازی من"], "My life is no plaything."],
           ] },
-          { id: "attar-16", legacyWord: "ONE BREATH", title: "In the Moth’s Voice · 16", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh16", pages: [
+          { id: "attar-16", title: "In the Moth’s Voice · 16", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh16", pages: [
             [["“Candle,” said the moth, “how much more grief", "if no fire lay ahead for you and me!", "You never spared one breath to think of me.", "If only you’d spared one for yourself!”"], ["پروانه به شمع گفت: غم بیشستی", "گر سوز من و تو را نه در پیشستی", "هرچند سرِ منت نبودست دمی", "ای کاش که یک دمت سرِ خویشستی"], "You never spared one breath to think of me."],
           ] },
-          { id: "attar-17", legacyWord: "DANCING", title: "In the Moth’s Voice · 17", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh17", pages: [
+          { id: "attar-17", title: "In the Moth’s Voice · 17", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh17", pages: [
             [["The moth found a candle that opened his heart.", "Love bound him fast and loosed his every knot.", "Dancing round the crown of her flame,", "he showered his life on her and fell at her feet."], ["پروانه که شمع دلگشایش افتاد", "دلبستگی گره گشایش افتاد", "گردِ سرِ شمع پایکوبان میگشت", "جان بر سرش افشاند و به پایش افتاد"], "Love bound him fast and loosed his every knot."],
           ] },
-          { id: "attar-18", legacyWord: "ALL OF YOU", title: "In the Moth’s Voice · 18", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh18", pages: [
+          { id: "attar-18", title: "In the Moth’s Voice · 18", author: "Farīd al-Dīn ʿAṭṭār", lang: "FA", url: "https://ganjoor.net/attar/mokhtarname/bb49/sh18", pages: [
             [["When the candle of beauty showed herself,", "the moth swooped down, wild with longing.", "“What is it?” she asked. He said, “I’ve come", "to be all of you, and I dare not be.”"], ["چون شمعِ جمال خود به پروانه نمود", "پروانه ز شوقِ او فرود آمد زود", "شمعش گفتا: چه بود گفت: آمدهام", "تا جمله تو باشم و نمییارم بود"], "He said, “I’ve come to be all of you, and I dare not be."],
           ] },
-          { id: "ahli-1", legacyWord: "THE GUIDING FLAME", title: "The Candle and the Moth · 1", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh1", section: "Candle and Moth", originalTitle: "شمع و پروانه", pages: [
+          { id: "ahli-1", title: "The Candle and the Moth · 1", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh1", section: "Candle and Moth", originalTitle: "شمع و پروانه", pages: [
             [["In the name of him whose grace", "gives the moth leave to seek the guiding flame.", "As wax feeds the wick of a candle,", "he feeds the vein of life from flesh."], ["بنام آنکه ما را از عنایت", "دهد پروانه شمع هدایت", "رگ جان را دهد چون شمع روشن", "غذای زندگی از پهلوی تن"], "As wax feeds the wick of a candle, he feeds the vein of life from flesh."],
             [["He leads the fortunate along the road,", "a lamp for those whose hearts are clear.", "From his light came fire in the blessed valley,", "fire to light the lamp of Moses."], ["دلیل و رهنمای مقبلان است", "چراغ خاطر روشن دلان است", "ز نورش آتش وادی ایمن", "چراغ کار موسی ساخت روشن"], "From his light came fire in the blessed valley, fire to light the lamp of Moses."],
             [["His light shines through each mote of dust.", "The words bear witness, “God is light.”", "The spark that leaps from flint and steel", "shows his light in everything."], ["بهر یکذره نورش در ظهورست", "دلیل این سخن الله نورست", "ز سنگ و آهن آن آتش که برخاست", "بود روشن که نور او در اشیاست"], "His light shines through each mote of dust."],
@@ -7202,7 +7262,7 @@ void main(){
             [["Those his light caresses can, like Jesus,", "breathe a dead lamp back to life.", "Once the moth has seen his candle,", "how can it rest till it burns?"], ["چو عیسی هر کرا نورش نوازد", "چراغ مرده در دم زنده سازد", "چو نور شمع او پروانه بیند", "در آتش تا نسوزد کی نشنید"], "Once the moth has seen his candle, how can it rest till it burns?"],
             [["His light runs on beyond all measure,", "overflows the lantern of our fancy.", "Were every vein in me a tongue,", "each would burn like a wick in his praise."], ["فروغ نور او از حد برون است", "ز فانوس خیال ما فزون است", "اگر گردد زبان رگهای جانم", "چو شمع از وصف او سوزد زبانم"], "His light runs on beyond all measure, overflows the lantern of our fancy."],
           ] },
-          { id: "ahli-2", legacyWord: "LIGHT MY HEART", title: "The Candle and the Moth · 2", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh2", section: "A prayer", originalTitle: "در مناجات", pages: [
+          { id: "ahli-2", title: "The Candle and the Moth · 2", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh2", section: "A prayer", originalTitle: "در مناجات", pages: [
             [["Lord, by the leave your bounty grants,", "will you light in me the candle of desire?", "By grace show me the road to truth.", "By grace give me a lamp to light it."], ["بود یارب که از پروانه جود", "برافروزی دلم را شمع مقصود", "ز توفیقم نمایی راه تحقیق", "چراغی بخشیم از نور توفیق"], "By grace give me a lamp to light it."],
             [["Make my heart a moth that burns its life away.", "Make its candle turn my night to day.", "My heart’s lamp died in the body’s dark.", "Strike it alight again with love’s lightning."], ["دلم پروانه جانسوز سازی", "به شمع دل شب من روز سازی", "چراغ دل که مرد از ظلمت تن", "ز برق عشق بازش ساز روشن"], "My heart’s lamp died in the body’s dark."],
             [["Give me a candle’s warmth in burning.", "Let me burn and so give light.", "Let one hot brand in my aching heart", "kindle a lamp inside its lantern."], ["چو شمعم گرمیی از سوختن ده", "مرا از سوختن افروختن ده", "دل پرسوز من از سوز داغی", "برافروزان چو فانوس چراغی"], "Let me burn and so give light."],
@@ -7212,12 +7272,12 @@ void main(){
             [["Give me, like Hafez, the crown of inspiration,", "and like Jami, the music of kings.", "Let the reed of my pen spill sugar.", "Give it a candle’s tongue to kindle fire,"], ["چو حافظ شاهی الهامیم بخش", "نوای خسروی چون جامیم بخش", "نی کلک مرا گردان شکرریز", "چو شمعش ده زبان آتش انگیز"], "Let the reed of my pen spill sugar."],
             [["so when it tells of Candle and Moth,", "tears will run like wax down every cheek."], ["که چون از شمع و از پروانه گوید", "رخ مردم چو شمع از گریه شوید"], "tears will run like wax down every cheek."],
           ] },
-          { id: "ahli-3", legacyWord: "YOUR CROWN", title: "The Candle and the Moth · 3", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh3", section: "Another prayer", originalTitle: "مناجات ایضا", pages: [
+          { id: "ahli-3", title: "The Candle and the Moth · 3", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh3", section: "Another prayer", originalTitle: "مناجات ایضا", pages: [
             [["My God, by the fullness of your kingship,", "by your glorious throne and heavenly crown,", "by the word you sent to the prophets,", "by the inspiration you gave the saints,"], ["الهی از کمال پادشاهی", "بتخت عزت و تاج الهی", "به وحیی کز تو آمد انبیا را", "به الهامی که دادی اولیا را"], "My God, by the fullness of your kingship"],
             [["by the fire of lovers pure of eye,", "by the first rose blooming on a cheek,", "by the sighs of those who’ve lost a child,", "by the tears of a child far from home,"], ["بسوز عاشقان پاک دیده", "بحسن گلرخان نو رسیده", "بآه مردم گمگشته فرزند", "باشک طفل دور از خویش و پیوند"], "by the first rose blooming on a cheek"],
             [["by the tears in sorrowing Jacob’s eyes,", "by the fire in innocent Job’s breast,", "for the light of the Chosen One, forgive Ahli.", "Give him leave to enter everlasting light."], ["بآب دیده یعقوب مظلوم", "بسوز سینه ایوب معصوم", "که اهلی را بنور مصطفا بخش", "بدو پروانه نور بقا بخش"], "Give him leave to enter everlasting light."],
           ] },
-          { id: "ahli-4", legacyWord: "LAMP OF THE FEAST", title: "The Candle and the Moth · 4", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh4", section: "In praise of the Noble Prophet", originalTitle: "در نعت پیمبر اکرم", pages: [
+          { id: "ahli-4", title: "The Candle and the Moth · 4", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh4", section: "In praise of the Noble Prophet", originalTitle: "در نعت پیمبر اکرم", pages: [
             [["Muhammad, candle among those who see,", "lamp at the feast of creation!", "A book of kindness, a book of grace,", "its whole sum in the seal of prophecy!"], ["محمد شمع جمع اهل بینش", "چراغ بزمگاه آفرینش", "زهی مجموعه خلق و مروت", "ک فهرستش بود مهر نبوت"], "Muhammad, candle among those who see, lamp at the feast of creation!"],
             [["At his coming the arch of Khosrow cracked.", "In his light the Magians’ fire died down.", "The sun’s equal, he cast no shadow.", "What shadow does a candle flame cast?"], ["شکسته طاق کسری از ظهورش", "نشسته آتش گبران ز نورش", "نبودش سایه آن خورشید پایه", "که بود او شمع و شمعش نیست سایه"], "What shadow does a candle flame cast?"],
             [["The angels bowed to Adam, seeing", "his light burn like a candle on Adam’s brow.", "On Ascension night he rose like a candle.", "Buraq flashed like lightning across the sky."], ["از آن آدم ملک را گشت مسجود", "که نور او چو شمعش بر جبین بود", "شب معراج شمع قد برافراخت", "براقش همچو برقی بر فلک تاخت"], "Buraq flashed like lightning across the sky."],
@@ -7229,7 +7289,7 @@ void main(){
             [["Your light shone at the dawn of time.", "Be yourself the Mahdi at its close.", "Ride abreast of the champion of faith.", "Let his Zulfiqar shower sparks like a candle."], ["چو داد اول زمان نور تو پرتو", "تو خود هم مهدی آخر زمان شو", "سوار عرصه دین همگنان کن", "چو شمعش ذوالفقار آتشفشان کن"], "Your light shone at the dawn of time."],
             [["Let the bloodied sword of faith’s king flash", "and drive the dark of unbelief from the road."], ["عدم کن ظلمت کفر از ره دین", "به برق تیغ خونریز شه دین"], "Let the bloodied sword of faith’s king flash and drive the dark of unbelief from the road."],
           ] },
-          { id: "ahli-5", legacyWord: "LIGHT OF OUR EYES", title: "The Candle and the Moth · 5", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh5", section: "In praise of the Commander of the Faithful", originalTitle: "نعت امیرالمؤمنین", pages: [
+          { id: "ahli-5", title: "The Candle and the Moth · 5", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh5", section: "In praise of the Commander of the Faithful", originalTitle: "نعت امیرالمؤمنین", pages: [
             [["Commander of the Faithful, candle of guidance,", "light of our eyes, king of saints!", "All night heaven keeps a servant’s watch,", "tending the lamp that hangs above his tomb."], ["امیر المؤمنین شمع هدایت", "چراغ دیده ها شاه ولایت", "فلک یک خادم شب زنده دارش", "چراغ افروز قندیل مزارش"], "All night heaven keeps a servant’s watch, tending the lamp that hangs above his tomb."],
             [["On the Night of Power it lights twin candles,", "sun and full moon at his head and feet.", "When his Zulfiqar ran hot with blood,", "out shot its tongue, a blade of flame."], ["دو شمع افروزد از مهر و مه بدر", "به بالین و به پایینش شب قدر", "چو گشتی ذوالفقارش گرم و خونریز", "کشیدی خود زبان چون آتش تیز"], "When his Zulfiqar ran hot with blood, out shot its tongue, a blade of flame."],
             [["God gave his sword two points", "to blind both eyes of his foe.", "Keen as a serpent’s tongue,", "his blade forked at the tip."], ["دو سر زان تیغش ایزد آفریده", "که خصمش کور گردد هر دو دیده", "به تیزی چون زبان مار بودی", "دو سر زان تیغ تیزش می نمودی"], "Keen as a serpent’s tongue, his blade forked at the tip."],
@@ -7239,7 +7299,7 @@ void main(){
             [["What joy if your flame, bright as the sun,", "grants a moth the sight of you forever!", "I wear your servant’s brand upon my brow.", "See how green my fortune grows."], ["خوش ان کز شمع وصلت همچو خورشید", "رسد پروانه دیدار جاوید", "مرا داغ غلامی بر جبین است", "نشان بخت سبز من همین است"], "See how green my fortune grows."],
             [["By candlelight in mercy’s court,", "may your kindness grant me a writ of pardon."], ["بود کز شمع دیوانخانه عفو", "دهد لطف توام پروانه عفو"], "By candlelight in mercy’s court, may your kindness grant me a writ of pardon."],
           ] },
-          { id: "ahli-6", legacyWord: "I WORE FIRE", title: "The Candle and the Moth · 6", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh6", section: "Why I wrote this book", originalTitle: "سبب نظم کتاب", pages: [
+          { id: "ahli-6", title: "The Candle and the Moth · 6", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh6", section: "Why I wrote this book", originalTitle: "سبب نظم کتاب", pages: [
             [["One night I burned alone.", "Like a lantern I wore fire beneath my shirt.", "A night as bright as a lucky man’s morning,", "each star a lamp as bright as the moon."], ["مرا سوزی شبی با خویشتن بود", "چو فانوس آتشم در پیرهن بود", "شبی روشن چو صبح نیک روزان", "کواکب چون چراغ مه فروزان"], "Like a lantern I wore fire beneath my shirt."],
             [["How thick the stars had bloomed in heaven,", "jasmine opening in the night!", "How bright the night! How proud the moon", "astride the black steed of the sky!"], ["فلک را بس گل از کوکب شکفته", "همه چون یاسمین در شب شکفته", "شبی بس روشن و مه همچو شب باز", "به شبدیز فلک در جلوه ناز"], "How proud the moon astride the black steed of the sky!"],
             [["The gates of light stood open so wide", "even the bird of dawn doubted the hour.", "The night shone like a sweetheart’s face.", "I burned like a candle, branded by a rose."], ["در نور آنچنان در شب گشاده", "که مرغ صبحدم در شک فتاده", "شبی زین سان چو روی دلفروزان", "من از داغ گلی چون شمع سوزان"], "I burned like a candle, branded by a rose."],
@@ -7253,7 +7313,7 @@ void main(){
             [["to fashion a lantern that would stir dreams", "and hang it high as a gift.", "Perhaps that golden gift would win me leave", "to kiss a king’s threshold just this once,"], ["که فانوس خیال انگیز سازم", "برسم تحفه دست آویز سازم", "مگر زرین تحفه ره یابم که باری", "ببوسم آستان شهریاری"], "to fashion a lantern that would stir dreams"],
             [["the king of kings whose lamp of sovereignty", "the grace of God had lit."], ["شهنشاهی که از لطف الهی", "شدش روشن چراغ پادشاهی"], "the king of kings whose lamp of sovereignty the grace of God had lit."],
           ] },
-          { id: "ahli-7", legacyWord: "RADIANT SUN", title: "The Candle and the Moth · 7", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh7", section: "In praise of Sultan Yaqub", originalTitle: "مدح سلطان یعقوب", pages: [
+          { id: "ahli-7", title: "The Candle and the Moth · 7", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh7", section: "In praise of Sultan Yaqub", originalTitle: "مدح سلطان یعقوب", pages: [
             [["Hail, radiant sun of the grace of God,", "Solomon of our age, Sultan Yaqub!", "God’s light has given him eyes to see.", "He rules the white and black alike."], ["زهی لطف خدا خورشید تابان", "سلیمان زمان یعقوب سلطان", "چو صاحب دیده از نور الهی است", "خداوند سفیدی و سیاهی است"], "God’s light has given him eyes to see."],
             [["When the candle of kingship came to him,", "the Huma bird flew mothlike round his head.", "What a candle, so blessed by grace", "the very star of fortune is its moth!"], ["چو شمع پادشاهی در خورش گشت", "هما پروانه وش گرد سرش گشت", "عجب شمعی که از عین عنایت", "بود پروانه اش نجم سعادت"], "When the candle of kingship came to him, the Huma bird flew mothlike round his head."],
             [["Whoever fell like a moth at his feet", "rose like a candle crowned with gold.", "Gold crowns he set on every head,", "one candle lighting a hundred more."], ["بپایش هر که چون پروانه افتاد", "به سر تاج زرش چون شمع بنهاد", "نهاد او تاج زرین بر سر جمع", "چو آن شمعی کز او افروخت صد شمع"], "Gold crowns he set on every head, one candle lighting a hundred more."],
@@ -7270,7 +7330,7 @@ void main(){
             [["Lord, may the great men of his court", "rest long beneath that shade,", "above all the one whose candle", "lit this flame of fortune on my road."], ["بزرگانی که از آن آستانند", "بسی در سایه اش یارب بمانند", "بتخصیص آنکه او از شمع روشن", "نهاد این شمع دولت در ره من"], "Lord, may the great men of his court rest long beneath that shade, above all the one whose candle lit this flame of fortune on my road."],
             [["It was he who led me down this road,", "he who gave me Khizr’s deathless life."], ["مرا او رهبر این راه گردید", "بمن او این حیات خضر بخشید"], "It was he who led me down this road, he who gave me Khizr’s deathless life."],
           ] },
-          { id: "ahli-8", legacyWord: "HIGH AS HEAVEN", title: "The Candle and the Moth · 8", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh8", section: "In praise of the great emir Shah Qoli Beg", originalTitle: "مدح امیر اعظم شاه قلی بیگ", pages: [
+          { id: "ahli-8", title: "The Candle and the Moth · 8", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh8", section: "In praise of the great emir Shah Qoli Beg", originalTitle: "مدح امیر اعظم شاه قلی بیگ", pages: [
             [["High as heaven in rank and honor,", "a king in bearing, the king’s servant at heart.", "He lends a hand to good and bad alike,", "Qoli Beg, light of the world’s eyes."], ["فلک قدری که هست از عزت و جاه", "بصورت شه بمعنی چاکر شاه", "برحمت دستگیر هر بد و نیک", "چراغ دیده عالم قلی بیگ"], "He lends a hand to good and bad alike, Qoli Beg, light of the world’s eyes."],
             [["His mind shines brighter than the sun.", "He lends his luster to the name of emir.", "So well he rules the realm", "that God is pleased, the people glad."], ["ز خورشید فزون روشن ضمیری", "بلند از قدر او نام امیری", "چنان ضبط امور ملک فرمود", "که هم حق راضی و هم خلق خشنود"], "His mind shines brighter than the sun."],
             [["Each plan he draws as with a compass,", "its point set fast in justice.", "The night thief’s hand falls short.", "His candle lights the caravan."], ["همه پرگاروش آن رای گیرد", "که حق در مرکز خود جای گیرد", "از آن کوتاه دست شبروان است", "که شمع او چراغ کاروان است"], "His candle lights the caravan."],
@@ -7279,7 +7339,7 @@ void main(){
             [["If he has an enemy among us,", "may a wick run through him head to foot!", "Lord, while the candle of the sun", "keeps the moon’s lamp burning bright,"], ["گرش باشد کسی دشمن درین جمع", "ز سر تا پا برآرد رشته چون شمع", "الهی تا ز نور شمع خورشید", "بود روشن چراغ ماه جاوید"], "If he has an enemy among us, may a wick run through him head to foot!"],
             [["to cheer his friends and blind his foes,", "may the king’s favor keep his flame alive!"], ["بکام دوستان کوری بدخواه", "چراغش زنده باد از دولت شاه"], "may the king’s favor keep his flame alive!"],
           ] },
-          { id: "ahli-9", legacyWord: "LOST IN A VISION", title: "The Candle and the Moth · 9", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh9", section: "The nature of love", originalTitle: "صفت عشق", pages: [
+          { id: "ahli-9", title: "The Candle and the Moth · 9", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh9", section: "The nature of love", originalTitle: "صفت عشق", pages: [
             [["Happy the lover lost in a vision,", "his heart a moth at beauty’s candle.", "Night after night he flies into the flame,", "a moth keeping a candle’s vigil."], ["خوش آن عاشق که سرگرم خیال است", "دلش پروانه شمع جمال است", "در آتش هر شبی پروانه وار است", "چو شمع از سوز دل شب زنده دار است"], "Happy the lover lost in a vision, his heart a moth at beauty’s candle."],
             [["Grief tears his heart like a moth’s wing.", "Like a candle he washes his hem with tears.", "Whose heart can glow like a lantern?", "Only one branded deep within the breast."], ["دلش پروانه وش از غم بود ریش", "چو شمع از گریه شوید دامن خویش", "چو فانوسش کسی دل برفروزد", "که از داغ درونش سینه سوزد"], "Grief tears his heart like a moth’s wing."],
             [["Away with the body that knows no fire!", "What good is a candle without light?", "A man whose heart won’t burn like a candle", "will never know the glow of life."], ["مبادا آن تن که هست از سوز دل دور", "چکار آید کسی را شمع بی نور", "چو شمع آن کس که سوز دل ندارد", "فروغ زندگی حاصل ندارد"], "What good is a candle without light?"],
@@ -7289,7 +7349,7 @@ void main(){
             [["A candle is a dragon with a fiery fang.", "One hot breath draws the moth close.", "The lamp of fortune shone for the lover", "who burned like a moth for his candle."], ["بود شمع اژدهای آتشین نیش", "دم گرمش کشد پروانه را پیش", "چراغ دولت آن عاشق برافروخت", "که بهر شمع خود پروانه وش سوخت"], "A candle is a dragon with a fiery fang."],
             [["Come, lover of the flame that lights the heart,", "learn the ways of love from Moth."], ["بیا ای‌عاشق شمع دل افروز", "طریق عشق از پروانه آموز"], "Come, lover of the flame that lights the heart, learn the ways of love from Moth."],
           ] },
-          { id: "ahli-10", legacyWord: "I REMEMBER A TALE", title: "The Candle and the Moth · 10", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh10", section: "The tale of Candle and Moth begins", originalTitle: "آغاز داستان شمع و پروانه", pages: [
+          { id: "ahli-10", title: "The Candle and the Moth · 10", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh10", section: "The tale of Candle and Moth begins", originalTitle: "آغاز داستان شمع و پروانه", pages: [
             [["I remember a tale a wise man told,", "far sweeter than Shirin and Farhad,", "more warmth for the heart, more fire for the soul", "than Layla’s beauty and Majnun’s love."], ["حدیثی دارم از روشندلی یاد", "بسی شیرین تر از شیرین و فرهاد", "بدل افروزی و جانسوزی افزون", "ز حسن لیلی و از عشق مجنون"], "I remember a tale a wise man told, far sweeter than Shirin and Farhad, more warmth for the heart, more fire for the soul than Layla’s beauty and Majnun’s love."],
             [["What beauty, what love! The truth of it", "lights a candle for travelers on the Path!", "The lover burns in rapture", "and the beloved melts as he melts."], ["عجب حسنی و عشقی کز حقیقت", "بود شمع ره اهل طریقت", "نه تنها عاشقش در سوز و ساز است", "که دلبر همچو عاشق در گداز است"], "The lover burns in rapture and the beloved melts as he melts."],
             [["Heart, hear the secret I unfold.", "Let me show you truth inside a fable.", "Come, hear of love that burns the soul.", "Light the lamp of your heart at this fire."], ["دلا، رازی که بازت می نمایم", "حقیقت در مجازت می نمایم", "بیا بشنو حدیث عشق جانسوز", "چراغ دل ازین آتش برافروز"], "Light the lamp of your heart at this fire."],
@@ -7303,7 +7363,7 @@ void main(){
             [["Night shook loose her musky hair.", "Wild rose petals vanished in the violets.", "Had night’s musk deer opened its pouch?", "Musk blew like powder on the wind."], ["پریشان کرد شب گیسوی مشکین", "نهان شد در بنفشه برگ نسرین", "تو گفتی آهوی شب نافه بگشاد", "همی شد گرد مشک سوده بر باد"], "Night shook loose her musky hair."],
             [["At nightfall they spread the feast anew", "and gave Candle leave to join the company."], ["چو شب شد طرح عیش از نو نهادند", "به مجلس شمع را پروانه دادند"], "At nightfall they spread the feast anew and gave Candle leave to join the company."],
           ] },
-          { id: "ahli-11", legacyWord: "A HEART TO LIGHT IT", title: "The Candle and the Moth · 11", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh11", section: "Candle comes to the feast", originalTitle: "آمدن شمع بمجلس", pages: [
+          { id: "ahli-11", title: "The Candle and the Moth · 11", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh11", section: "Candle comes to the feast", originalTitle: "آمدن شمع بمجلس", pages: [
             [["Happy the heart that lights a gathering,", "happy the feast with a heart to light it!", "Happy the day that closes with a friend,", "happy the night a candle comes in at your door!"], ["خوش آن دل کش بود محفل فروزی", "خوش آن محفل که دارد دلفروزی", "خوش آن روزی که با یاری سرآید", "خوش آن شب کز درت شمعی در آید"], "Happy the day that closes with a friend, happy the night a candle comes in at your door!"],
             [["In came Candle, her face alight.", "You’d swear the sun had drawn its sword.", "Wearing a crown like a king,", "she made her way to a throne of gold."], ["درآمد شمع با روی درخشان", "تو گویی تیغ زد خورشید رخشان", "نهاده همچو شاهان تاج بر سر", "روان شد تا فراز کرسی زر"], "In came Candle, her face alight."],
             [["Her servant set the throne upon the carpet.", "She stepped up like a pillar of heaven.", "Candle was the name she went by.", "In truth she ruled the kingdom of the night."], ["چو کرسی خادمش بر فرش بنهاد", "به کرسی پا چو ساق عرش بنهاد", "به صورت گرچه شمعش نام بودی", "بمعنی شاه ملک شام بودی"], "In truth she ruled the kingdom of the night."],
@@ -7313,7 +7373,7 @@ void main(){
             [["Fire flushed her cheeks the pink of roses.", "Sweat ran down her face into her skirts.", "So fine her skin, through ten thin shifts", "you could trace the vein of life."], ["رخش گلگون ز تاب نار خوردن", "عرق رفته ز رویش تا به دامن", "نمودی زیر ده پیراهن او", "رگ جان از لطافت در تن او"], "Fire flushed her cheeks the pink of roses."],
             [["Sweet as sugarcane, she won each heart.", "What sweetness, to set those hearts on fire!", "As that graceful cypress passed,", "a world of eyes turned to follow her."], ["قدش چون نیشکر شیرین و دلجو", "عجب شیرینی دلسوز با او", "باین خوش منظری سرو روانی", "بدو نظارگی چشم جهانی"], "Sweet as sugarcane, she won each heart."],
           ] },
-          { id: "ahli-12", legacyWord: "GOOD OMEN", title: "The Candle and the Moth · 12", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh12", section: "Moth sees Candle and falls in love", originalTitle: "دیدن پروانه شمع را و عاشق شدن بر او", pages: [
+          { id: "ahli-12", title: "The Candle and the Moth · 12", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh12", section: "Moth sees Candle and falls in love", originalTitle: "دیدن پروانه شمع را و عاشق شدن بر او", pages: [
             [["Happy the man with luck upon his brow,", "good omens in his face, good fortune at his side!", "With happiness for a friend, how easily", "he finds the treasure of his heart’s desire!"], ["زهی فرخنده فرخ جبینی", "همایون طلعتی دولت قرینی", "سعادت یاوری کز بخت مسعود", "نبرده رنج یابد گنج مقصود"], "Happy the man with luck upon his brow, good omens in his face, good fortune at his side!"],
             [["He lifts his head from his collar in the dark", "and God holds out a lamp from the unseen.", "When Candle lit the whole rose garden,", "a moth far off caught sight of fire."], ["به تاریکی چو بردارد سر از جیب", "چراغی ایزدش بنماید از غیب", "چو شمع افروخت صحن گلشن از نور", "یکی پروانه دید آن آتش از دور"], "When Candle lit the whole rose garden, a moth far off caught sight of fire."],
             [["A moth? A drunkard mad as Majnun,", "mad enough to worship fire!", "To the eye a pauper who risked his all,", "at heart a lover whose warmth could melt a soul."], ["مگو پروانه زین مجنون مستی", "عجب دیوانه آتش پرستی", "بصورت بینوایی پاکبازی", "بمعنی گرم مهری جانگدازی"], "A drunkard mad as Majnun, mad enough to worship fire!"],
@@ -7327,7 +7387,7 @@ void main(){
             [["Desire drew the thread of his life taut.", "Candle dragged him by the hair to the flame.", "He drew near and saw the beauty of Chigil,", "felt longing flare in heart and soul."], ["ز شوقش رشته جان در کشاکش", "کشیدی موکشان شمعش بر آتش", "چو آمد پیش و آن شمع چگل دید", "ز شوقش آتشی در جان و دل دید"], "Candle dragged him by the hair to the flame."],
             [["Her flame had set him so aglow", "a single step would see him burn."], ["چنان زان شعله در افروختن بود", "که از وی یکقدم تا سوختن بود"], "Her flame had set him so aglow a single step would see him burn."],
           ] },
-          { id: "ahli-13", legacyWord: "BOTH WORLDS", title: "The Candle and the Moth · 13", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh13", section: "Moth in love", originalTitle: "عاشق شدن پروانه", pages: [
+          { id: "ahli-13", title: "The Candle and the Moth · 13", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh13", section: "Moth in love", originalTitle: "عاشق شدن پروانه", pages: [
             [["What bliss, one glimpse that leaves you drunk", "and frees you for a breath from both worlds!", "What freedom to be so in love", "you turn your face like Majnun from the world!"], ["خوشا مستی، دیداری که یکدم", "فراغت بخشد از کار دو عالم", "خوش آن وارستگی کز عشق یابی", "که چون مجنون رخ از عالم بتابی"], "What freedom to be so in love you turn your face like Majnun from the world!"],
             [["Sweet the moment union roasts your heart,", "fire in your heart and water in your eyes.", "In the cup of love, the wine of life.", "In the days of love, life everlasting."], ["خوش آن دم کز وصالت دل کباب است", "دلت می سوزد و چشمت پر آب است", "شراب زندگی در جام عشق است", "حیات جاودان ایام عشق است"], "In the cup of love, the wine of life."],
             [["What grace there is in love kept pure!", "Love is the poison, love the antidote.", "The lover’s face bears witness", "that love holds the elixir of joy."], ["زهی فیضی که عشق پاک دارد", "که هم زهرست و هم تَریاک دارد", "ز سیما میدهد عاشق شهادت", "که با عشق است اکسیر سعادت"], "Love is the poison, love the antidote."],
@@ -7338,7 +7398,7 @@ void main(){
             [["Dazed, he circled Candle, a lifeless figure", "painted on a spinning lantern.", "So lost was he in love of her", "he hung between the earth and sky."], ["بگرد شمع میگردید حیران", "بشکل صورت فانوس بیجان", "چنان آشفته آن نازنین بود", "که نی در آسمان نی در زمین بود"], "So lost was he in love of her he hung between the earth and sky."],
             [["Longing for her, he let go of life", "and whirled around her in a dervish dance.", "What did he hear, I wonder, what music", "sent him into rapture circling Candle?"], ["ز شوق او دل از جان برگرفتی", "بگرد او سماعی در گرفتی", "نمی دانم چه می آمد به سمعش", "که بود آن وجد و حالت گرد شمعش"], "Longing for her, he let go of life and whirled around her in a dervish dance."],
           ] },
-          { id: "ahli-14", legacyWord: "CAMPHOR AND AMBER", title: "The Candle and the Moth · 14", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh14", section: "Candle’s two servants and her message to Moth", originalTitle: "صفت دو خادم شمع و پیام شمع بسوی پروانه", pages: [
+          { id: "ahli-14", title: "The Candle and the Moth · 14", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh14", section: "Candle’s two servants and her message to Moth", originalTitle: "صفت دو خادم شمع و پیام شمع بسوی پروانه", pages: [
             [["That rose-limbed cypress had two servants,", "one named Camphor, the other Amber.", "Of an age, they shared each other’s secrets,", "shared one burning devotion come what may."], ["دو خادم داشت آن سرو گل اندام", "یکی کافور و دیگر عنبرش نام", "دو خادم همدم و همراز و همسال", "بجانسوزی موافق در همه حال"], "That rose-limbed cypress had two servants, one named Camphor, the other Amber."],
             [["Love for them was kneaded into Candle’s clay.", "They lent her every grace, each ornament.", "They never left her thoughts.", "They filled her, vein to root."], ["مخمر مهرشان با طینت شمع", "و زیشان بود زیب و زینت شمع", "تهی ز ایشان نبد اندیشه او", "پر از ایشان ز رگ تا ریشه او"], "Love for them was kneaded into Candle’s clay."],
             [["For all their kindness, each was dear to her", "as the white and black of her eye.", "In one she breathed the scent of loyalty.", "The other brought her honor a hundred times."], ["ز عزت هر دو بود از نیکخواهی", "به چشمش چون سپیدی و سیاهی", "ازین بوی وفا داری شنیده", "وز آن صد رو سفیدی نیز دیده"], "In one she breathed the scent of loyalty."],
@@ -7348,7 +7408,7 @@ void main(){
             [["Her servants heard her out", "and took her words to Moth, one by one.", "One scolded him with open contempt.", "One gave him counsel, friend to friend."], ["چو اینها خادمان از وی شنفتد", "یکایک باز با پروانه گفتند", "یکی قهرش همی کردی بخواری", "یکی پندش همی دادی بیاری"], "One gave him counsel, friend to friend."],
             [["Camphor turned a cold heart to him,", "but Amber pleaded softly."], ["بر او کافور بس دلسرد بودی", "ولی عنبر نیاز آورد بودی"], "Camphor turned a cold heart to him, but Amber pleaded softly."],
           ] },
-          { id: "ahli-15", legacyWord: "A BRAND OF FIRE", title: "The Candle and the Moth · 15", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh15", section: "Moth replies", originalTitle: "جواب دادن پروانه", pages: [
+          { id: "ahli-15", title: "The Candle and the Moth · 15", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh15", section: "Moth replies", originalTitle: "جواب دادن پروانه", pages: [
             [["When the servants brought him word,", "the brand upon his heart set fire to his soul.", "He found his tongue and said to them,", "“Tell that walking cypress this for me."], ["چو گفتند این حکایت خادمانش", "فتاد از داغ دل آتش بجانش", "زبان بگشاد و گفتا خادمان را", "که گویید از من آن سرو روان را"], "When the servants brought him word, the brand upon his heart set fire to his soul."],
             [["Straight as boxwood, cheeks like tulips,", "all fairy mischief, all pure fire!", "You are a cypress. From that cypress, a rose.", "Your face a rose. From that rose, hyacinths."], ["که ای شمشاد قد لاله رخسار", "ز شوخی آتش محضی پریوار", "قدت سرو و ز سروت گل دمیده", "رخت گل و ز گلت سنبل دمیده"], "From that rose, hyacinths."],
             [["How sweet you are! When you were born", "did your mother feed you honey in place of milk?", "What mother ever bore a child so tender,", "so fresh, so full of sweetness as you?"], ["چه شیرینی! مگر چون مادرت زاد", "بجای شیر نابت انگبین داد", "ز مادر کس بدین لطف و طراوت", "نزاید چون تو با چندین حلاوت"], "When you were born did your mother feed you honey in place of milk?"],
@@ -7359,7 +7419,7 @@ void main(){
             [["One glance away from your face", "and the lamp of my eye goes dark.", "I’m so drunk that even if you roast me,", "I’ll burn my soul and never turn from fire.”"], ["ز رویت چشم من گر دور گردد", "چراغ دیده ام بی نور گردد", "من آن مستم که گر سازی کبابم", "بسوزم جان وز آتش رو نتابم"], "One glance away from your face and the lamp of my eye goes dark."],
             [["From a burning heart he sang her praises.", "Through a hundred sobs he sang this prayer,", "“Shine on, bright as heaven’s candle!", "Never die! Live on till Judgment Day!”"], ["همی گفت از سر سوزش ثنایی", "همی خواندش بصد زاری دعایی", "که چون شمع فلک تابنده باشی", "نمیری تا قیامت زنده باشی"], "Through a hundred sobs he sang this prayer, “Shine on, bright as heaven’s candle!"],
           ] },
-          { id: "ahli-16", legacyWord: "SHE FLARED UP", title: "The Candle and the Moth · 16", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh16", section: "Candle rebukes Moth", originalTitle: "عتاب کردن شمع پروانه را", pages: [
+          { id: "ahli-16", title: "The Candle and the Moth · 16", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh16", section: "Candle rebukes Moth", originalTitle: "عتاب کردن شمع پروانه را", pages: [
             [["When Candle heard this, she flared up", "and turned her sharp tongue on him.", "“Madman, why all this idle talk?", "Why seek your death upon my blade?"], ["چو بشنید این حکایت شمع آشفت", "زبان طعن بگشا و بدو گفت", "که ای دیوانه چندین هرزه گویی", "به تیغ من هلاک خود چه جویی"], "Why seek your death upon my blade?"],
             [["One flash of jealousy, one breath,", "and a thousand like you burn to death.", "Let the hot wind of my anger touch you.", "It burns the flesh and melts the soul."], ["چو برق غیرتم آتش فروزد", "هزاران چون تو در یکدم بسوزد", "سموم قهر من گر بر تو تازد", "تنت را سوزد و جانت گدازد"], "It burns the flesh and melts the soul."],
             [["Many like you fastened their eyes on me,", "cooked up dreams of union, burned to ash.", "Of all your kind who came to feast with me,", "only the ash went out again, on the wind."], ["بسی همچون تو بر رویم نظر دوخت", "خیال وصل پخت و عاقبت سوخت", "چو تو هر کس که در بزم من افتاد", "مگر خاکسترش بیرون برد باد"], "Of all your kind who came to feast with me, only the ash went out again, on the wind."],
@@ -7376,7 +7436,7 @@ void main(){
             [["Farhad found no ease on Shirin’s lips.", "What will you gain by dying inch by inch?", "Don’t come to my door again.", "Spare yourself disgrace before my guests."], ["چو فرهاد از لب شیرین نیاسود", "تو هم نبود ازین جان کندنت سود", "میا دیگر بدین سر منزل من", "مکن خود را سبک در محفل من"], "What will you gain by dying inch by inch?"],
             [["Come back, and I’ll hurt you myself.", "I’ll have them set you on fire.”"], ["و گر آیی رسانم خود گزندت", "بفرمایم که تا آتش زنندت"], "Come back, and I’ll hurt you myself."],
           ] },
-          { id: "ahli-17", legacyWord: "HE PLEADS", title: "The Candle and the Moth · 17", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh17", section: "Moth pleads with Candle", originalTitle: "زاری کردن پروانه با شمع", pages: [
+          { id: "ahli-17", title: "The Candle and the Moth · 17", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh17", section: "Moth pleads with Candle", originalTitle: "زاری کردن پروانه با شمع", pages: [
             [["The more your cruel love draws away,", "the more you plead, the more you press your suit.", "If pride should shut the door of love,", "let faithfulness open another."], ["چو ناز افزون کند یار جفا کیش", "تو هم باید نیاز خود کنی بیش", "در مهر ار ببندد دلبر از ناز", "تو از راه وفا بگشا دری باز"], "The more your cruel love draws away, the more you plead, the more you press your suit."],
             [["When Candle humbled Moth like this,", "all he could do was burn and weep.", "He said, “So tall, your head so high,", "I burn for all that pride. How long, how long?"], ["چو با پروانه کردی شمع خواری", "نبودی کار او جز سوز و زاری", "بدو گفت ایسهی قد سرافراز", "ز نازت سوختم چند آخر این ناز"], "When Candle humbled Moth like this, all he could do was burn and weep."],
             [["If once my grief were clear to you,", "your heart would burn for me.", "You little know the fire I hide.", "Your brand has melted all my heart to blood."], ["اگر گردد غم من بر تو روشن", "بسوزد دل ترا بر محنت من", "نمیدانی چه سوزی در درون است", "درونم ز آتش داغ تو خون است"], "You little know the fire I hide."],
@@ -7389,7 +7449,7 @@ void main(){
             [["Could I be one among your servants", "and circle you my whole life long?", "As you say, you wear a crown. I beg.", "Where do you stand in worth, and where do I?"], ["چه باشد گر ترا یک بنده باشم", "که گردم گرد تو تا زنده باشم", "چو میگویی تو شاهی من گدایم", "تو در قیمت کجایی من کجایم؟"], "Where do you stand in worth, and where do I?"],
             [["Yet what a lover hopes for lies", "beyond all talk of this or that.", "If you will listen, I’ll tell you a tale", "of one as helpless as myself.”"], ["ولی امید عاشق بیش از آنست", "که گوید اینچنین یا آن چنانست", "ز من گر بشنوی گویم منالی", "ز حال همچو خود درمانده حالی"], "Yet what a lover hopes for lies beyond all talk of this or that."],
           ] },
-          { id: "ahli-18", legacyWord: "THE DARK OLD SAGE", title: "The Candle and the Moth · 18", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh18", section: "Moth tells Candle a parable", originalTitle: "مثل گفتن پروانه با شمع", pages: [
+          { id: "ahli-18", title: "The Candle and the Moth · 18", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh18", section: "Moth tells Candle a parable", originalTitle: "مثل گفتن پروانه با شمع", pages: [
             [["The dark old sage, the pen, rich in wisdom,", "taught the parrot of script to speak.", "A shining eye, it traced with its lashes", "lines of black ambergris on white camphor."], ["سیه پیر قلم آن حکمت اندوز", "که شد طوطی خط را نکته آموز", "ز مژگان زد رقم چون چشم پر نور", "سواد عنبرین بر سطح کافور"], "A shining eye, it traced with its lashes lines of black ambergris on white camphor."],
             [["Joseph, rose of the garden of beauty,", "bright jewel of the market of beauty,", "young tree in the orchard of grace,", "lord of the Egypt of loveliness,"], ["که یوسف آن گل گلزار خوبی", "درخشان گوهر بازار خوبی", "نهال گلشن لطف و نکویی", "عزیز مصر حسن و خوبرویی"], "Joseph, rose of the garden of beauty"],
             [["rose sweet as Canopus. From his light", "fair lips took on their carnelian red.", "Search the painted halls of beauty.", "He alone is flesh. The rest are portraits."], ["بخویی چون سهیل طلعتش تافت", "عقیق لعل خوبان رنگ ازو یافت", "به مینا خانه حسن ار بجویند", "وجود او داشت اینها نقش اویند"], "Search the painted halls of beauty."],
@@ -7403,7 +7463,7 @@ void main(){
             [["Aren’t you ashamed to dream such dreams?", "What net could you knot from those threads?”", "“Hush,” the old woman begged him.", "“I know the price of Joseph well."], ["نیاید شرم ازین سودای خامت", "کی او زین رشته ها افتد بدامت", "بزاری پیر زالش گفت ساکن", "که دانم قیمت یوسف ولیکن"], "What net could you knot from those threads?"],
             [["All I ask is that my moon should know", "I too was there among the bidders.”", "Now you’ve seen a little of the fire", "I hide from sight. The rest you know."], ["همینم بس که داند ماهرویم", "که من نیز از خریداران اویم", "کنون من نیز ازین سوز نهانی", "نمودم روشنت باقی تو دانی"], "Now you’ve seen a little of the fire I hide from sight."],
           ] },
-          { id: "ahli-19", legacyWord: "THE SHIP GOES DOWN", title: "The Candle and the Moth · 19", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh19", section: "Candle returns Moth’s love", originalTitle: "یاری کردن شمع پروانه را در عشق", pages: [
+          { id: "ahli-19", title: "The Candle and the Moth · 19", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh19", section: "Candle returns Moth’s love", originalTitle: "یاری کردن شمع پروانه را در عشق", pages: [
             [["Longing, that monster of the deep, rose up", "and dragged down reason’s ship of patience.", "The sea of love boiled up so fiercely", "a storm broke from the fire in Candle’s heart."], ["نهنگ شوق چون طوفان برآورد", "خرد را کشتی طاقت فرو برد", "چنان بحر محبت گشت حوشان", "که شمعش ز آتش دل خاست طوفان"], "The sea of love boiled up so fiercely a storm broke from the fire in Candle’s heart."],
             [["The acid that cut into love’s blade", "brought out the grain in her heart’s mirror.", "Her own heart’s fire softened her like wax.", "With all her soul she warmed to Moth."], ["چو شد تیزاب تیغ عشق حاصل", "نمودش جوهر آیینه دل", "چو موم از آتش دل نرم گردد", "بجان پروانه را سرگرم گردد"], "Her own heart’s fire softened her like wax."],
             [["His burning reached so deep into her heart", "it took the heat out of her temper.", "She saw how true he was and fell in love", "as Layla fell in love with her Majnun."], ["چنانش سوز او در دل اثر کرد", "که از سرگرمی و تندی بدر کرد", "چو دید او را به مهر خویش صادق", "بر او مجنون چو لیلی گشت عاشق"], "She saw how true he was and fell in love as Layla fell in love with her Majnun."],
@@ -7423,7 +7483,7 @@ void main(){
             [["Once Candle’s waxen heart had softened,", "the talk grew warm between them.", "So warm their talk, you might have held", "a lamp to it and seen the wick catch fire."], ["دل مومی چو شمعش نرم گردید", "میان هر دو صحبت گرم گردید", "در آن صحبت ز گرمی بی شکفتی", "چراغ از گرمی صحبت گرفتی"], "Once Candle’s waxen heart had softened, the talk grew warm between them."],
             [["How glad they were to have each other,", "how little they guessed of Wind’s designs."], ["ز وصل هم عجب دلشاد بودند", "ولی فارغ ز قصد باد بودند"], "How glad they were to have each other, how little they guessed of Wind’s designs."],
           ] },
-          { id: "ahli-20", legacyWord: "TWO HEARTS", title: "The Candle and the Moth · 20", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh20", section: "Wind comes between Moth and Candle", originalTitle: "جدایی افکندن باد میان پروانه و شمع", pages: [
+          { id: "ahli-20", title: "The Candle and the Moth · 20", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh20", section: "Wind comes between Moth and Candle", originalTitle: "جدایی افکندن باد میان پروانه و شمع", pages: [
             [["No sooner did two hearts burn for each other", "than jealous heaven took up its old quarrel.", "Such is the way of the turning sky.", "So it has been and so it will be."], ["چو کردند آن دو تن دلسوزی آغاز", "فلک کرد از حس بنیاد کین باز", "فلک را رسم و آیین خود همین است", "فلک تا بود و باشد این چنین است"], "Such is the way of the turning sky."],
             [["In heaven’s turning lantern full of shadows", "who ever saw two lovers left in peace?", "Sit a day in the sun of heaven’s love.", "Night falls. Where has that sun gone now?"], ["ز فانوس خیال چرخ پا بست", "فراغ عاشقان صورت کجا بست", "ز مهرش شاد اگر روزی نشینی", "چو شب گردد بدان مهرش نه بینی"], "Sit a day in the sun of heaven’s love."],
             [["Heaven, a spotted leopard, all eyes,", "never looks twice at you with the same eyes.", "Heaven to the eye is a plain of salt.", "Heaven to the tongue, not one salt grain."], ["همه تن از پلنگی شد فلک چشم", "که کس را ننگرد هرگز بیک چشم", "بصورت جز نمکزاری فلک نیست", "بمعنی ذره یی در وی نمک نیست"], "Heaven to the eye is a plain of salt."],
@@ -7440,7 +7500,7 @@ void main(){
             [["Round and round her face went Moth,", "his hand stretched out to pluck a rose.", "Candle smiled, a rose in bloom for him,", "and Moth was tipsy, easy in his heart."], ["یکی پروانه گشتی گرد رویش", "گشاده دست گل چیدن بسویش", "چو گل خندان شده در روی او شمع", "وزو پروانه سر خوش با دل جمع"], "Round and round her face went Moth, his hand stretched out to pluck a rose."],
             [["They had so forgotten the world’s sorrows", "they said, “Let the wind take the world!”"], ["چنان اندوه عالم برده از یاد", "که می گفتند عالم می برد باد"], "They had so forgotten the world’s sorrows they said, “Let the wind take the world!"],
           ] },
-          { id: "ahli-21", legacyWord: "WIND DRIVES ME", title: "The Candle and the Moth · 21", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh21", section: "Wind drives Moth away from Candle", originalTitle: "دور کردن باد پروانه را از شمع", pages: [
+          { id: "ahli-21", title: "The Candle and the Moth · 21", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh21", section: "Wind drives Moth away from Candle", originalTitle: "دور کردن باد پروانه را از شمع", pages: [
             [["Sweet to a lover is a little tenderness.", "The closer kept, the sweeter still.", "Don’t shine a light on love as Candle did.", "The envious may snuff you out."], ["نکو باشد به عاشق لطف دلبر", "ولی هر چند پنهان تر نکو تر", "مکن عشق نهان چون شمع روشن", "که باشد از حسودان بیم کشتن"], "The envious may snuff you out."],
             [["Envy, an aching in the breast,", "bears grudges without cause.", "Envy, a blade curved like a scorpion’s sting,", "strikes without cause."], ["حسودان را بود رنجی به سینه", "که بی موجب همی ورزند کینه", "حسد تیغی بود چون نیش کژدم", "که جوید بی سبب آزار مردم"], "Envy, a blade curved like a scorpion’s sting, strikes without cause."],
             [["Envy, a fire, once alight,", "burns green wood and dry alike.", "And when it catches in the breast,", "what water puts it out? A gleaming blade."], ["حسد آتش بود چون برفروزد", "بهر خشک و تری کافتد بسوزد", "گر این آتش زند بر سینه یی تاب", "کسش ننشاند الا تیغ چون آب"], "Envy, a fire, once alight, burns green wood and dry alike."],
@@ -7452,7 +7512,7 @@ void main(){
             [["So fine her nature, so gentle her ways,", "she could scarcely bear a breeze.", "To left and right, out of sheer kindness,", "people rose to save the light of their eyes."], ["چو خوی نازک و طبع سلیمش", "نبود از نازکی تاب نسیمش", "ز عین مردمی خلق از چپ و راست", "پی آن نور چشم از جای برخاست"], "So fine her nature, so gentle her ways, she could scarcely bear a breeze."],
             [["All who hurried to her aid", "had one thought only. Draw a curtain."], ["برای چاره جویی هر که بشتافت", "بغیر از پرده تدبیری نمی یافت"], "All who hurried to her aid had one thought only."],
           ] },
-          { id: "ahli-22", legacyWord: "INSIDE THE LANTERN", title: "The Candle and the Moth · 22", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh22", section: "Candle enters the lantern", originalTitle: "رفتن شمع در فانوس", pages: [
+          { id: "ahli-22", title: "The Candle and the Moth · 22", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh22", section: "Candle enters the lantern", originalTitle: "رفتن شمع در فانوس", pages: [
             [["Wherever Candle went, like royalty", "she had a curtained tent to follow her.", "They called that tent the Lantern.", "She lodged there when the Wind was high."], ["چو شاهان شمع اگر رفتی بجایی", "ز پی می آمدش پرده سرایی", "یکی خرگاه بد فانوس نامش", "که گاه باد بد آنجا مقامش"], "They called that tent the Lantern."],
             [["What a tent! What majesty!", "Its cloth was silk, its poles were silver.", "They bore it high on open palms,", "a palm tree woven out of silk and silver."], ["چه خرگاهی که بد از وی تعظیم", "لباسش از حریر و چوبش از سیم", "چو نخلی بسته از سیم و بربشم", "به دستانش همی بردند مردم"], "Its cloth was silk, its poles were silver."],
             [["For fear of Wind, Candle gave the word", "and sent her servants out to pitch the tent.", "One came running, raised the tent,", "took her hand and led her inside."], ["بدان خرگه زدن شمع از پی باد", "به فراشان خود پروانه یی داد", "روان فراشش آمد خرگه افراخت", "گرفتش دست در خرگه روان ساخت"], "One came running, raised the tent, took her hand and led her inside."],
@@ -7464,7 +7524,7 @@ void main(){
             [["Your shirt has set my soul on fire.", "May that fire run up your hem!", "Don’t hide the feast’s bright Candle from me.", "You iron heart, beware my sigh!"], ["مرا جان سوخت از پیراهن تو", "بگیرد آتش من دامن تو", "مپوش از چشم من آن شمع محفل", "بترس از آه من ای آهنین دل"], "Your shirt has set my soul on fire."],
             [["If you sew my eyes shut against her light,", "God grant your heart a brand to match my own.”"], ["مرا از وصل او گر، دیده دوزی", "چو من یارب بداغ دل بسوزی"], "If you sew my eyes shut against her light, God grant your heart a brand to match my own."],
           ] },
-          { id: "ahli-23", legacyWord: "THE EMPTY FEAST", title: "The Candle and the Moth · 23", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh23", section: "Moth is driven from Candle’s feast", originalTitle: "آواره شدن پروانه از بزم شمع", pages: [
+          { id: "ahli-23", title: "The Candle and the Moth · 23", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh23", section: "Moth is driven from Candle’s feast", originalTitle: "آواره شدن پروانه از بزم شمع", pages: [
             [["Let trouble fall upon a company", "and blame falls hardest on the weak.", "When lightning strikes and fire runs loose,", "whose harvest burns? The lover’s, his alone."], ["چو جمعی را بلایی پیش آید", "ملامت بر زبونان بیش آید", "گر از برق بلا آتش فروزد", "به غیر از خرمن عاشق نسوزد"], "When lightning strikes and fire runs loose, whose harvest burns?"],
             [["When the hunter rides in pursuit,", "the weakest quarry falls behind.", "Let a hundred ants cross the path.", "The blow falls on the fallen one."], ["چو صیاد از پی نخجیر راند", "زبون‌تر صید مسکین بازماند", "اگر بر رهگذر صد مور آید", "بر او کافتاده باشد زور آید"], "The blow falls on the fallen one."],
             [["When wind lifts dust from the salt flats,", "what bed can it find but an open wound?", "Dip your whole hand in salt.", "Only the wounded finger stings."], ["اگر باد از نمکزار آورد خاک", "نباشد جای او جز سینه چاک", "اگر خود بر نمک هم کف بری پیش", "نسوزد غیر انکشتی که شد ریش"], "Only the wounded finger stings."],
@@ -7474,7 +7534,7 @@ void main(){
             [["Each breath a new disaster for an ant", "caught in a dragon’s mouth.", "Down he pitched and up again, his wings", "ready to fall like petals in the wind."], ["ز جورش هر نفس دیدی بلایی", "چو موری در دهان اژدهایی", "پرش نزدیک کز افتان و خیزان", "شود چون برگ گل از باد ریزان"], "Each breath a new disaster for an ant caught in a dragon’s mouth."],
             [["Like a bird with its throat half cut, he beat", "through dust and blood, mile after mile."], ["طپیدی همچو مرغ نیم بسمل", "میان خاک و خون منزل به منزل"], "Like a bird with its throat half cut, he beat through dust and blood, mile after mile."],
           ] },
-          { id: "ahli-24", legacyWord: "BEFORE DAWN", title: "The Candle and the Moth · 24", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh24", section: "Moth goes mad and takes to the desert", originalTitle: "دیوانه شدن پروانه و صحرا گرفتن او", pages: [
+          { id: "ahli-24", title: "The Candle and the Moth · 24", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh24", section: "Moth goes mad and takes to the desert", originalTitle: "دیوانه شدن پروانه و صحرا گرفتن او", pages: [
             [["He set out before dawn against his will.", "The chain of fate dragged him away.", "Deny a heart the joy of a fairy face", "and what can it do but go mad?"], ["نه خود میرفت از آن منزل به شبگیر", "کشان می بردیش زنجیر تقدیر", "چو دل، شاد از پری رخساره یی نیست", "بجز دیوانه گشتن چاره یی نیست"], "The chain of fate dragged him away."],
             [["The poor heart’s but a single drop of blood", "and in that drop, one drop of madness.", "Small wonder, when it drinks the dregs of pain,", "its blood boils over into madness."], ["دل مسکین که او یک قطره خونست", "درو هم قطره یی خون جنون است", "عجب نبود چو درد درد نوشد", "گر از دیوانگی خونش بجوشد"], "The poor heart’s but a single drop of blood and in that drop, one drop of madness."],
             [["The candle of his heart slipped from his hand.", "The thread of reason followed through his fingers.", "Love, a dragon thirsty for blood,", "swallowed the hosts of wit and wisdom whole."], ["چو شمع دل ز دست او زبون شد", "ز کف سر رشته عقلش برون شد", "فرو برد اژدهایی عشق خونخوار", "سپاه عقل و دانایی به یکبار"], "The candle of his heart slipped from his hand."],
@@ -7495,7 +7555,7 @@ void main(){
             [["Like Candle, he was fire within.", "His blood came to the boil with every breath.", "Each fiery ruby falling from his eye", "lit one more lamp before his feet."], ["چو شمع آن سوز بودی در درونش", "که در جوش آمدی هر لحظه خونش", "چو از چشم آتشین لعلش فتادی", "چراغی پیش پای او نهادی"], "His blood came to the boil with every breath."],
             [["All night he wept like Candle,", "up to his neck in tears.", "Like Majnun, he talked to his own heart,", "alone with it, lamenting under his breath."], ["همه شب همچو شمع از گریه کردن", "میان اشک بودی تا بگردن", "چو مجنون با دل خود در سخن بود", "نهانش زاریی با خویشتن بود"], "All night he wept like Candle, up to his neck in tears."],
           ] },
-          { id: "ahli-25", legacyWord: "A BROKEN HEART", title: "The Candle and the Moth · 25", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh25", section: "Moth laments his separation from Candle", originalTitle: "زاری کردن پروانه از فراق شمع", pages: [
+          { id: "ahli-25", title: "The Candle and the Moth · 25", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh25", section: "Moth laments his separation from Candle", originalTitle: "زاری کردن پروانه از فراق شمع", pages: [
             [["A broken heart that has no friend", "has no work left but weeping.", "Let a heart in pain cry out.", "A sigh, a groan, and the pain is less."], ["دل افکاری که او یاری ندارد", "بجز زاری دگر کاری ندارد", "مکن عیب ار بنالد خسته از غم", "که آه و ناله دردی میکند کم"], "Let a heart in pain cry out."],
             [["Grief lays its hand upon a mourner.", "Close the mouth, the heart splits open.", "Like Candle, Moth breathed out a sigh of fire", "and let his heart speak out its secret."], ["کسی کز ماتمی غمناک گردد", "اگر بندد دهان دل چاک گردد", "چو شمع از سوز آه آتش آلود", "زبان بر راز دل پروانه بگشود"], "Close the mouth, the heart splits open."],
             [["Alone, his own and only confidant,", "he told his tale, each word a hundred pangs.", "“What luck is this? What’s come of me?", "My star is always on the wane."], ["به تنهایی چو با خود راز میگفت", "بصد سوز این حکایت باز میگفت:", "چه بختست اینکه دارم اینچه حالست", "همیشه کوکب من در وبالست"], "My star is always on the wane."],
@@ -7519,7 +7579,7 @@ void main(){
             [["I am the child who thought a flame a ruby", "and let it go the moment it burned him.", "Here I lie, brought low and weeping,", "a hundred sobs, and still I bow to shame.”"], ["من آن طفلم که آتش لعل پنداشت", "چو دانست آتش است آنگاه بگذاشت", "منم در زاری از خواری فتاده", "بصد زاری بخواری دل نهاده"], "I am the child who thought a flame a ruby and let it go the moment it burned him."],
             [["He poured his heart out in his tears", "and wept the night of grief into day."], ["بدین سان زاری دلسوز میکرد", "بدان زاری شب غم روز میکرد"], "He poured his heart out in his tears and wept the night of grief into day."],
           ] },
-          { id: "ahli-26", legacyWord: "NIGHT OF PARTING", title: "The Candle and the Moth · 26", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh26", section: "How Moth passes the night", originalTitle: "صفت شب گذراندن پروانه", pages: [
+          { id: "ahli-26", title: "The Candle and the Moth · 26", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh26", section: "How Moth passes the night", originalTitle: "صفت شب گذراندن پروانه", pages: [
             [["On the night of parting, without her moon face,", "the world goes black in lovers’ eyes.", "What star comes out on the night of parting?", "Call it smoke without a spark, not night."], ["شب هجران که بی روی چو ماه است", "بچشم عاشقان عالم سیاه است", "شب هجران که بنماید ستاره", "مگو شب، هست دودی بی شراره"], "What star comes out on the night of parting?"],
             [["At every breath the wounded lover burns.", "Night falls, and how much more he burns!", "Whoever carries a brand deep within", "knows how the wound throbs after dark."], ["همه دم عاشق دلریش سوزد", "ولی چون شب درآید بیش سوزد", "کسی کش دردی از داغ درونست", "چو شب شد درد و داغ او فزونست"], "At every breath the wounded lover burns."],
             [["Who knows the cost of waiting for a friend?", "Only the one who waits from dusk to dawn.", "Long is a night apart. It melts the soul.", "Long, too, the telling of a single night."], ["کسی داند چه در دست این که یاری", "شبی روز آورد در انتظاری", "شب دوری دراز و جانگدازست", "حکایتهای او گفتن درازست"], "Long is a night apart."],
@@ -7532,7 +7592,7 @@ void main(){
             [["How long will you wield the shears of parting", "and clip my light away like Candle’s?", "You’re Yalda, longest night of all,", "yet your twin is Judgment Day."], ["چو شمع از من به مقراض جدایی", "جدا تا چند سازی روشنایی؟", "شب یلدایی اما آنچنانی", "که با روز قیامت توأمانی"], "You’re Yalda, longest night of all, yet your twin is Judgment Day."],
             [["What dawn of safety can break on this night", "short of the morning of the Resurrection?”", "His heart bled for the length of that night.", "Moth raised his hands, crying “Lord, Lord!”"], ["چنین شب را کی از راه سلامت", "دمد صبحی مگر روز قیامت", "ز شب پروانه چون خون در جگر داشت", "به یارب یارب شب دست برداشت"], "His heart bled for the length of that night."],
           ] },
-          { id: "ahli-27", legacyWord: "THE WAY BACK", title: "The Candle and the Moth · 27", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh27", section: "Moth prays", originalTitle: "مناجات کردن پروانه", pages: [
+          { id: "ahli-27", title: "The Candle and the Moth · 27", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh27", section: "Moth prays", originalTitle: "مناجات کردن پروانه", pages: [
             [["Happy the servant who keeps his bond", "and finds his way back to the Lord.", "He walks a while where pleasure leads him,", "then comes to beg before the door."], ["خوشا آن بنده با عهد و پیوند", "که دارد بازگشتی با خداوند", "بکام خویش اگر چندی رود راه", "چو باز آید نیاز آرد بدرگاه"], "He walks a while where pleasure leads him, then comes to beg before the door."],
             [["One cry, one pang that melts him,", "his pleading face pressed to the earth,", "and up surges the sea of God’s kindness", "to lift him out of sorrow’s whirlpool."], ["بنالد گاهی از سوز و گدازیچ", "بمالد بر زمین روی نیازی", "بجوشد بحر الطاف خدایی", "ز گرداب غمش بخشد رهایی"], "One cry, one pang that melts him, his pleading face pressed to the earth, and up surges the sea of God’s kindness to lift him out of sorrow’s whirlpool."],
             [["That night, in terror of the demon Darkness,", "the world shut its lips like a frightened child.", "All had drunk the draught of sleep", "and drawn their heads into the folds of silence."], ["در آن شب کز نهیب دیو ظلمت", "جهان بستی چو طفلان لب ز وحشت", "همه داوری بیهوشی چشیده", "سر اندر جیب خاموشی کشیده"], "That night, in terror of the demon Darkness, the world shut its lips like a frightened child."],
@@ -7545,7 +7605,7 @@ void main(){
             [["by the burning tears of those who hope,", "by the scorching sighs of those who mourn,", "by the brand of Candle deep inside my breast,", "by Candle’s fire, fiercer still than mine,"], ["به سوز گریه امیدواران", "به آه سوزناک سوگواران", "به داغ من که از شمعم جگر سوخت", "به سوز شمع کز من بیشتر سوخت"], "by Candle’s fire, fiercer still than mine"],
             [["give me a way out of this valley.", "Give me my Candle’s light to lead me home.”"], ["کزین وادی مرا آزادیی بخش", "ز نور شمع خویشم هادیی بخش"], "Give me my Candle’s light to lead me home."],
           ] },
-          { id: "ahli-28", legacyWord: "A HIDDEN VOICE", title: "The Candle and the Moth · 28", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh28", section: "A voice from the unseen brings Moth good news", originalTitle: "مژده دادن هاتف غیبی پروانه را", pages: [
+          { id: "ahli-28", title: "The Candle and the Moth · 28", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh28", section: "A voice from the unseen brings Moth good news", originalTitle: "مژده دادن هاتف غیبی پروانه را", pages: [
             [["Praise to the one who knows the hidden wish,", "who knows the tongue of those who have no tongue!", "Praise to the one who feels each sufferer’s pain,", "who heals the wounds no eye can see!"], ["زهی دانای مقصود نهانی", "زبان دان زبان بی زبانی", "زهی آگه ز درد دردمندان", "شفا بخش جراحتهای پنهان"], "Praise to the one who knows the hidden wish, who knows the tongue of those who have no tongue!"],
             [["His gift, a sudden flash of lightning,", "lights a lamp for those who lose the road.", "One stir of his great sea of kindness", "washes the world’s skirts clean of sin."], ["عطای او که برق ناگهان است", "چراغ افروز راه گمراهان است", "محیط لطفش ارجنبد یکی دم", "بشوید از گنه دامان عالم"], "His gift, a sudden flash of lightning, lights a lamp for those who lose the road."],
             [["The sun of bounty rose and drew", "a cloud of mercy from the sea of grace.", "Mercy fell like rain on thirsty lips.", "In all that dark he tasted living water."], ["چو خورشید کرم در بخشش آویخت", "ز بحر لطف ابر رحمت انگیخت", "بر آن لب تشنه رحمت کرد باران", "در آن ظلمت چشاندش آب حیوان"], "Mercy fell like rain on thirsty lips."],
@@ -7561,7 +7621,7 @@ void main(){
             [["make me sick with longing for you", "and let that sickness keep me awake.", "Come, Ahli, time to lend a hand.", "Moth’s heart has melted long enough in grief."], ["که از درد خودم بیماریی ده", "وز آن بیماری ام بیداریی ده", "بیا اهلی که وقت چاره سازیست", "دل پروانه بس در جانگدازیست"], "Moth’s heart has melted long enough in grief."],
             [["Let me send word of his secret to his love.", "Let me bring him back to her again."], ["بدلبر قاصد رازش رسانم", "بیار خویشتن بازش رسانم"], "Let me bring him back to her again."],
           ] },
-          { id: "ahli-29", legacyWord: "LONELINESS", title: "The Candle and the Moth · 29", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh29", section: "Candle laments her separation from Moth", originalTitle: "زاری شمع از فراق پروانه", pages: [
+          { id: "ahli-29", title: "The Candle and the Moth · 29", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh29", section: "Candle laments her separation from Moth", originalTitle: "زاری شمع از فراق پروانه", pages: [
             [["No grief can match the grief of loneliness.", "Alone, how long can patience last?", "Each ruby shut inside a stone is so alone", "its heart lies drowned in its own blood."], ["بلایی همچو تنهایی نباشد", "به تنهایی شکیبایی نباشد", "هر آن لعلی که در سنگی درون است", "ز تنهاییست کش دل غرق خون است"], "Alone, how long can patience last?"],
             [["No human heart can bear that solitude.", "Only God can be so much alone.", "Wind drove Candle behind a curtain.", "Alone, her heart caught fire."], ["نیارد تاب تنهایی دل کس", "که تنهایی خدا را زیبد و بس", "چو شد در پرده شمع از زحمت باد", "دلش از بیکسی در آتش افتاد"], "Alone, her heart caught fire."],
             [["Wind stitched her eyes shut to her lover’s face.", "Behind the curtain, all alone, she burned.", "For want of a friend her soul caught fire.", "The marrow melted in her bones."], ["چو باد از روی یارش دیده بر دوخت", "به تنهایی درون پرده میسوخت", "فتاد از بیکسی آتش بجانش", "گدازان گشت مغز استخوانش"], "Wind stitched her eyes shut to her lover’s face."],
@@ -7575,7 +7635,7 @@ void main(){
             [["Perhaps I’ll burn my own house down", "to bring this wall of grief down too.", "Perhaps a friend will look my way", "and lift me from this pit of fire."], ["مگر آتش زنم در خانه خویش", "که این دیوار غم بردارم از پیش", "مگر یاری نظر بر من گمارد", "مرا زین ورطه آتش برآرد"], "Perhaps a friend will look my way and lift me from this pit of fire."],
             [["How long must I be fettered here,", "my feet in irons and my heart in pain?”"], ["وگرنه تا بکی پا بسته باشم", "درین پا بستگی دلخسته باشم"], "How long must I be fettered here, my feet in irons and my heart in pain?"],
           ] },
-          { id: "ahli-30", legacyWord: "HOW LONG CAN I MELT", title: "The Candle and the Moth · 30", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh30", section: "Candle falls ill and complains of heaven", originalTitle: "بیمار شدن شمع و شکایت کردن از فلک", pages: [
+          { id: "ahli-30", title: "The Candle and the Moth · 30", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh30", section: "Candle falls ill and complains of heaven", originalTitle: "بیمار شدن شمع و شکایت کردن از فلک", pages: [
             [["How long can a heart melt beneath a brand?", "How long can a heart bear the fire of love?", "The body wounded by love’s brand", "escapes from death to fall into a fever."], ["کسی تا کی ز داغ دل گدازد", "دلی تا کی سوز عشق سازد", "تنی کز داغ عشق افگار باشد", "گر از مردن رهد بیمار باشد"], "How long can a heart bear the fire of love?"],
             [["At last Candle fell ill for love of him.", "Fever took fire beneath her skin, in every vein.", "As fever shook her slender frame,", "sweat dripped like dew from her rose face."], ["شد آخر شمع بیمار از غم دوست", "فتادش آتش تب در رگ و پوست", "وجود نازکش چون تب کشیدی", "عرق همچون گل از رویش چکیدی"], "Fever took fire beneath her skin, in every vein."],
             [["When fire put out its tongue from deep within,", "red seeds rained from her pomegranate flower.", "Her body ran like wax with fever.", "A hundred blisters broke upon her lips."], ["چو از جانش زدی آتش زبانه", "ز گلنارش فتادی نار دانه", "گدازان شد تنش از تابش تب", "صدش تبخاله بیرون ریخت از لب"], "Her body ran like wax with fever."],
@@ -7597,7 +7657,7 @@ void main(){
             [["The friend I set my heart on for his warmth", "you gave to Wind. Have you no shame?", "Would you let a rival’s cruelty", "leave me to die alone, a stranger here?"], ["هوا داری که دل کردم بدو گرم", "ببادش داده یی بادت ز من شرم", "روا داری که از جور رقیبی", "به تنهایی بمیرم چون غریبی"], "The friend I set my heart on for his warmth you gave to Wind."],
             [["If this is what you choose for me,", "God grant you sit one day where I sit now.”"], ["گر این جور و جفا بر من گزینی", "الهی هم به روز من نشینی"], "If this is what you choose for me, God grant you sit one day where I sit now."],
           ] },
-          { id: "ahli-31", legacyWord: "THE SCENT OF FIRE", title: "The Candle and the Moth · 31", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh31", section: "Amber and Camphor learn of Candle’s plight", originalTitle: "آگاهی عنبر و کافور از حال شمع", pages: [
+          { id: "ahli-31", title: "The Candle and the Moth · 31", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh31", section: "Amber and Camphor learn of Candle’s plight", originalTitle: "آگاهی عنبر و کافور از حال شمع", pages: [
             [["Brand a heart with fire and soon", "the savour of roasting flesh will rise.", "Wherever the musk deer goes, you know", "its path by the musk it leaves behind."], ["چو باشد بر دلی از داغ تابی", "برآید عاقبت بوی کبابی", "به هر جا بگذرد آهوی مشکین", "توان پی بردنش از بوی مشکین"], "Wherever the musk deer goes, you know its path by the musk it leaves behind."],
             [["When Candle burned past all endurance,", "her servants knew no rest.", "They read in her pallor, in her fever,", "the fire within, the cry of grief."], ["چو شمع از حد برونشد سوز جانش", "پریشان گشت حال خادمانش", "زرنگ چهره و بیماری او", "شدند آگه ز سوز و زاری او"], "When Candle burned past all endurance, her servants knew no rest."],
             [["Hotter and hotter Candle burned,", "breath upon breath, brand upon brand.", "Camphor could read her inmost thoughts.", "At last Amber caught her secret’s scent."], ["چو سوز شمع بیش از پیش بودی", "دمادم داغ بر داغش فزودی", "ضمیرش گشت بر کافور ظاهر", "به رازش برد عنبر بوی آخر"], "At last Amber caught her secret’s scent."],
@@ -7608,7 +7668,7 @@ void main(){
             [["What dream are you brewing in fire and tears?", "Why else this flame upon your head?", "Tell us the secret you’ve kept from us.", "Speak your pain and let the fire die down."], ["خیالی میپزی با سوز و زاری", "و گرنه در سر این آتش چه داری", "همان بهتر که راز از ما بپوشی", "بگویی حال و زین آتش نجوشی"], "What dream are you brewing in fire and tears?"],
             [["If we but knew what ails you now,", "we could heal your ailing soul.”"], ["اگر ما آگه از کار تو باشیم", "طبیب جان بیمار تو باشیم"], "If we but knew what ails you now, we could heal your ailing soul."],
           ] },
-          { id: "ahli-32", legacyWord: "TELL ME YOUR SECRET", title: "The Candle and the Moth · 32", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh32", section: "Candle tells her servants her secret", originalTitle: "گفتن شمع راز خود را به خادمان", pages: [
+          { id: "ahli-32", title: "The Candle and the Moth · 32", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh32", section: "Candle tells her servants her secret", originalTitle: "گفتن شمع راز خود را به خادمان", pages: [
             [["How sweet for lovers to tell a secret", "to one who will not tell it twice.", "What heart, once rich with love’s own treasure,", "can bear to keep it underground?"], ["چو محرم را نباشد باز گویی", "خوش آید عاشقان را راز گویی", "دل هر کس که گنج عشق یابد", "اگر پنهان کند دل برنتابد"], "How sweet for lovers to tell a secret to one who will not tell it twice."],
             [["Afraid to tell a friend, you turn", "into a corner, tell the wall.", "Candle told her friends her secret.", "She spoke from the very heart of fire."], ["اگر ترسد که با هر یار گوید", "رود کنجی و با دیوار گوید", "به یاران شمع راز خویش برگفت", "زبان بگشاد و از سوز جگر گفت"], "She spoke from the very heart of fire."],
             [["“Love has kindled a fire in my breast.", "I dare not let it touch my tongue.", "A friend has stolen my heart away.", "What warmth, what comfort in that friend!"], ["که از عشق آتشی در سینه دارم", "ولیکن بر زبان با کس نیارم", "مرا دل برده است از دست یاری", "چه یاری گرم مهری غمگساری"], "Love has kindled a fire in my breast."],
@@ -7619,7 +7679,7 @@ void main(){
             [["Who will hear how we were parted?", "Who knows his name? Who’s seen a trace?", "Who can ease this pain of mine?", "Who can tell me of my wanderer?"], ["حدیث دوری او با که گویم", "نشان و نام او باز از که جویم", "درین محنت که جوید چاره من؟", "که گوید قصه آواره من؟"], "Who can tell me of my wanderer?"],
             [["Before I sink, to rise no more,", "shall I see his face again, or no?”"], ["ندانم پیش از آن کز پا نشینم", "رخ او باز بینم یا نبینم"], "Before I sink, to rise no more, shall I see his face again, or no?"],
           ] },
-          { id: "ahli-33", legacyWord: "ONE MORE BREATH", title: "The Candle and the Moth · 33", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh33", section: "Camphor counsels Candle", originalTitle: "نصیحت کردن کافور شمع را", pages: [
+          { id: "ahli-33", title: "The Candle and the Moth · 33", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh33", section: "Camphor counsels Candle", originalTitle: "نصیحت کردن کافور شمع را", pages: [
             [["The two had scarcely heard her tale", "when all their good advice went up in flame.", "Camphor said, O cypress clothed in roses,", "why burn for a thought still raw?"], ["شنیدند آن دو تن چون قصه شمع", "بآتش سوختند بنیاد نصیحت", "بدو گفتا که ای سرو گل اندام", "چرا سوزد کسی ز اندیشه خام"], "The two had scarcely heard her tale when all their good advice went up in flame."],
             [["With all that fire inside your head,", "cook up a dream that’s worthy of you.", "In beauty you’re the sun, delight of hearts.", "How long will you burn for a mote of dust?"], ["بدین آتش که داری در سر خویش", "خیالی پز که یابی در خور خویش", "تو در حسن آفتاب دلفروزی", "به مهر ذره یی تا چند سوزی"], "How long will you burn for a mote of dust?"],
             [["Breathe one word of Moth again", "and jealous Wind will kill you in one breath.", "He twists and writhes in Wind’s grip?", "Let Wind have him. He’s nothing."], ["گر از پروانه خواهی زد دگر دم", "ز غیرت میکشد بادت بیکدم", "به چنگ باد اگر در تاب و پیچ است", "رها کن تا برد بادش که هیچ است"], "He twists and writhes in Wind’s grip?"],
@@ -7629,7 +7689,7 @@ void main(){
             [["If you hunt, choose game worth killing,", "game with a little fat along its ribs.", "What king would stoop to kill a beast", "he’d blush to hang from his saddle?"], ["شکاری گر کنی او را رسان ضرب", "که باری گردی از پهلوی او چرب", "چرا شاه افکند آن صید بر خاک", "که باشد عیب اگر بندد بفتراک"], "If you hunt, choose game worth killing, game with a little fat along its ribs."],
             [["Look at my age. Curb your youth.", "Listen to your elders while you can."], ["ببین پیری من کم کن جوانی", "سخن بشنو ز پیران تا توانی"], "Listen to your elders while you can."],
           ] },
-          { id: "ahli-34", legacyWord: "A TONGUE OF FIRE", title: "The Candle and the Moth · 34", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh34", section: "Candle answers Camphor and asks for help", originalTitle: "خطاب شمع با کافور و استعانت از او", pages: [
+          { id: "ahli-34", title: "The Candle and the Moth · 34", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh34", section: "Candle answers Camphor and asks for help", originalTitle: "خطاب شمع با کافور و استعانت از او", pages: [
             [["Happy the one who, like fair Candle,", "holds a tongue of fire between the lips,", "unlike the cold wind, every breath", "blowing out a lover’s lamp of longing."], ["خوش آنکس را که چون شمع دلاویز", "زبانی در دهانست آتش انگیز", "نه چون باد خنک هرگه نفس راند", "چراغ شوق صاحب درد بنشاند"], "Happy the one who, like fair Candle, holds a tongue of fire between the lips, unlike the cold wind, every breath blowing out a lover’s lamp of longing."],
             [["Whoever feels no pain gives counsel", "cold with every word that falls.", "How lightly Candle took that counsel,", "how cold it blew across her burning heart."], ["نصیحتگو چو خود بی درد باشد", "هر آن پندی که گوید سرد باشد", "چو شمعش پند او بر دل سبک بود", "دم او بر دل گرمش خنک بود"], "Whoever feels no pain gives counsel cold with every word that falls."],
             [["That cold advice set her heart hissing", "like water thrown on fire.", "She said, You’ve never felt a pang.", "No wonder ice falls from your lips."], ["ز پند سرد او بودی مشوش", "تو گفتی میزدی آبی بر آتش", "بدو گفتا که نبود هیچ دردت", "از آن یخ بارد از گفتار سردت"], "No wonder ice falls from your lips."],
@@ -7642,7 +7702,7 @@ void main(){
             [["I burn from head to foot.", "What use is balm of camphor now?", "How could you ever share my grief", "or give me the warmth of a friend?"], ["چو میسوزد ز سر تا پا وجودم", "ندارد مرهم کافور سودم", "تو خود آن نیستی کز غمگساری", "نمایی گرمیی با من بیاری"], "I burn from head to foot."],
             [["Perhaps it falls to Amber to untie", "this knot. That scent of faith is Amber’s."], ["مگر کاین کارم از عنبر گشاید", "که این بوی وفا از عنبر آید"], "Perhaps it falls to Amber to untie this knot."],
           ] },
-          { id: "ahli-35", legacyWord: "A FRIEND STANDS BY", title: "The Candle and the Moth · 35", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh35", section: "Amber comforts Candle and devises a remedy", originalTitle: "دلجویی و چاره سازی عنبر شمع را", pages: [
+          { id: "ahli-35", title: "The Candle and the Moth · 35", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh35", section: "Amber comforts Candle and devises a remedy", originalTitle: "دلجویی و چاره سازی عنبر شمع را", pages: [
             [["Bless the friend who comes in trouble,", "warm blood fragrant with good faith,", "who lights a lamp at grief’s nightfall", "and leaves the feast of triumph to the rest."], ["خوشا یاری که یار مبتلاییست", "ز خون گرمی در او بوی وفاییست", "چراغ افروز شام درد مندیست", "نه بزم آرای روز سربلندیست"], "Bless the friend who comes in trouble, warm blood fragrant with good faith, who lights a lamp at grief’s nightfall and leaves the feast of triumph to the rest."],
             [["When Candle wept and burned beyond all bounds,", "Amber burned for her, as friends will burn.", "Ruffled as the ringlets of a lover,", "Amber spoke, and every breath was sweet."], ["چو شمع از حد گذشتش سوز و زاری", "جگر میسوختش عنبر بیاری", "چو زلف دلبران عنبر برآشفت", "بدو از طیب انفاس این سخن گفت"], "When Candle wept and burned beyond all bounds, Amber burned for her, as friends will burn."],
             [["I’m the least of your Indian servants.", "Your face lights the dark of my eyes.", "My heart, my soul are bound to you,", "all that I have and all I lack."], ["که ای کمتر غلام هندویت من", "سواد چشم از روی تو روشن", "دل و جانم نه تنها بسته تست", "که هست و نیستم وابسته تست"], "Your face lights the dark of my eyes."],
@@ -7657,7 +7717,7 @@ void main(){
             [["I’ll lay incense on the coals in his name", "and see how that poor soul fares.", "Though he rides the sky’s crest like the moon", "or lies buried deep as Qarun’s treasure,"], ["بنام او نهم بویی بر آتش", "به بینم چیست حال آن بلاکش", "اگر چه مه بود بر اوج گردون", "وگر زیر زمین چون گنج قارون"], "I’ll lay incense on the coals in his name and see how that poor soul fares."],
             [["though he lie like gold in granite,", "I’ll draw him from the rock for you.", "I’ll see what peace, what patience he has left,", "and tell his sorrows, one by one."], ["وگر چون زر بود در سنگ خارا", "کنم بهر تواش از سنگ پیدا", "به بینم حالت صبر و سکونش", "بگویم یک بیک حال درویش"], "I’ll see what peace, what patience he has left, and tell his sorrows, one by one."],
           ] },
-          { id: "ahli-36", legacyWord: "INCENSE", title: "The Candle and the Moth · 36", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh36", section: "Amber burns incense and learns of Moth", originalTitle: "بونهادن عنبر بر آتش و خبر یافتن از پروانه", pages: [
+          { id: "ahli-36", title: "The Candle and the Moth · 36", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh36", section: "Amber burns incense and learns of Moth", originalTitle: "بونهادن عنبر بر آتش و خبر یافتن از پروانه", pages: [
             [["Blest the wounded heart that has a friend,", "blest the friend who has a share in grief.", "Let fire kindle in the heart of one,", "the other burns for love of that one too."], ["خوشا دلخسته یی کور است یاری", "خوشا یاری که دارد غمگساری", "گر این را آتشی در دل فروزد", "دل او هم ز بهر این بسوزد"], "Blest the wounded heart that has a friend, blest the friend who has a share in grief."],
             [["How helpless, one who has no friend,", "how sorrowful, a heart that grieves alone.", "At sight of Candle so distraught,", "Amber laid incense on the coals."], ["اسیر آنکس که او یاری ندارد", "حزین آن دل که غمخواری ندارد", "چو عنبر دید حال او مشوش", "نهاد از بهر او بویی بر آتش"], "At sight of Candle so distraught, Amber laid incense on the coals."],
             [["As Amber’s own perfume rose in the fire,", "the signs of the unseen grew clear.", "I see him shaken to the core.", "I see him trembling in distress."], ["در آتش بوی خود عنبر چو بنهاد", "رموز غیب گویی کرد بنیاد", "که حالی منقلب می بینم او را", "بغایت مضطرب می بینم او را"], "I see him trembling in distress."],
@@ -7672,7 +7732,7 @@ void main(){
             [["Now, tulip cheeks and amber hair,", "swaying cypress with a face of flame,", "take heart. Parting scorched your soul.", "Meeting him will light your face."], ["کنون ای لاله روی عنبرین موی", "سهی قد سرو ناز آتشین روی", "مخور غم گرچه جانت هجر او سوخت", "که خواهد رویت از وصل وی افروخت"], "Parting scorched your soul."],
             [["Far in the flesh, in spirit close,", "out of your sight, your heart’s companion.", "What if I say you two shall meet?", "Far as it seems, the hour is near."], ["بصورت دور و در معنی قرین است", "برون از چشم و در دل همنشین است", "وصال او گرت گویم نصیب است", "بعیدست این ولیکن عنقریب است"], "Far as it seems, the hour is near."],
           ] },
-          { id: "ahli-37", legacyWord: "BRING HIM TO ME", title: "The Candle and the Moth · 37", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh37", section: "Candle begs Amber to reunite her with Moth", originalTitle: "تضرع کردن شمع پیش عنبر و التماس مواصلت با پروانه", pages: [
+          { id: "ahli-37", title: "The Candle and the Moth · 37", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh37", section: "Candle begs Amber to reunite her with Moth", originalTitle: "تضرع کردن شمع پیش عنبر و التماس مواصلت با پروانه", pages: [
             [["Strange, how love and pain together", "bring the highest down so low.", "Be king of kings, you turn a beggar,", "praying blessings on your slave."], ["عجب حالی است عشق و دردمندی", "که با پستی کشد کار بلندی", "که گر شانشهی درویش گردی", "دعا گوی غلام خویش گردی"], "Strange, how love and pain together bring the highest down so low."],
             [["When Candle heard the news from Amber,", "she knew the hour had come to plead.", "She parted reverent lips and said,", "From you I breathe the scent of love alone."], ["چو شمع از عنبر آن احوال بشنید", "نیاز و دردمندی مصلحت دید", "زبان بگشاد و گفت از روی عزت", "که ناید از تو جز بوی محبت"], "She parted reverent lips and said, From you I breathe the scent of love alone."],
             [["You’re the bright black of my eye,", "the dark core of my grieving heart,", "first link in the chain of curling hair,", "beauty spot on every moonlike face."], ["تویی روشن سواد دیده من", "سویدای دل غمدیده من", "تویی سر حلقه زنجیر مویان", "به خوبی خال روی ماه رویان"], "You’re the bright black of my eye, the dark core of my grieving heart, first link in the chain of curling hair, beauty spot on every moonlike face."],
@@ -7688,7 +7748,7 @@ void main(){
             [["Who could catch him, fairy beauty?", "He’ll flow like water, fly back like fire.", "With Wind forever on the hunt,", "best send no letter with the runner."], ["نگیرد هیچکس او را پریوش", "رود چون آب و باز آید چو آتش", "چو نبود باد را از جستجو ایست", "بقاصد نامه دادن مصلحت نیست"], "He’ll flow like water, fly back like fire."],
             [["Someone must steal away to him", "and bear your message, mouth to ear.", "And who could carry such a word?", "Who but your own Light?"], ["یکی باید بسوی او نهانی", "رساند از تو پیغام زبانی", "رسولی کین رسالت زو برآید", "بجز نور تو غیری را نشاید"], "Who but your own Light?"],
           ] },
-          { id: "ahli-38", legacyWord: "LIGHT GOES FORTH", title: "The Candle and the Moth · 38", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh38", section: "Candle sends Light as her messenger to Moth", originalTitle: "رسول فرستادن شمع نور را بسوی پروانه", pages: [
+          { id: "ahli-38", title: "The Candle and the Moth · 38", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh38", section: "Candle sends Light as her messenger to Moth", originalTitle: "رسول فرستادن شمع نور را بسوی پروانه", pages: [
             [["Here was an envoy, like the Prophet unlettered,", "who knew by heart the secret never writ.", "From the heart’s throne the Gabriel of vision", "brought reason’s envoy word of this."], ["رسولی بود امی چون پیمبر", "که بی خط سر پنهان بودش از بر", "رسول عقل را جبریل الهام", "ز عرش دل چنین آورد پیغام"], "Here was an envoy, like the Prophet unlettered, who knew by heart the secret never writ."],
             [["Among her friends one walked beside", "her heart, a traveller on the Path.", "So bright within, they named him Light,", "and far his fame as herald spread."], ["که شمعش همره دل از رفیقان", "رفیقی بود از صاحب طریقان", "ازین روشن ضمیری نام او نور", "بعنوان رسولی گشته مشهور"], "So bright within, they named him Light, and far his fame as herald spread."],
             [["Swift as the lightning out of Yemen,", "he left the galloping wind behind.", "Before a soul could draw a breath", "he’d circled earth like dawn in one breath."], ["سبک سیری که چون برق یمانی", "نکردی باد با او همعنانی", "چو صبح از سرعتش تا کس زدی دم", "بیکدم گشته بودی گرد عالم"], "Swift as the lightning out of Yemen, he left the galloping wind behind."],
@@ -7708,7 +7768,7 @@ void main(){
             [["Let me see your spirit’s face.", "Let your brow make clear my way.", "Without your face to lend me light,", "how little will my work shine forth!"], ["نمایی صورت روحانی خود", "گشایی کارم از پیشانی خود", "که گر روی تو پشتیبان نباشد", "فروغ کار من چندان نباشد"], "Let your brow make clear my way."],
             [["Unveil the sun of your beauty.", "By your own light show me the way."], ["ز خورشید جمالت پرده بگشای", "ره مقصد بنور خویش بنمای"], "By your own light show me the way."],
           ] },
-          { id: "ahli-39", legacyWord: "VEIL OF NIGHT", title: "The Candle and the Moth · 39", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh39", section: "Candle steps beyond the lantern’s veil and Light sets out in search of Moth", originalTitle: "بیرون آمدن شمع از پرده فانوس و روان شدن نور بجستجوی پروانه", pages: [
+          { id: "ahli-39", title: "The Candle and the Moth · 39", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh39", section: "Candle steps beyond the lantern’s veil and Light sets out in search of Moth", originalTitle: "بیرون آمدن شمع از پرده فانوس و روان شدن نور بجستجوی پروانه", pages: [
             [["If lovers sometimes have to wait", "behind the veil and learn restraint,", "who wonders when desire grows strong", "and out they slip, without a summons?"], ["اگر عاشق گهی بهر صبوری", "بود در پرده عصمت ضروری", "عجب نبود چو گردد شوق افزون", "که آید بی سبب از پرده بیرون"], "If lovers sometimes have to wait behind the veil and learn restraint, who wonders when desire grows strong and out they slip, without a summons?"],
             [["When Candle willed the veil to part,", "her will alone drew rose from bud.", "A servant came and kissed the ground,", "then gathered up the lantern’s skirts."], ["گشاد پرده چونشمع آرزو کرد", "بهمت گل برون از غنچه آورد", "درآمد خادم و دامان فانوس", "به خدمت در میان زد از زمین بوس"], "When Candle willed the veil to part, her will alone drew rose from bud."],
             [["Candle cast her veil aside", "and lit the world with her own light.", "Set free, she laughed like an opening rose,", "like Joseph walking out of prison."], ["جمال شمع چون برقع برانداخت", "جهان روشن به نور خویشتن ساخت", "از آزادی چو گل خندان برآمد", "تو گفتی یوسف از زندان برآمد"], "Candle cast her veil aside and lit the world with her own light."],
@@ -7717,7 +7777,7 @@ void main(){
             [["Through every window on his way", "he lit the eyes of beast and demon.", "He sought until the search wore him away,", "and found at last the one he sought."], ["به هر منزل که از روزن همیرفت", "به چشم دیو و دد روشن همیرفت", "چنان جستش که گشت از جستجوست", "ولیکن یافت آخر آنچه می جست"], "Through every window on his way he lit the eyes of beast and demon."],
             [["Seeker, never cease to seek.", "In seeking lies the finding."], ["مدار ایطالب از جویندگی دست", "که در جویندگی یا بندگی هست"], "In seeking lies the finding."],
           ] },
-          { id: "ahli-40", legacyWord: "FOLDED WINGS", title: "The Candle and the Moth · 40", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh40", section: "Light finds Moth in distress and tells him how Candle suffers for love", originalTitle: "یافتن نور پروانه را بحالت زار و حال شمع را در عشق با او گفتن", pages: [
+          { id: "ahli-40", title: "The Candle and the Moth · 40", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh40", section: "Light finds Moth in distress and tells him how Candle suffers for love", originalTitle: "یافتن نور پروانه را بحالت زار و حال شمع را در عشق با او گفتن", pages: [
             [["Light never rested in his search", "till he found Moth, drunk with love.", "So lost was Moth to human sight,", "lost even to the eye within the eye."], ["چو نور از جستجو یک لحظه ننشست", "رسید آخر بدان پروانه مست", "چنان دیدش که بود از چشم مردم", "به چشم مردمان چشم خود گم"], "Light never rested in his search till he found Moth, drunk with love."],
             [["Say he was the shadow of a thought,", "and even that I would have dreamt.", "Fallen, wing folded upon wing,", "his book shut, he lay a single leaf."], ["اگر گویم خیالی مینمودی", "خیال من بود کان هم نبودی", "فتاده بالها در هم کشید", "ورق برهم زده گشته جریده"], "Fallen, wing folded upon wing, his book shut, he lay a single leaf."],
             [["So fierce the brand that burned in him,", "his very shadow branded earth.", "His body wept as his eyes wept,", "grief eating at his wounded heart."], ["چنانش سوز داغ از سر گذشته", "که خاک از سایه او داغ گشته", "تنش چون مردمان دیده خویش", "ز غم در عین زاری با دل ریش"], "His body wept as his eyes wept, grief eating at his wounded heart."],
@@ -7731,7 +7791,7 @@ void main(){
             [["You gave me grief. Now share my grief.", "Come heal this ailing heart of mine.", "In all my pain who hears my cry?", "No one but you. No one but you."], ["چو غمگین کردیم غمخوار من شو", "شفا بخش دل بیمار من شو", "درین محنت کسم فریاد رس نیست", "و گر باشد کسی، غیر از تو کس نیست"], "Come heal this ailing heart of mine."],
             [["Since your kindness lit my lamp,", "my hand will never loose your hem.", "In kindness open me a door,", "show me the road to my heart’s Kaaba."], ["چو از لطف چراغم گشت روشن", "ندارم بعد ازین دستت ز دامن", "دری بروی من از لطف بگشای", "رهی بر کعبه مقصود بنمای"], "In kindness open me a door, show me the road to my heart’s Kaaba."],
           ] },
-          { id: "ahli-41", legacyWord: "SHE LIGHTS A LAMP", title: "The Candle and the Moth · 41", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh41", section: "Light guides Moth to Candle", originalTitle: "دلالت کردن نور، پروانه را بسوی شمع", pages: [
+          { id: "ahli-41", title: "The Candle and the Moth · 41", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh41", section: "Light guides Moth to Candle", originalTitle: "دلالت کردن نور، پروانه را بسوی شمع", pages: [
             [["On whomsoever Fortune sets her eyes", "she lights a lamp out of the unseen.", "To light one candle for a beggar", "she strikes a flame from granite."], ["سعادت بر کسی چون دیده دوزد", "ز غیب او را چراغی برفروزد", "اگر شمعی برافروزد گدا را", "برآرد آتشی از سنگ خارا"], "To light one candle for a beggar she strikes a flame from granite."],
             [["Fortune cast a kindly eye", "and lifted that mote gently from the dust.", "Light, his friend and guide, showed him afar", "the beauty of Candle that sets hearts ablaze."], ["چو دولت دیده اقبال بگماشت", "بمهر آن ذره را از خاک برداشت", "نشان دادش ز یاری رهبر نور", "جمال دلفروز شمع از دور"], "Fortune cast a kindly eye and lifted that mote gently from the dust."],
             [["One glimpse of Candle and the poor soul,", "drunk with love, forgot he lived.", "So lost was he in longing for her", "that every trace of life was gone."], ["چو آن مسکین نظر بر شمعش افتاد", "ز مستی هستی خود رفتش از یاد", "ز شوق شمع بیخود شد بدان نحو", "که نقش زندگی گردید از او محو"], "So lost was he in longing for her that every trace of life was gone."],
@@ -7742,7 +7802,7 @@ void main(){
             [["He turned toward that sun as Majnun", "turned in longing toward his Layla.", "When wings would bear him no farther, he ran,", "beating the road like a bird with its throat cut."], ["نمودی سوی آن خورشید میلی", "بدان شوقی که مجنون را به لیلی", "چو ماندی از پریدن میدویدی", "به ره چون مرغ بسمل می طپیدی"], "When wings would bear him no farther, he ran, beating the road like a bird with its throat cut."],
             [["Come what might, his will bore him", "at last to Fortune’s door."], ["به هر حالی که بود از راه همت", "رسید آخر به منزلگاه دولت"], "Come what might, his will bore him at last to Fortune’s door."],
           ] },
-          { id: "ahli-42", legacyWord: "THEIR EYES MEET", title: "The Candle and the Moth · 42", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh42", section: "Moth and Candle meet, and Moth gives his life", originalTitle: "بهم رسیدن پروانه و شمع و فدا کردن پروانه خود را", pages: [
+          { id: "ahli-42", title: "The Candle and the Moth · 42", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh42", section: "Moth and Candle meet, and Moth gives his life", originalTitle: "بهم رسیدن پروانه و شمع و فدا کردن پروانه خود را", pages: [
             [["How the heart burns in that instant", "when lovers’ eyes alight on one another.", "When lover looks in lover’s eyes,", "you’d say the world had caught fire."], ["عجب وقتی جگر سوزست آندم", "که افتد عاشقان را دیده برهم", "دو عاشق را نظر چون برهم افتد", "تو گویی آتشی در عالم افتد"], "When lover looks in lover’s eyes, you’d say the world had caught fire."],
             [["The two exchanged a single glance.", "From deep in both a single sigh arose.", "From both their eyes, in bitter grief,", "tears broke loose and poured unchecked."], ["چو کردند آن دو تن درهم نگاهی", "برآمد از درون هر دو آهی", "ز چشم هر دو از غم زار زاری", "برآمد گریه بی اختیاری"], "The two exchanged a single glance."],
             [["Each time she looked at Moth, her eyes", "filled to the brim with tears of joy.", "Each time she turned to look again,", "the bird of her soul took wing with longing."], ["نظر چون شمع را بر وی فتادی", "ز چشمش گریه شادی گشادی", "بپروانه نظر چون باز میکرد", "ز شوقش مرغ جان پرواز میکرد"], "Each time she turned to look again, the bird of her soul took wing with longing."],
@@ -7762,7 +7822,7 @@ void main(){
             [["Beware the lover loose with vows", "who wins a name by naming love,", "whose love is all deceit and show,", "who knows the tricks of an old fox,"], ["نه ز انسان عاشقان سست پیمان", "که سازد شهره خود در عشق جانان", "نباشد عشق او جز کید و تزویر", "که گردد حیله ور چون روبه پیر"], "Beware the lover loose with vows who wins a name by naming love"],
             [["who tricks the fair into submission", "and shames himself and his beloved.", "Let me turn back to my tale", "and tell what grief befell poor Candle."], ["بحیله دلبران را رام سازد", "خود و معشوق را بد نام سازد", "ازین جا باز گردم سوی مقصود", "بگویم حال شمع محنت آلود"], "Let me turn back to my tale and tell what grief befell poor Candle."],
           ] },
-          { id: "ahli-43", legacyWord: "AN OCEAN", title: "The Candle and the Moth · 43", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh43", section: "Candle mourns Moth and gives her soul to her beloved", originalTitle: "ماتمداری شمع برای پروانه و جان بجانان سپردن", pages: [
+          { id: "ahli-43", title: "The Candle and the Moth · 43", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh43", section: "Candle mourns Moth and gives her soul to her beloved", originalTitle: "ماتمداری شمع برای پروانه و جان بجانان سپردن", pages: [
             [["Blest those friends whose mercy is an ocean,", "companions in life, companions in death.", "How fine the fire worshipper’s custom,", "to enter the fire with the body of a friend."], ["خوش آن یاران که دریای شفیقند", "به مرگ و زندگی با هم رفیقند", "عجب ز آتش پرست این شیوه نیکوست", "که در آتش رود با پیکر دوست"], "Blest those friends whose mercy is an ocean, companions in life, companions in death."],
             [["Such is the lover’s path and creed.", "Who saves his life has sinned.", "When that Majnun of the lane of kindness", "burned the garments of his life,"], ["طریق و مذهب عاشق چنانست", "که هر کو خودنکشت از عاصیانست", "چو آن مجنون کوی مهربانی", "در آتش سوخت رخت زندگانی"], "Such is the lover’s path and creed."],
             [["Candle’s heart cried out in grief.", "Her eyes gave rise to such a flood", "the waters boiled and overflowed,", "and fed by water, longing’s fire roared."], ["دل شمع از غمش در شیون آویخت", "ز آب چشم خود طوفان برانگیخت", "بسر رفت آن چشمش بسکه جوشید", "وز آن آب آتش شوقش خروشید"], "Candle’s heart cried out in grief."],
@@ -7781,7 +7841,7 @@ void main(){
             [["When lovers walk the Path upright,", "their earthly love turns into truth itself.", "Where love melts the very soul away,", "who calls it mere appearance speaks untruth."], ["چو عاشق راست پوید در طریقت", "مجاز او شود عین حقیقت", "هر آن عشقی که محض جانگدازیست", "حقیقت نیست گر گویی مجازیست"], "When lovers walk the Path upright, their earthly love turns into truth itself."],
             [["May both their souls be filled with light.", "May the story of their love go far."], ["روان هر دوشان پر نور بادا", "حدیث عشقشان مشهور بادا"], "May both their souls be filled with light."],
           ] },
-          { id: "ahli-44", legacyWord: "TAKE IT TO HEART", title: "The Candle and the Moth · 44", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh44", section: "The close of the book", originalTitle: "خاتمت کتاب", pages: [
+          { id: "ahli-44", title: "The Candle and the Moth · 44", author: "Ahlī Shīrāzī", lang: "FA", url: "https://ganjoor.net/ahli/shamopar/sh44", section: "The close of the book", originalTitle: "خاتمت کتاب", pages: [
             [["Praise God, the work so well begun", "is done. Life granted me the time.", "Heaven gave me leave to prosper,", "lit in love the candle of my wish."], ["بحمدالله که این فرخنده بنیاد", "بپایان آمد و عمرم امان داد", "فلک پروانه توفیق دادم", "ز مهر افروخت این شمع مرادم"], "Praise God, the work so well begun is done."],
             [["Good fortune, of her own sweet grace,", "lit my lamp at the guiding flame.", "With so much wit assembled here,", "what grace could I bring to the feast?"], ["سعادت کرد از عین عنایت", "چرا غم روشن از شمع هدایت", "درین مجلس که چندین ذوفنون بود", "ز من این مجلس آرایی فزون بود"], "Good fortune, of her own sweet grace, lit my lamp at the guiding flame."],
             [["Yet one great heart has seen me fed", "and nourished by his bounty.", "Like a pistachio my heart splits with joy.", "I owe him the marrow of my bones."], ["ولی صاحبدلی کز دولت او", "تنم پرورده شد در نعمت او", "دلم چون پسته شاد از نعمت اوست", "که مغز استخوان از دولت اوست"], "Like a pistachio my heart splits with joy."],

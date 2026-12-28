@@ -122,8 +122,11 @@ function campaignContext() {
   return ctx;
 }
 vm.runInContext(`
-  assert.equal(anthologyStart, 1010);
-  assert.equal(STAGES[anthologyStart - 1].word, "AND I AM HOME");
+  assert.equal(anthologyStart, 10);
+  assert.equal(STAGES[anthologyStart].id, "swarth:1");
+  assert.equal(versesStart, 590);
+  assert.equal(STAGES[versesStart - 1].word, "LET THOSE WHO HAVE A HEART TAKE IT TO HEART");
+  assert.equal(STAGES[versesStart].word, "I GO BAREFOOT");
   assert.equal(STAGES.length, 1590);
   assert.equal(signals.filter(Boolean).length, 1, "only build Morse rows for visited stages");
   const stanzas = poem().trim().split(/\\n\\n/);
@@ -131,10 +134,6 @@ vm.runInContext(`
   assert(stanzas.every(s => s.split("\\n").length === 10));
   assert.equal(levelNeeds(14).join(), "8", "Classic keeps its long streaks");
   assert.equal(new Set(STAGES.map(s => s.id)).size, STAGES.length);
-  store("moth.worlds.cleared", "2");
-  assert.equal(savedLines().join(), "moon", "an old clear carries over the matching line only");
-  store("moth.worlds.cleared", "8");
-  assert.equal(savedLines().join(), "moth,moon", "finishing the old trail keeps both openers");
   unlockStages(STAGES.length);
   const randomState = w.ra;
   const skiesSeen = new Set(), motifs = new Set();
@@ -165,7 +164,7 @@ vm.runInContext(`
       assert.equal(row.needs.join(), Array.from(MORSE[row.letter], m => m === "-" ? 2 : 1).join(),
         "each Worlds dash is an independent pair");
     const cost = rows.reduce((n, row) => n + row.needs.reduce((a, b) => a + b), 0);
-    if (i < anthologyStart) assert(cost <= 68 && letters.length <= 18 && stage.word.length <= 22 && stage.word.split(" ").length <= 5, stage.word);
+    if (!stage.work) assert(cost <= 68 && letters.length <= 18 && stage.word.length <= 22 && stage.word.split(" ").length <= 5, stage.word);
     if (i < openingLength) assert.equal(cost, costs[i]);
     if (i % 10 === 0) assert(stage.plain);
     const rhythm = beats.map(b => (b.gap === 160 ? "." : "-") + (b.boundary ? " / " : b.rest ? " " : ""));
@@ -266,7 +265,7 @@ vm.runInContext(`
     assert(!tunnel);
   }
   assert(soloCampaign && w.stage === openingLength && campaignCleared() === openingLength);
-  assert.equal(STAGES[w.stage].word, "I GO BAREFOOT");
+  assert.equal(STAGES[w.stage].word, "THE ROOM IS FULL OF MOTHS");
   leaveSky();
   selectStage(2);
   assert.equal(campaignIndex(), 2);
@@ -303,6 +302,67 @@ vm.runInContext(`
   selectBoard(false); press();
   assert(w.stage === -1 && daily && !w.p.canLift);
 `, flight);
+storage.clear();
+vm.runInContext(`
+  unlockStages(2); selectStage(2); press();
+  const s = signals[2];
+  const hit = (type, cr = 0) => land(mkNode(0, -400, 20, { type }), !cr, cr, 20, 0);
+  hit("drift");
+  hit("plain"); hit("drift");
+  assert(s.pairs.has("plain") && s.pairs.has("drift"), "two colors can wait on one dash");
+  hit("drift", 8);
+  assert(s.pairs.has("plain") && !s.pairs.has("drift"), "a graze breaks just its color");
+  hit("plain");
+  assert.equal(s.best[0], kindRank.drift, "highest mark colors A even when its last pair is plain");
+  hit("drift");
+  assert.equal(s.best[1], 0, "unfinished letters have no record");
+`, campaignContext());
+vm.runInContext(`
+  unlockStages(2); selectStage(2); press();
+  const s = signals[2];
+  assert.equal(s.best.join(""), "20000");
+  assert.equal(s.rows[1].lit[0], "drift", "a saved dot keeps its color");
+  const plain = () => land(mkNode(0, -400, 20), true, 0, 20, 0);
+  for (let i = 0; i < 4; i++) plain();
+  assert.equal(s.best[1], kindRank.drift);
+  while (s.index < s.rows.length) plain();
+  leaveSky(); selectStage(2); press();
+  plain(); plain(); plain();
+  assert.equal(s.best[0], kindRank.drift, "a lower replay cannot dim a letter");
+`, campaignContext());
+storage.clear();
+vm.runInContext(`
+  unlockStages(3); selectStage(3); press();
+  const s = signals[3];
+  const point = (k, cr = 0) => land(w.sign.pts[k], !cr, cr, 20, 0);
+  function completeFigure(graze = -1) {
+    addSign();
+    for (const [i, k] of w.sign.z.o.entries()) point(k, i === graze ? 12 : 0);
+  }
+  addSign();
+  const [first, ...rest] = w.sign.z.o;
+  point(first);
+  assert(!s.marks && !s.pairs.size, "a single constellation point gives no Morse credit");
+  rest.forEach(k => point(k));
+  assert.equal(s.marks, "6", "a full head-on constellation earns one dot");
+  completeFigure(1);
+  assert.equal(s.marks, "6", "a grazed figure does not count");
+  completeFigure();
+  assert.equal(s.best[0], 6);
+  assert.equal(s.rows[1].letter, "T");
+  completeFigure();
+  assert(s.pairs.has("sign") && !s.best[1]);
+  completeFigure(0);
+  assert(!s.pairs.has("sign"), "an off-center constellation point breaks the constellation chain");
+  completeFigure();
+  const touch = (type, cr = 0) => land(mkNode(0, -400, 20, { type }), !cr, cr, 20, 0);
+  touch("plain"); touch("fade"); touch("plain", 8);
+  assert(s.pairs.has("sign") && s.pairs.has("fade") && !s.pairs.has("plain"));
+  completeFigure();
+  assert.equal(s.best[1], 6, "two complete figures earn the dash across other colors");
+  assert(s.pairs.has("fade"), "completing another color leaves fade waiting");
+`, campaignContext());
+storage.clear();
 const retry = campaignContext();
 vm.runInContext(`
   unlockStages(STAGES.length);
@@ -312,15 +372,15 @@ vm.runInContext(`
   const goal = signals[2];
   for (let i = 0; i < 7; i++) hit();
   assert.equal(goal.index, 1, "A and the three dots of L survive a word boundary");
-  assert.equal(goal.rows[1].streak, 1);
+  assert.equal(goal.pairs.size, 1);
   const perch = w.p.node;
   land(perch, true, 0, 20, 0);
-  assert.equal(goal.rows[1].streak, 1, "revisits cannot advance a streak");
+  assert.equal(goal.pairs.size, 1, "revisits cannot advance a streak");
   die("test");
   w.p.deadT = 1;
   press();
   assert.equal(goal.index, 1);
-  assert(goal.rows[1].lit.filter(Boolean).length === 3 && !goal.rows[1].streak, "retry keeps groups, never a partial streak");
+  assert(goal.rows[1].lit.filter(Boolean).length === 3 && !goal.pairs.size, "retry keeps groups, never a partial streak");
   hit();
 `, retry);
 const restored = campaignContext();
@@ -330,7 +390,7 @@ vm.runInContext(`
   press();
   const goal = signals[2];
   assert.equal(goal.index, 1);
-  assert(goal.rows[1].lit.filter(Boolean).length === 3 && !goal.rows[1].streak);
+  assert(goal.rows[1].lit.filter(Boolean).length === 3 && !goal.pairs.size);
   w.p.pot.score = w.charge = 500;
   step();
   assert(!w.gate, "points cannot open a Worlds wormhole");
@@ -342,7 +402,7 @@ vm.runInContext(`
   const m = signals[1].rows[0];
   const catchStar = (cr = 0) => land(mkNode(0, -400, 20), !cr, cr, 20, 0);
   catchStar(); catchStar(); catchStar(); catchStar(9);
-  assert(m.lit[0] && !m.lit[1] && !m.streak, "a graze keeps the first dash and breaks the next pair");
+  assert(m.lit[0] && !m.lit[1] && !signals[1].pairs.size, "a graze keeps the first dash and breaks the next pair");
 `, campaignContext());
 vm.runInContext(`
   unlockStages(1); selectStage(1); press();
@@ -354,9 +414,9 @@ vm.runInContext(`
 storage.clear();
 vm.runInContext(`
   unlockStages(openingLength);
-  assert.equal(campaignIndex(), 10, "existing chapter finishers resume on the first new line");
+  assert.equal(campaignIndex(), 10, "the opening chapter leads straight into the book");
   selectStage(11);
-  assert.equal(campaignIndex(), 10, "the next stanza stays locked");
+  assert.equal(campaignIndex(), 10, "the second page stays locked");
   selectStage(10);
   press();
   const first = signals[10];
@@ -368,7 +428,7 @@ vm.runInContext(`
 const library = gameContext();
 library.assert = assert;
 vm.runInContext(`
-  const book = STAGES.slice(anthologyStart);
+  const book = STAGES.slice(anthologyStart, versesStart);
   const works = book.filter(s => !s.page).map(s => s.work);
   assert.equal(works.length, 70);
   assert.equal(new Set(book.map(s => s.word)).size, 580);
@@ -396,7 +456,7 @@ vm.runInContext(`
   assert.equal(counts.slice(26).reduce((a,b) => a+b) / 2, 1007);
   unlockStages(anthologyStart);
   selectStage(anthologyStart - 1, true);
-  assert.equal(reading.lines.at(-1).line, "AND I AM HOME");
+  assert.equal(reading.lines.at(-1).line, "THE MOON CALLS ME HOME");
   assert(!adjacentPage(1), "locked translations stay hidden");
   returnToTrail();
   assert.equal(campaignIndex(), anthologyStart);
@@ -415,7 +475,7 @@ vm.runInContext(`
   assert.equal(reading.page, 0);
   assert(!adjacentPage(1));
   returnToTrail();
-  unlockStages(STAGES.length);
+  unlockStages(versesStart);
   selectStage(anthologyStart - 1, true);
   let pages = 0;
   for (const [i, work] of works.entries()) {
@@ -438,29 +498,25 @@ vm.runInContext(`
     }
     assert.equal(lines, counts[i], work.id);
   }
-  assert(!adjacentPage(1));
-  while (pages--) adjacentPage(-1)();
+  assert(!adjacentPage(1), "the book does not reveal a locked stanza");
+  unlockStages(STAGES.length);
+  for (let i = versesStart; i < STAGES.length; i += stanzaLength) {
+    adjacentPage(1)();
+    assert.equal(reading.start, i);
+    assert.deepEqual(reading.lines.map(r => r.line), STAGES.slice(i, i + stanzaLength).map(s => s.word));
+  }
   assert.equal(reading.lines.at(-1).line, "AND I AM HOME");
+  assert(!adjacentPage(1));
+  for (let i = STAGES.length - stanzaLength; i >= versesStart; i -= stanzaLength) adjacentPage(-1)();
+  assert.equal(reading.start, versesStart - 1);
+  assert.equal(reading.work.id, "ahli-44");
+  while (pages--) adjacentPage(-1)();
+  assert(!adjacentPage(-1));
+  assert.equal(reading.lines.at(-1).line, "THE MOON CALLS ME HOME");
   returnToTrail();
   assert(!reading && !soloCampaign);
   assert.equal(campaignIndex(), anthologyStart, "return to the stage selected before reading");
 `, library);
-vm.runInContext(`
-  store(campaignKey, JSON.stringify([...STAGES.slice(0, anthologyStart).map(s => s.id), "swarth", "unknown"]));
-  assert.equal(savedLines().length, anthologyStart + 6);
-  store("moth.worlds.groups.onofri.I LIFT THE GLASS.pairs", 3);
-  unlockStages(anthologyStart);
-  assert.equal(campaignCleared(), anthologyStart + 6);
-  selectStage(anthologyStart + 6);
-  assert.equal(signals[w.stage].bank, 3, "carry unfinished work to its first page");
-  selectStage(anthologyStart + 5, true);
-  assert.equal(reading.page, 5, "old work unlocks keep every page");
-  assert(!adjacentPage(1));
-  adjacentPage(-1)();
-  assert.equal(reading.page, 4);
-`, Object.assign(gameContext(), { assert, localStorage: {
-  data: new Map(), getItem(k) { return this.data.get(k); }, setItem(k,v) { this.data.set(k, String(v)); }
-} }));
 const arrivals = campaignContext();
 vm.runInContext(`
   draw = () => {};
@@ -496,7 +552,7 @@ vm.runInContext(`
   }
   selectStage(STAGES.length - 1);
   press();
-  assert.equal(STAGES[w.stage].word, "LET THOSE WHO HAVE A HEART TAKE IT TO HEART");
+  assert.equal(STAGES[w.stage].word, "AND I AM HOME");
   openWormhole();
   enterWormhole();
   while (tunnel) flyThrough(1 / 60);

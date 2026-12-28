@@ -34,19 +34,19 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 
 ### Worlds
 
-**The Lamp and the Moon** is the first chapter. Each of its ten stages holds one line. MOTH and MOON use only plain stars. Moving stars arrive with A LAMP. The whole line starts in Morse, and each letter turns gold as you finish it.
+**The Lamp and the Moon** is the first chapter. Each of its ten stages holds one line. MOTH and MOON use only plain stars. Moving stars arrive with A LAMP. The whole line starts in Morse, and each letter takes the color of the highest star you used to complete its marks. Replaying can improve that color. The star below each position shows the community best and fills when you match it. A dim outline means no record yet. Online Worlds shares only the stage and ranks for this feature. These are player-reported records, separate from the verified Classic board.
 
-After the opening chapter, 1,000 original lines follow the moth through an orchard, a harbour, a weaving room and the night sky. Each line is a stage. Each ten-line stanza starts with plain stars.
+Finishing the opening chapter takes you straight to the first of 580 illustrated pages. Each stage spells a sentence from one page in Morse. Where the sentence crosses a page turn, the stage uses a line or clause from that page. Complete the stage and tap its star to read the page. This new order starts a fresh Worlds save. Classic progress stays intact. The book includes shorter poems, quatrains from ʿAṭṭār’s [In the Moth’s Voice](https://ganjoor.net/attar/mokhtarname/bb49), and all sections of Ahlī Shīrāzī’s [The Candle and the Moth](https://ganjoor.net/ahli/shamopar). The 44 sections include all 1,007 couplets in the Ganjoor text. Tap the language pair or press **L** to switch between the English translation and the original on the same page.
 
-The trail then continues for 580 illustrated pages. Each stage spells a sentence from one page in Morse. Where the sentence crosses a page turn, the stage uses a line or clause from that page. Complete the stage and tap its star to read the page. Earlier saves keep every page already earned. The book includes shorter poems, quatrains from ʿAṭṭār’s [In the Moth’s Voice](https://ganjoor.net/attar/mokhtarname/bb49), and all sections of Ahlī Shīrāzī’s [The Candle and the Moth](https://ganjoor.net/ahli/shamopar). The 44 sections include all 1,007 couplets in the Ganjoor text. Tap the language pair or press **L** to switch between the English translation and the original on the same page.
+After the book, 1,000 original lines follow the moth through an orchard, a harbour, a weaving room and the night sky. Each line is a stage. Each ten-line stanza starts with plain stars.
 
-The selected line glows gold. Use the side arrows to read neighbouring stanzas. Tap the back arrow or press **Escape** to return to your place. **Tap to leap** replays the selected line. On a keyboard, use up and down to select a line and left and right to turn the page while reading.
+The selected line glows gold. Use the side arrows to read neighbouring pages and stanzas. Tap the back arrow or press **Escape** to return to your place. **Tap to leap** replays the selected line. On a keyboard, use up and down to select a line and left and right to turn the page while reading.
 
-Land near the centre of a fresh star for a direct hit. A dot takes one hit. Each dash takes two direct hits in a row on the same kind of star. A graze breaks the current pair. Changing star kinds starts a new pair. Dots fill first. The current letter expands into stars within the line. Linked stars show a pair.
+Land near the centre of a fresh star for a direct hit. A dot takes one hit. A dash takes two direct hits of one color. Each color keeps its own chain. A graze breaks only that color. From lowest to highest the stars are plain, drift, twin, pulsar, fade and constellation. A whole constellation hit head-on counts once. A constellation dash takes two full figures, even with other colors in between. Dots fill first. The current letter expands into stars within the line. Linked stars show a pair.
 
 Tap when your wings spread and glow mint at the top of a leap for one extra push. The last letter opens the wormhole. Keep leaping as the stars fall in. The moth bounces once for free and crosses when it falls back to the rim. The moth and stars burst out together. Tap during the crossing or as you emerge to boost the free bounce.
 
-Completed marks and stages stay in this browser when storage is available. Earlier saves keep matching progress on MOTH and MOON. If you fall, tap to retry. Only the unfinished pair resets. Press **Escape** or tap the back arrow to return to the title.
+Completed marks and stages stay in this browser when storage is available. If you fall, tap to retry. Unfinished pairs reset. Press **Escape** or tap the back arrow to return to the title.
 
 <details>
 <summary>Read the chapter and its sources</summary>
