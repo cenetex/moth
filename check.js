@@ -1608,6 +1608,12 @@ const post = (port, body) =>
     trail("unlockStages(10); drawStage(200, 1)");
     assert.equal(labels.join(""), finale + "THE LAMP AND THE MOON");
     readTrail();
+    journey.Image = class {};
+    stop("the-moon-calls-me-home");
+    const prologue = ["Moth Worlds", "THE LAMP AND THE MOON", ...lines.map(s => s.startsWith("WHY") ? s + "?" : s)];
+    assert.deepEqual(readTrail(), prologue);
+    assert.equal(hud.attrs["aria-label"], prologue.join("\n"));
+    assert.equal(trail("plate.img.src"), "plates/front.webp");
     stop("why-not-the-sun");
     assert.deepEqual(readTrail(), lines.map(s => s.startsWith("WHY") ? s + "?" : s),
       "the first full stanza keeps its line breaks and punctuation");
@@ -1964,6 +1970,7 @@ const post = (port, body) =>
 
   const plates = new Set(vm.runInContext('anthology().map(w => w.id.split("-")[0])', game()));
   assert.equal(plates.size, 10);
+  plates.add("front");
   const manifest = fs.readFileSync(path.join(__dirname, "blazium/addfiles.yml"), "utf8");
   for (let i = 0; i < 58; i++) plates.add("pages" + i);
   for (const id of plates) {

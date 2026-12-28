@@ -838,7 +838,7 @@
         const { start, work } = reading;
         const next = start + (side < 0 ? -1 : work ? 1 : stanzaLength);
         if (!cleared(next)) return;
-        const target = pageStart(next);
+        const target = next === openingLength - 1 ? next : pageStart(next);
         return () => selectStage(target, true);
       }
       function selectStage(next, read = false) {
@@ -854,9 +854,12 @@
           for (let i = start; i < start + stanzaLength; i++) {
             if (cleared(i)) lines.push({ stage: i, line: STAGES[i].word + (STAGES[i].question ? "?" : "") });
           }
-          reading = { resume: reading?.resume ?? campaignIndex(), start, lines,
+          const title = next === openingLength - 1 ? "Moth Worlds" : null;
+          reading = { resume: reading?.resume ?? campaignIndex(), start, lines, title,
             since: reading?.start === start ? reading.since : time };
-          cv.setAttribute?.("aria-label", lines.map(r => r.line).join("\n"));
+          const label = lines.map(r => r.line);
+          if (title) label.unshift(title, t(CHAPTER));
+          cv.setAttribute?.("aria-label", label.join("\n"));
         } else closePoem();
         menu.hits = [];
         selectedStage = next;
@@ -4388,6 +4391,7 @@ uniform sampler2D uLandscape;
 uniform vec3 uPaper;
 uniform float uT, uS, uOX, uCy, uScroll, uScrollX, uHue, uDanger;
 uniform vec3 uC;
+uniform vec4 uFlow;
 uniform vec2 uR;
 uniform vec3 uG[2];
 uniform vec2 uV;
@@ -4414,7 +4418,7 @@ void main(){
   vec2 w = vec2((px.x - uOX) / uS, (px.y - uCy) / uS);
   vec2 dC = w - uC.xy; float rC = length(dC) + .001;
   // Deep in the hole everything is black.
-  if (rC < uC.z - 130.) { gl_FragColor = vec4(vec3(.0034, 0., .0102) + (h21(px + uT) - .5) / 255., 1.); return; }
+  if (uFlow.x == 0. && rC < uC.z - 130.) { gl_FragColor = vec4(vec3(.0034, 0., .0102) + (h21(px + uT) - .5) / 255., 1.); return; }
   vec2 b = w; float open = 1.; vec3 add = vec3(0.);
   for (int i = 0; i < 3; i++) {
     vec3 h = uH[i]; if (h.z <= 0.) continue;
@@ -4432,6 +4436,10 @@ void main(){
   }
   vec2 dir = dC / rC; float sn = sin(uT * .06), cs = cos(uT * .06); dir = mat2(cs, sn, -sn, cs) * dir;
   b -= dC / rC * (1800. / max(rC - uC.z + 40., 14.));
+  if (uFlow.x > 0.) {
+    float lens = uFlow.x * exp(-abs(rC - uC.z) / (uC.z + 110.));
+    b += vec2(dC.y, -dC.x) * lens * (.23 + .7 * uFlow.z);
+  }
   vec2 bp = vec2(b.x * uR.x + b.y * uR.y, b.y * uR.x - b.x * uR.y) + vec2(uScrollX, uScroll);
   float n1 = fbm3(bp * .006 + vec2(0., uT * .01)), n2 = fbm3(bp * .013 + vec2(40., -uT * .015));
   vec3 col = vec3(.008, .007, .026);
@@ -4439,6 +4447,10 @@ void main(){
   col += vec3(.9, .95, 1.) * (field(bp, 34.) + .6 * field(bp * 1.7 + 50., 34.));
   if (uPaper.z > 0.) {
     vec2 uv = px / uRes;
+    if (uFlow.x > 0.) {
+      float lens = uFlow.x * exp(-abs(rC - uC.z) / (uC.z * .8));
+      uv -= (dC + .4 * vec2(-dC.y, dC.x)) * lens * uS * .4 / uRes;
+    }
     vec4 paper = texture2D(uLandscape, vec2(uv.x * uPaper.x + uPaper.y, uv.y));
     col = mix(col, paper.rgb, paper.a * uPaper.z);
   }
@@ -4513,9 +4525,17 @@ void main(){
   below = smoothstep(8., -30., rim);
   float swirl = fbm(dir * (7. + min(uC.z, 400.) * .03) + vec2(0., rim * .012 - uT * .35));
   // Doppler beaming: the approaching side of the accretion flow glows brighter.
-  // The orbital direction rotates slowly; relativistic beaming is exaggerated for drama
-  // (Disney exaggeration principle — push the asymmetry past physical to sell the rotation).
   float orbAng = atan(dC.y, dC.x) - uT * .18;
+  float flow = uFlow.x;
+  float q = rC / uC.z;
+  vec2 gas = dir;
+  if (flow > 0.) {
+    float turn = uFlow.y - 1.7 * log(q + .1);
+    gas = mat2(cos(turn), -sin(turn), sin(turn), cos(turn)) * dC / rC;
+    swirl = mix(swirl, fbm(gas * 8. + vec2(0., (q - 1.) * 3. - uT * .6)), flow);
+    rim += flow * (swirl - .5) * 12.;
+    orbAng -= flow * 1.35 * sin(uFlow.y * .6);
+  }
   float doppler = .55 + .45 * cos(orbAng);
   float doppler3 = doppler * doppler * doppler;
   col += vec3(.46, .03, .95) * smoothstep(190., 0., rim) * swirl * swirl * .55 * (1. - below) * doppler;
@@ -4524,7 +4544,6 @@ void main(){
   col += vec3(1., .3, .68) * exp(-abs(rim + 4.) / 3.) * .6 * doppler;
   // Disc warp: the far side of the accretion disc bends over the top of the hole
   // due to gravitational lensing. We draw a faint arc above the hole center.
-  // Disney "secondary action" — it's not the main event but reinforces the gravity.
   float warpR = uC.z * 1.15;
   vec2 warpD = dC;
   // The warp is an elliptical band tilted so the far side arcs over the top.
@@ -4536,6 +4555,25 @@ void main(){
   // Only visible above the hole center (the far side bent toward the observer).
   float warpMask = smoothstep(0., -uC.z * .4, warpD.y) * (1. - below);
   col += mix(vec3(.6, .1, 1.), vec3(1., .35, .7), .5 + .5 * cos(warpAng)) * warpBand * warpSw * warpMask * .35 * doppler;
+  if (flow > 0.) {
+    float clouds = fbm3(gas * 4. + vec2(q * 2., uT * .16));
+    float wisp = fbm3(gas * 14. + clouds * 3. + q * 5.);
+    float shear = (.58 + .42 * gas.x) * clouds * clouds;
+    float edge = q - 1. + (wisp - .5) * .12;
+    vec3 dust = mix(vec3(.34, .015, .6), vec3(1., .12, .38), clouds);
+    vec3 next = pal(uFlow.w) * .83 + .17;
+    vec3 hot = mix(dust, next, .16 + .48 * uFlow.z);
+    float breath = exp(-abs(edge) * 4.5) * (1. - smoothstep(100., 210., rC - uC.z));
+    col += flow * dust * breath * shear * (1.4 + wisp * 3.);
+    if (q < 1. && uFlow.z > 0.) {
+      float inside = uFlow.z * (1. - smoothstep(.7, 1., q));
+      float threads = pow(wisp, 4.) * (.5 + 4. * shear);
+      vec3 sky = hot * (threads + shear * .28) * smoothstep(.015, .27, q);
+      sky += next * (.19 * exp(-q * 9.) + .72 * exp(-q * 98.));
+      sky += (.65 + .35 * next) * field(gas * q * 480., 17.) * .65;
+      col = mix(col, sky, inside);
+    }
+  }
   }
   col += vec3(.5, .03, .28) * uDanger * (1. - below) * .55 * smoothstep(-.2, 1., px.y / uRes.y);
   vec2 q = px / uRes - .5;
@@ -4552,6 +4590,7 @@ void main(){
             antialias: false,
             alpha: false,
           });
+          if (!gl) return;
           const info = gl.getExtension("WEBGL_debug_renderer_info");
           if (
             /swiftshader|llvmpipe|software|basic render/i.test(
@@ -4606,6 +4645,7 @@ void main(){
             "uHue",
             "uScrollX",
             "uC",
+            "uFlow",
             "uR",
             "uG",
             "uV",
@@ -4722,7 +4762,7 @@ void main(){
       }
       // Keep projected lights out of the game state and its rollback snapshots.
       const near = [], lights = [];
-      function drawGL(rc, rs, paper) {
+      function drawGL(rc, rs, paper, flow) {
         if (!gx) return false;
         const { gl, u, A, B, K, Hh } = gx,
           vx = (x, y) => (x - camX) * rc - (y - camY) * rs,
@@ -4811,6 +4851,7 @@ void main(){
         gl.uniform3fv(u.uG, rings());
         gl.uniform2f(u.uV, rc, rs);
         gl.uniform1f(u.uDanger, danger);
+        gl.uniform4f(u.uFlow, flow.power, flow.spin, flow.depth, flow.hue / 360);
         gl.uniform4fv(u.uA, A);
         gl.uniform4fv(u.uB, B);
         gl.uniform3fv(u.uK, K);
@@ -5220,10 +5261,11 @@ void main(){
         g.restore();
       }
 
-      function drawCanopy(u) {
+      function drawCanopy(u, veil = 1) {
         const t = RM ? 0 : time, edge = Math.min(W * 0.26, H * 0.22, 124 * u);
         g.save();
         const haze = g.createRadialGradient(W * 0.5, H * 0.35, 0, W * 0.5, H * 0.35, H * 0.75);
+        g.globalAlpha = veil;
         haze.addColorStop(0, "#2e94681c");
         haze.addColorStop(0.6, "#034b4659");
         haze.addColorStop(1, "#011d33a1");
@@ -5239,7 +5281,7 @@ void main(){
             const d = H * (0.54 - 0.18 * i + 0.07 * side);
             const bend = edge * (0.08 * wind + (i === 1 ? -0.18 : 0.15));
             g.strokeStyle = i === 0 ? "#08272c" : "#327059";
-            g.globalAlpha = 0.72 - 0.16 * i;
+            g.globalAlpha = veil * (0.72 - 0.16 * i);
             g.lineWidth = edge * (0.04 - 0.012 * i);
             g.beginPath();
             g.moveTo(x, 0);
@@ -5253,7 +5295,7 @@ void main(){
           }
           for (let i = 0; i < 6; i++) {
             const len = edge * (0.73 + 0.34 * Math.cos(i * 3 + side));
-            g.globalAlpha = i % 2 ? 0.56 : 0.8;
+            g.globalAlpha = veil * (i % 2 ? 0.56 : 0.8);
             jungleLeaf(edge * (i * 0.3 - 0.22), -edge * 0.08,
               0.64 + i * 0.16 + wind * 0.04, len, len * 0.36, i % 3 === 1);
             jungleLeaf(-edge * 0.1, H - edge * (0.2 * i + 0.12),
@@ -5263,7 +5305,7 @@ void main(){
             const phase = t * (0.7 + i * 0.045) + i * 5.4 + side;
             const x = edge * (0.18 + (i * 0.472 % 1) + 0.14 * Math.cos(phase));
             const y = H * (0.14 + (i * 0.354 % 0.77)) + edge * 0.09 * Math.sin(phase * 1.3);
-            g.globalAlpha = 0.55 + Math.sin(phase * 1.7) * 0.38;
+            g.globalAlpha = veil * (0.55 + Math.sin(phase * 1.7) * 0.38);
             for (const size of [6, 1.3]) {
               g.fillStyle = size > 2 ? "#b5ff6730" : "#edff98";
               g.beginPath();
@@ -5327,7 +5369,7 @@ void main(){
       function drawTunnel(p = 0) {
         const x = camX, y = camY, scale = S;
         const entering = p < CROSS;
-        const dive = entering ? smooth((p - 0.07) / 0.38) : 1 - smooth((p - CROSS) / 0.49);
+        const dive = diveAt(p);
         let fit = scale;
         if (entering) {
           const open = smooth(w.gate.age / 0.55);
@@ -5346,83 +5388,95 @@ void main(){
           S = fit;
           const opacity = entering ? smooth((CROSS - p) / 0.16) : smooth((p - 0.78) / 0.22);
           if (cv.style && glc.style) cv.style.opacity = glc.style.opacity = opacity === 1 ? "" : String(opacity);
-        } else S = fit * Math.pow(Math.hypot(W, H) * 0.6 / (w.hz * fit), dive);
+        } else S = fit * Math.pow(Math.hypot(W, H) * 0.82 / (w.hz * fit), dive);
         draw();
         S = scale;
         camX = x;
         camY = y;
       }
 
-      // Draw inside the same horizon and camera transform as the black hole.
-      function drawThroat(p) {
-        const alpha = (tunnel ? 1 : smooth(w.gate.age / 0.35)) * (1 - smooth((p - 0.62) / 0.32));
-        if (!alpha) return;
-        const rim = w.hz * S, speed = RM ? 0.5 : smooth(p / 0.88);
-        const hue = 285 + (((tunnel?.hue ?? 207) + 255) % 360 - 180) * speed;
-        const light = (h, l, a = 1) => `hsla(${h},95%,${l}%,${a})`;
+      const diveAt = p => p < CROSS ? smooth((p - .07) / (CROSS - .07)) : 1 - smooth((p - CROSS) / .49);
+      const quietHorizon = { power: 0, spin: 0, depth: 0, hue: 0 };
+      function horizonFlow() {
+        if (!w.gate && !tunnel && w.arrival == null) return quietHorizon;
+        const p = tunnel?.t ?? (w.gate ? 0 : 1);
+        const rise = tunnel ? 1 : w.gate ? smooth(w.gate.age / .65) : 1 - smooth(w.arrival / .72);
+        const spin = RM ? 0 : time * 1.24 + (p - 1) * 2.2;
+        const hue = tunnel?.hue ?? skyFor(w.gate ? (w.stage + 1) % STAGES.length : w.stage).hue;
+        return { power: RM ? .35 * rise : rise, spin, depth: RM ? 0 : diveAt(p), hue };
+      }
+
+      // The streak ends on the actual star. Its playable centre never moves.
+      function drawStarWake(n, color) {
+        const d = Math.hypot(n.x, n.y), gap = d - w.hz;
+        if (gap <= 0) return;
+        const drain = !!w.gate;
+        const strength = drain ? w.gate.pull * (1 - smooth(gap / 320))
+          : smooth(gap / 60) * (1 - smooth((w.arrival || 0) / .36));
+        if (strength < .02) return;
+        const length = drain ? 18 + 80 * strength : -Math.min(gap, 125 * strength);
+        const bend = (drain ? -.42 : -.33) * length;
         g.save();
-        g.rotate(-camRot + (RM ? 0 : time * 0.8));
-        g.scale(1 / S, 1 / S);
-        g.shadowBlur = 0;
-        g.globalAlpha = alpha;
-        const r = Math.min(rim, Math.min(W, H) * 0.7);
-        const sky = g.createRadialGradient(0, 0, 0, 0, 0, r);
-        sky.addColorStop(0, "#060619");
-        sky.addColorStop(0.075, "#0e0a28");
-        sky.addColorStop(0.12, light(hue - 28, 56));
-        sky.addColorStop(0.16, light(hue, 28));
-        sky.addColorStop(0.32, light(hue + 36, 16));
-        sky.addColorStop(0.62, light(hue, 12));
-        sky.addColorStop(1, "#030615");
-        g.save();
-        g.beginPath();
-        g.arc(0, 0, rim, 0, TAU);
-        g.clip();
-        g.fillStyle = sky;
-        g.fillRect(-rim, -rim, 2 * rim, 2 * rim);
+        g.translate(n.x, n.y);
+        g.rotate(Math.atan2(n.y, n.x));
         g.globalCompositeOperation = "lighter";
-        g.lineCap = "round";
-        // Project a twisting tube. Each dust streak travels at a fixed speed in depth.
-        const project = (a, z) => {
-          const d = r / z, bend = Math.log(z), turn = a + bend * 0.72 + speed * 2;
-          return [d * (Math.cos(turn) + 0.23 * Math.sin(bend * 2 + speed * 8)),
-            d * (Math.sin(turn) + 0.18 * Math.cos(bend * 2 + speed * 7))];
-        };
-        for (let i = 0; i < 62; i++) {
-          const a = i * 2.4, col = light(hue + 39 * Math.sin(i * 1.76), 58);
-          g.beginPath();
-          for (let j = 0; j <= 40; j++) {
-            const z = 11 * Math.exp(-0.108 * j);
-            g.lineTo(...project(a + 0.11 * Math.sin(z + i + speed * 13), z));
-          }
-          g.strokeStyle = col;
-          g.globalAlpha = alpha * (0.024 + 0.016 * Math.sin(i));
-          g.lineWidth = r * (0.018 + (i % 7) * 0.009);
-          g.stroke();
-          if (i % 3 === 1) {
-            g.lineWidth = 0.7 + i % 2;
-            g.globalAlpha = alpha * 0.26;
-            g.stroke();
-          }
-        }
-        for (let i = 0; i < 380; i++) {
-          const a = i * 2.39996, z = 0.14 + ((i * 3.817 + 30 - speed * 27) % 10);
-          const len = Math.min(z * 0.38, 0.055 + (i % 8) * 0.06);
-          g.globalAlpha = alpha * clamp01((10 - z) * 0.35) * (0.4 + (i % 5) * 0.14);
-          g.strokeStyle = i % 11 === 0 ? "#ffcb75" : light(hue + i % 58 - 23, 68 + i % 27);
-          g.lineWidth = Math.max(0.6, Math.min(4, r * 0.011 / z));
-          g.beginPath();
-          g.moveTo(...project(a, z));
-          g.quadraticCurveTo(...project(a, z + len * 0.45), ...project(a, z + len));
-          g.stroke();
-        }
+        const light = g.createLinearGradient(0, 0, length, bend);
+        light.addColorStop(0, color);
+        light.addColorStop(1, color + "00");
+        g.strokeStyle = light;
+        g.beginPath();
+        g.moveTo(0, 0);
+        g.quadraticCurveTo(length * .55, bend * .22, length, bend);
+        g.globalAlpha = strength * .11;
+        g.lineWidth = 7;
+        g.stroke();
+        g.globalAlpha = strength * .64;
+        g.lineWidth = 1.45;
+        g.stroke();
         g.restore();
-        const band = Math.min(rim * 0.38, Math.min(W, H) * 0.135);
-        const halo = g.createRadialGradient(0, 0, rim - band, 0, 0, rim + band);
-        for (const [stop, l, a] of [[0, 45, 0], [0.42, 62, 0.49], [0.5, 97, 1], [0.54, 75, 0.68], [1, 42, 0]])
-          halo.addColorStop(stop, light(hue, l, a));
-        g.fillStyle = halo;
-        g.fillRect(-rim - band, -rim - band, 2 * (rim + band), 2 * (rim + band));
+      }
+
+      function drawGas({ power, spin, depth, hue }) {
+        g.save();
+        g.globalCompositeOperation = "lighter";
+        g.rotate(spin - camRot);
+        const r = w.hz;
+        g.lineCap = "round";
+        for (let i = 0; i < 48; i++) {
+          const a = i * 2.4, d = r * (1 + .08 * Math.sin(i * 1.7 + spin));
+          const reach = d * (1.15 + .09 * (i % 5));
+          const end = d * (.8 - .65 * depth);
+          g.save();
+          g.rotate(a);
+          const gas = g.createRadialGradient(0, 0, end, 0, 0, reach);
+          gas.addColorStop(0, "#60104b00");
+          if (depth > 0) gas.addColorStop(.4 * depth, "hsl(" + hue + ",64%,21%)");
+          gas.addColorStop((d - end) / (reach - end), i % 3 ? "#ff459f" : "#995aff");
+          gas.addColorStop(1, "#81186600");
+          g.strokeStyle = gas;
+          g.beginPath();
+          for (let j = 0; j <= 20; j++) {
+            const t = j / 20, dist = reach + (end - reach) * t;
+            const turn = -1.7 * Math.log(dist / r + .1);
+            g.lineTo(dist * Math.cos(turn), dist * Math.sin(turn));
+          }
+          g.globalAlpha = power * (.095 + .08 * Math.cos(a));
+          g.lineWidth = d * (.08 + .024 * (i % 5));
+          g.stroke();
+          g.lineWidth *= .19;
+          g.stroke();
+          g.restore();
+        }
+        if (depth) {
+          const light = g.createRadialGradient(0, 0, 0, 0, 0, r);
+          light.addColorStop(0, "hsl(" + hue + ",80%,70%)");
+          light.addColorStop(.04, "hsl(" + hue + ",72%,20%)");
+          light.addColorStop(.27, "#170b29");
+          light.addColorStop(1, "#23053100");
+          g.fillStyle = light;
+          g.globalAlpha = depth;
+          g.fillRect(-r, -r, r * 2, r * 2);
+        }
         g.restore();
       }
 
@@ -5460,7 +5514,8 @@ void main(){
           shY = (rs * recoil.x + rc * recoil.y) * push;
         }
         const sky = skyFor(w.stage), paper = horizonFor(sky);
-        const glOn = drawGL(rc, rs, paper);
+        const flow = horizonFlow();
+        const glOn = drawGL(rc, rs, paper, flow);
         // Include recoil and the full radius of each halo in the clip.
         const onScreen = (x, y, r) => {
           const dx = x - camX, dy = y - camY,
@@ -5487,7 +5542,7 @@ void main(){
         }
         g.globalAlpha = 1;
         if (paper) drawVerseSky(paper, glOn);
-        if (sky ? sky.kind === "grove" : isJungle(w.stage)) drawCanopy(S);
+        if (sky ? sky.kind === "grove" : isJungle(w.stage)) drawCanopy(S, 1 - flow.depth);
         if (reading) {
           menu.hits = [];
           const u = Math.max(0.8, Math.min(W / 400, H / 640, 1.6));
@@ -5618,6 +5673,7 @@ void main(){
             continue;
           }
           const kind = starKind(n), color = !WORLD && !n.seen ? questColors[kind] : null;
+          if (!RM && soloCampaign && (w.gate || tunnel || w.arrival != null)) drawStarWake(n, color || "#ffb550");
           g.strokeStyle = color ? color + "24" : "rgba(90,225,255,.12)";
           g.lineWidth = 1;
           if (!w.gate && !tunnel && w.arrival == null && n.type === "drift") {
@@ -5845,6 +5901,7 @@ void main(){
         g.shadowColor = "rgba(5,2,12,.9)";
         g.shadowBlur = 6;
         if (!tunnel && (WORLD || soloCampaign)) for (const q of pops) {
+          if (w.gate && q.was !== undefined) continue;
           const num = q.was !== undefined,
             k = num ? seg(q.t * q.life, 0.2, 0.6) : 0,
             shown = num ? Math.round(q.was + (q.text - q.was) * k) : q.text,
@@ -5912,7 +5969,7 @@ void main(){
           g.arc(0, 0, w.hz + 60, 0, TAU);
           g.fill();
           // Doppler beaming in 2D fallback: brighter arc on the approaching side.
-          const orbAng2d = RM ? 0 : time * 0.18;
+          const orbAng2d = RM ? 0 : time * 0.18 + flow.power * 1.35 * Math.sin(flow.spin * .6);
           g.globalCompositeOperation = "lighter";
           for (let a = 0; a < 32; a++) {
             const th = (a / 32) * TAU;
@@ -5929,7 +5986,7 @@ void main(){
           g.save();
           g.scale(1, 0.35);
           g.translate(0, -w.hz * 0.85);
-          g.globalAlpha = 0.25;
+          g.globalAlpha = .25 * (1 - flow.power);
           g.strokeStyle = "rgba(180,80,255,.5)";
           g.lineWidth = 4;
           g.beginPath();
@@ -5937,12 +5994,11 @@ void main(){
           g.stroke();
           g.globalAlpha = 1;
           g.restore();
+          if (flow.power) drawGas(flow);
         }
         // Keep the silhouette and the timing cue clear of flares and score pops.
         for (const m of w.moths)
           if (m !== w.p && m.state !== "dead") drawPlayer(m);
-        if (w.gate || tunnel) drawThroat(tunnel?.t || 0);
-        if (w.arrival != null) drawEruption(w.arrival);
         if (tunnel) drawCrossing(tunnel.t);
         if (!tunnel && target) drawBoostAim(target);
         if (!tunnel && w.p.state !== "dead") drawPlayer(w.p, gather);
@@ -6051,59 +6107,6 @@ void main(){
           g.stroke();
         }
       }
-      function drawEruption(age) {
-        const r = w.hz, t = clamp01(age / 0.85);
-        if (t === 1) return;
-        g.save();
-        g.globalCompositeOperation = "lighter";
-        const core = g.createRadialGradient(0, 0, 0, 0, 0, r * 1.6);
-        core.addColorStop(0, "#fffff6");
-        core.addColorStop(0.32, "#ffefcf");
-        core.addColorStop(0.55, "#99dfff");
-        core.addColorStop(0.64, "#977afa7a");
-        core.addColorStop(1, "#8559ff00");
-        g.globalAlpha = (RM ? 0.42 : 1) * (1 - t) ** 3;
-        g.fillStyle = core;
-        g.fillRect(-2 * r, -2 * r, 4 * r, 4 * r);
-        if (!RM) {
-          const wave = r * (1 + 3.6 * eOut(t)), width = 9 + 35 * t;
-          const light = g.createRadialGradient(0, 0, wave - width, 0, 0, wave + width);
-          light.addColorStop(0, "#9484ff00");
-          light.addColorStop(0.42, "#77daff4d");
-          light.addColorStop(0.5, "#ffefd9ab");
-          light.addColorStop(0.58, "#e4afff47");
-          light.addColorStop(1, "#ceadff00");
-          g.globalAlpha = 0.6 * (1 - t) ** 2;
-          g.fillStyle = light;
-          const edge = wave + width;
-          g.fillRect(-edge, -edge, 2 * edge, 2 * edge);
-
-          // A few filaments of the twisting throat unwind past the rim.
-          g.lineCap = "round";
-          for (let i = 0; i < 26; i++) {
-            const u = clamp01((age - (i % 4) * 0.018) / (0.43 + (i % 5) * 0.08));
-            if (!u || u === 1) continue;
-            const reach = 65 + (i * 67) % 145;
-            const head = r * 0.75 + reach * eOut(u), tail = r * 0.75 + reach * u;
-            const a = -HPI + 0.5 + (TAU - 1) * i / 25 + 0.18 * Math.sin(i * 7) * u;
-            g.save();
-            g.rotate(a);
-            g.strokeStyle = i % 3 === 0 ? "#ffcf8a" : "#95dcff";
-            g.beginPath();
-            g.moveTo(tail, -0.22 * (head - tail));
-            g.quadraticCurveTo((head + tail) / 2, 0, head, 0);
-            g.globalAlpha = 0.1 * (1 - u) ** 2;
-            g.lineWidth = 5;
-            g.stroke();
-            g.globalAlpha *= 5;
-            g.lineWidth = 0.8 + (i % 3) * 0.4;
-            g.stroke();
-            g.restore();
-          }
-        }
-        g.restore();
-      }
-
       // The hindwings follow the leading pair a fraction of a beat later.
       function wingBeat(phase, span = 0.73, arc = 0.27) {
         const spread = (t) => RM ? 0.88 : span + arc * Math.sin(t);
@@ -6743,12 +6746,13 @@ void main(){
       }
       let plate;
       function illustration(index, work) {
-        const key = "pages" + Math.floor(index / 10);
-        if (plate?.key !== key || (plate.fallback && plate.cover !== work.id.split("-")[0])) {
+        const key = work ? "pages" + Math.floor(index / 10) : "front";
+        const cover = work?.id.split("-")[0];
+        if (plate?.key !== key || (plate.fallback && plate.cover !== cover)) {
           const img = new Image();
-          const current = plate = { key, img, cover: work.id.split("-")[0] };
+          const current = plate = { key, img, cover };
           img.onerror = () => {
-            if (current.fallback) current.failed = true;
+            if (!cover || current.fallback) current.failed = true;
             else {
               current.fallback = true;
               img.src = "plates/" + current.cover + ".webp";
@@ -6758,7 +6762,7 @@ void main(){
         }
         const { img, fallback } = plate;
         if (!img.complete || !img.naturalWidth) return;
-        if (fallback) return [img, 0, 0, img.naturalWidth, img.naturalHeight];
+        if (!work || fallback) return [img, 0, 0, img.naturalWidth, img.naturalHeight];
         const width = img.naturalWidth / 2, height = img.naturalHeight / 5;
         return [img, index % 2 * width, Math.floor(index % 10 / 2) * height, width, height];
       }
@@ -6860,6 +6864,35 @@ void main(){
           y += size * .3;
         }
       }
+      function drawPrologue(cx, bottom, edge, stage) {
+        const art = illustration();
+        const spread = W >= H && !plate.failed;
+        const gutter = spread ? (W - 2 * edge) * .45 : 0;
+        const width = W - 2 * edge - gutter;
+        const top = spread || plate.failed ? 0 : bottom * .4;
+        if (art) {
+          const ratio = art[3] / art[4];
+          const h = spread ? Math.min(gutter / ratio, bottom * .92) : Math.min(top * .95, width / ratio);
+          const x = spread ? edge + gutter / 2 : cx;
+          g.drawImage(...art, x - h * ratio / 2, ((spread ? bottom : top) - h) / 2, h * ratio, h);
+        }
+        cx += gutter / 2;
+        const step = Math.min((bottom - top) / 14, width / 9);
+        const y = top + (bottom - top - step * 13) / 2;
+        const serif = "px Georgia, 'Times New Roman', serif";
+        g.textAlign = "center";
+        g.font = 1.35 * step + serif;
+        g.fillStyle = RATI.gold;
+        g.fillText(reading.title, cx, y + 1.25 * step, width);
+        spaced("0.1em");
+        text(t(CHAPTER), cx, y + 2.35 * step, Math.max(10, step * .49), RATI.flare, 600);
+        spaced("0px");
+        g.font = Math.min(step * .82, width / 15) + serif;
+        reading.lines.forEach((row, i) => {
+          g.fillStyle = row.stage === stage ? RATI.flareLight : RATI.ink;
+          g.fillText(row.line, cx, y + (3.9 + i) * step, width);
+        });
+      }
       function drawStanza(cx, bottom, u, stage) {
         const { lines, since } = reading;
         g.save();
@@ -6870,9 +6903,10 @@ void main(){
         const leading = Math.min(36 * u, (bottom - top) / lines.length);
         const size = Math.min(18 * u, leading * 0.6);
         const edge = Math.max(44, 46 * u);
-        if (reading.work) {
+        if (reading.work || reading.title) {
           g.save();
-          drawTranslation(cx, bottom, edge, u);
+          if (reading.title) drawPrologue(cx, bottom, edge, stage);
+          else drawTranslation(cx, bottom, edge, u);
           g.restore();
         }
         text("‹", edge / 2, edge / 2 + 8 * u, 27 * u, RATI.ink, 700);
@@ -6884,7 +6918,7 @@ void main(){
           text(side < 0 ? "‹" : "›", x + edge / 2, middle + 7 * u, 24 * u, RATI.gold);
           menu.hits.push([x, middle - edge, x + edge, middle + edge, turn]);
         }
-        if (reading.work) return g.restore();
+        if (reading.work || reading.title) return g.restore();
         const first = middle - (lines.length - 1) * leading / 2;
         const markY = Math.max(17, first - Math.min(62 * u, leading * 1.9));
         drawMoth(cx, markY, -HPI, wingBeat(time * 3, 0.86, 0.12), "#fff4d2", Math.min(2 * u, leading / 17), RATI.flare);
