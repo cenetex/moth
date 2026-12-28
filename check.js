@@ -1056,16 +1056,27 @@ const post = (port, body) =>
   }
 
   {
-    const c = game();
-    c.localStorage.setItem("moth.worlds.cleared", "5");
-    const continued = game("", "", { localStorage: c.localStorage });
-    assert(vm.runInContext('STAGES[w.stage].word === "ETU" && campaignIndex() === 5', continued),
-      "a five-stage save resumes at the first new sky");
+    for (const count of [1, 2, 5, 7, 8]) {
+      const c = game();
+      c.localStorage.setItem("moth.worlds.cleared", String(count));
+      const continued = game("", "", { localStorage: c.localStorage });
+      assert.equal(vm.runInContext("campaignIndex()", continued), count === 8 ? 2 : 0,
+        "only earned MOTH and MOON stages count towards the new chapter");
+      assert.equal(vm.runInContext("selectStage(1); w.stage", continued), count >= 2 ? 1 : 0,
+        "only an earned MOON is available before clearing MOTH");
+      vm.runInContext("unlockStages(1)", continued);
+      const saved = JSON.parse(vm.runInContext("store(campaignKey)", continued));
+      assert.deepEqual(saved.sort(), count >= 2 ? ["moon", "moth"] : ["moth"], "save earned lines by id");
+      assert.equal(c.localStorage.getItem("moth.worlds.cleared"), String(count));
+    }
   }
 
   {
     const c = game();
     vm.runInContext("gotBoard({ day: DAY, top: [], campaignCleared: 3 })", c);
+    assert(vm.runInContext("campaignIndex() === 0 && !campaignCleared()", c),
+      "legacy public room scores cannot skip the new solo chapter");
+    vm.runInContext("unlockStages(3)", c);
     const restored = game("", "", { localStorage: c.localStorage });
     assert(vm.runInContext("campaignIndex() === 3 && w.stage === 3", restored));
     vm.runInContext("gotBoard({ day: DAY, top: [], campaignCleared: 1 }); press()", restored);
@@ -1425,9 +1436,12 @@ const post = (port, body) =>
     const journey = hudGame(), flight = hudGame();
     const trail = src => vm.runInContext(src, journey);
     const fly = src => vm.runInContext(src, flight);
-    const words = "THE MOON CALLS ME HOME ETU SOS MOTH".split(" ");
-    assert.deepEqual([...fly("STAGES.map(s => s.word)")], words);
-    const codes = ["- .... .", "-- --- --- -.", "-.-. .- .-.. .-.. ...", "-- .", ".... --- -- .", ". - ..-", "... --- ...", "-- --- - ...."];
+    const lines = ["MOTH", "MOON", "A LAMP", "IT CALLS", "I CIRCLE IT", "A WING BURNS", "THE FLAME ASKS",
+      "WHY NOT THE SUN", "WHY NOT THE MOON", "THE MOON CALLS ME HOME"];
+    assert.deepEqual([...fly("STAGES.map(s => s.word)")], lines);
+    const alphabet = ".- -... -.-. -.. . ..-. --. .... .. .--- -.- .-.. -- -. --- .--. --.- .-. ... - ..- ...- .-- -..- -.-- --..".split(" ");
+    assert.deepEqual([...fly('Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ", c => MORSE[c])')], alphabet);
+    const code = c => alphabet[c.charCodeAt(0) - 65];
     const savedQuest = fly(`
       function hit(type = "plain", cr = 0, comet = false) {
         const n = mkNode(0, -600, 20, { type });
@@ -1439,17 +1453,17 @@ const post = (port, body) =>
       store(questLevel);
     `);
     assert(savedQuest);
-    let prior = "";
     function revealed(prefix) {
       fly("drawJourney(1); w.runT += 0.5");
       labels.length = 0;
       fly("drawJourney(1)");
-      assert.deepEqual(labels, ["‹", ...prior, ...prefix]);
+      assert.equal(labels.join(""), "‹" + prefix);
     }
-    for (const [i, word] of words.entries()) {
-      prior = words.slice(i < 5 ? 0 : 5, i).join("");
+    for (const [i, line] of lines.entries()) {
+      const letters = line.replaceAll(" ", "");
       fly(`selectStage(${i}); press()`);
-      assert.equal(fly('Array.from(STAGES[w.stage].word, letter => MORSE[letter]).join(" ")'), codes[i]);
+      assert.equal(fly('signals[w.stage].rows.map(row => row.letter).join("")'), letters);
+      if (i < 2) assert(fly('w.nodes.every(n => n.type === "plain")'), line + " opens on plain stars");
       revealed("");
       if (!i) {
         fly('for (let j = 0; j < 13; j++) hit("plain", 7, true)');
@@ -1458,14 +1472,15 @@ const post = (port, body) =>
         fly('hit(); hit("plain", 7); hit(); hit("drift")');
         revealed("");
       }
-      for (const [j, pattern] of codes[i].split(" ").entries()) {
+      for (const [j, pattern] of Array.from(letters, code).entries()) {
         const needs = Array.from(pattern, g => g === "." ? 1 : 2).sort((a, b) => a - b);
         for (const [k, need] of needs.entries()) {
           const type = k % 2 ? "drift" : "plain";
           for (let h = 1; h <= need; h++) {
             fly(`hit("${type}", 0, ${h === need && need > 1})`);
             const complete = k === needs.length - 1 && h === need;
-            revealed(word.slice(0, complete ? j + 1 : j));
+            const prefix = letters.slice(0, complete ? j + 1 : j);
+            revealed(prefix + (line.startsWith("WHY") && prefix === letters ? "?" : ""));
           }
         }
       }
@@ -1473,51 +1488,59 @@ const post = (port, body) =>
       assert.equal(fly("store(questLevel)"), savedQuest, "Worlds leaves Classic quest progress intact");
     }
     assert.equal(fly("typeof drawDestination"), "undefined");
-    const marks = trail(`(() => {
-      const draw = panel, boxes = [];
-      panel = (x, y, width, height) => boxes.push({ x, width, dash: width > height });
-      drawStage(200, 1);
-      panel = draw;
-      return boxes;
-    })()`);
-    assert.equal(marks.map(m => m.dash ? "-" : ".").join(""), codes.slice(0, 5).join("").replaceAll(" ", ""),
-      "the first stop shows every mark of the whole phrase");
-    const gap = i => marks[i].x - marks[i - 1].x - marks[i - 1].width;
-    assert(gap(9) > 0 && gap(10) > 0 && gap(11) > 2 * gap(10), "the O groups in MOON stay distinct");
-    const legacy = hudGame(), old = src => vm.runInContext(src, legacy);
-    old('store("moth.worlds.groups.night-2.MOON", 2); unlockStages(1); selectStage(1)');
-    assert.equal(old("signals[1].index"), 2, "two old groups still reveal MO");
-    assert.equal(old("signals[1].bank"), 5, "five separate dashes survive migration");
-    old('store(signals[1].key, "0"); signals[1].bank = 0; selectStage(1)');
-    assert.equal(old("signals[1].index"), 0, "completed words never inherit old progress on replay");
+    function marks(stage) {
+      return trail(`(() => {
+        const draw = panel, boxes = [];
+        panel = (x, y, width, height) => boxes.push({ x, width, dash: width > height });
+        unlockStages(${stage}); selectStage(${stage}); drawStage(200, 1);
+        panel = draw;
+        return boxes;
+      })()`);
+    }
+    const moon = marks(1);
+    const gap = i => moon[i].x - moon[i - 1].x - moon[i - 1].width;
+    assert(gap(3) > 0 && gap(4) > 0 && gap(5) > 2 * gap(4), "the O groups in MOON stay distinct");
+    assert.equal(marks(2).map(m => m.dash ? "-" : ".").join(""), Array.from("ALAMP", code).join(""),
+      "both words are visible from the first tap");
+    for (const [id, i] of [["night-2", 1], ["moth", 0]]) {
+      for (const paired of [false, true]) {
+        const storage = game().localStorage, key = "moth.worlds.groups." + id + "." + lines[i];
+        storage.setItem(key, "2");
+        if (paired) storage.setItem(key + ".pairs", "3");
+        const legacy = game("", "", { localStorage: storage });
+        const old = src => vm.runInContext(src, legacy);
+        old(`unlockStages(1); selectStage(${i}); const signal = signals[${i}]`);
+        assert.equal(old("signal.index"), paired ? 1 : 2, "keep old letters for " + lines[i]);
+        assert.equal(old("signal.bank"), paired ? 3 : 5, "prefer saved pairs over older grouped runs");
+        storage.setItem(key + ".pairs", "0");
+        const replay = game("", "", { localStorage: storage });
+        assert.equal(vm.runInContext(`selectStage(${i}); signals[${i}].index`, replay), 0,
+          "a fresh replay never resurrects migrated progress");
+      }
+    }
     labels.length = 0;
-    trail("store(signals[0].key, 1); selectStage(0); drawStage(200, 1)");
-    assert.deepEqual(labels, ["T"], "the trail restores only the letters earned so far");
-    labels.length = 0;
-    trail("unlockStages(2); selectStage(2); menu.hits = []; drawStage(200, 1)");
-    assert.equal(labels.join(""), "THEMOON", "show the full earned prefix before CALLS");
+    trail("store(signals[2].key, 2); selectStage(2); menu.hits = []; drawStage(200, 1)");
+    assert.equal(labels.join(""), "A", "the trail restores only the letters earned so far");
     const stop = id => trail(`(([x,y,r,b]) => menuAt((x+r)/2,(y+b)/2))(menu.hits.find(h => h[5] === "${id}"))`);
-    stop("jungle-3");
+    stop("it-calls");
     assert.equal(trail("campaignIndex()"), 2, "future stars are visible but locked");
-    stop("night-2");
+    stop("moon");
     assert.equal(trail("campaignIndex()"), 1, "tap a cleared star to replay it");
     labels.length = 0;
     trail("menu.hits = []; drawStage(200, 1)");
-    assert.equal(labels.join(""), "THEMOON", "selecting a cleared stop keeps the phrase");
-    stop("jungle-1");
+    assert.equal(labels.join(""), "MOON", "a cleared stop shows only its own line");
+    stop("a-lamp");
     assert.equal(trail("campaignIndex()"), 2, "tap the open star to resume");
-    trail("unlockStages(5); menu.hits = []; drawStage(200, 1)");
-    stop("etu");
-    assert.equal(trail("STAGES[w.stage].word"), "ETU", "five previous clears unlock ETU");
+    trail("unlockStages(9); selectStage(8); menu.hits = []; drawStage(200, 1)");
+    stop("the-moon-calls-me-home");
+    assert.equal(trail("campaignIndex()"), 9, "the trail follows the moth to the finale");
+    const finale = lines.at(-1).replaceAll(" ", "");
     labels.length = 0;
-    trail("drawStage(200, 1)");
-    assert.deepEqual(labels, [], "ETU starts the next phrase in Morse");
-    trail("unlockStages(7); menu.hits = []; drawStage(200, 1)");
-    stop("moth");
-    assert.equal(trail("STAGES[w.stage].word"), "MOTH");
-    trail("menu.hits = []; drawStage(200, 1)");
-    stop("sos");
-    assert.equal(trail("STAGES[w.stage].word"), "SOS");
+    assert.equal(marks(9).map(m => m.dash ? "-" : ".").join(""), Array.from(finale, code).join(""),
+      "a wrapped phrase shows every mark across both lines");
+    assert.equal(labels.length, 0, "the trail keeps the chapter title hidden until the final clear");
+    trail("unlockStages(10); drawStage(200, 1)");
+    assert.equal(labels.join(""), finale + "THE LAMP AND THE MOON");
 
     const inkEs = [];
     const { attrs: esAttrs, canvas: esCanvas } = mkCanvas(inkEs);

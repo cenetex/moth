@@ -682,7 +682,7 @@ const SKY = new vm.Script(`(function (name, count, stage) {
             completed.push([owner.id, score]);
           }
         }
-        if (stage >= 0 && w.charge >= STAGES[stage].target) return { winners: contributors };
+        if (stage >= 0 && w.charge >= PUBLIC_STAGES[stage].target) return { winners: contributors };
       }
       // Discard visual-only state in this headless sky.
       pops.length = picks.length = 0;

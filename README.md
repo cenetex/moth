@@ -28,15 +28,37 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 
 | Mode | How to start | How scores work |
 | --- | --- | --- |
-| Worlds | Tap to continue. Pick a lit star on the trail or use the up and down keys to revisit a stage. | Direct hits spell a word in Morse. Complete the word to open the wormhole. |
+| Worlds | Tap to continue. Pick a lit star on the trail or use the up and down keys to revisit a stage. | Direct hits reveal a line of poetry in Morse. Finish the line to open the wormhole. |
 | Solo | Select **Solo** for classic Moth. | Everyone flies the same daily sky. Ghosts reset daily. The global board keeps your best verified flight across days under the same rules. |
 | Friends | Select **Friends** to join or create a room, or open a [room link](https://moth-lanterns.fly.dev/?world=lanterns). | The room shares a score, bounce costs and free bounces. Each moth keeps its own combo and sign multiplier. These rounds are unranked. |
 
 ### Worlds
 
-Fly through eight Night Sky and Jungle stages. The last three use Morse code to space stars into short and long leaps. Tap when your wings spread and glow mint at the top of a leap for one extra push away from the hole. The current letter uses the same stars as Solo. A dot takes one direct hit on a new star. Each dash takes two direct hits in a row on the same kind of star. Every pair counts separately. A graze breaks the current pair. Changing star kinds starts a new pair. Dots fill first. Follow the linked stars to reveal each letter of the phrase. Finish the current word to open the wormhole. Keep leaping as the last stars fall in. The moth bounces once for free and crosses when it falls back to the rim. The moth and stars burst out together. Tap during the crossing or as you emerge to boost the free bounce.
+**The Lamp and the Moon** is the first chapter. Each of its ten stages holds one line. MOTH and MOON use only plain stars. Moving stars arrive with A LAMP. The whole line starts in Morse, and each letter turns gold as you finish it.
 
-Completed groups and stages are saved in this browser when storage is available. If you fall, tap to retry. A new flight resets only the unfinished streak. Press **Escape** or tap the back arrow to return to the title.
+Land near the centre of a fresh star for a direct hit. A dot takes one hit. Each dash takes two direct hits in a row on the same kind of star. A graze breaks the current pair. Changing star kinds starts a new pair. Dots fill first. Follow the linked stars beneath the line.
+
+Tap when your wings spread and glow mint at the top of a leap for one extra push. The last letter opens the wormhole. Keep leaping as the stars fall in. The moth bounces once for free and crosses when it falls back to the rim. The moth and stars burst out together. Tap during the crossing or as you emerge to boost the free bounce.
+
+Completed marks and stages stay in this browser when storage is available. Earlier saves keep matching progress on MOTH and MOON. If you fall, tap to retry. Only the unfinished pair resets. Press **Escape** or tap the back arrow to return to the title.
+
+<details>
+<summary>Read the chapter and its sources</summary>
+
+MOTH<br>
+MOON<br>
+A LAMP<br>
+IT CALLS<br>
+I CIRCLE IT<br>
+A WING BURNS<br>
+THE FLAME ASKS<br>
+WHY NOT THE SUN?<br>
+WHY NOT THE MOON?<br>
+THE MOON CALLS ME HOME
+
+The chapter adapts the questions in Fan Minghe’s [燈蛾賦](poems/fan-minghe.txt) and gives the moth a new ending. The [collection](poems/) also preserves Sadula’s [燈蛾來](poems/sadula.txt), Ṣāʾeb Tabrizi’s [Ghazal 228](poems/saeb-tabrizi.txt), Francesco Beccuti’s [In questa luce nubilosa e breve](poems/francesco-beccuti.txt) and Víctor Balaguer’s [Albada](poems/victor-balaguer.txt). Each file includes the full original text, its source and transcription credits.
+
+</details>
 
 ### Friends rooms
 
@@ -74,7 +96,7 @@ lua5.4 blazium/check-lobby.lua
 ```
 
 - [check.js](check.js) covers physics, replays, cocoon revivals, menus, Friends rooms, scores and the packaged Blazium page.
-- [check-campaign.js](check-campaign.js) checks all eight stages, apex recovery and classic replay results.
+- [check-campaign.js](check-campaign.js) checks all ten stages, apex recovery and classic replay results.
 - [check-seats.js](check-seats.js) tests public World entry, version mismatches, idle departures, shared clears, save recovery and persistence.
 - [blazium/check-live.js](blazium/check-live.js) tests the browser adapter with a simulated SDK and lobby service. The Lua checks exercise the hosted callbacks offline. Test live admission separately.
 
