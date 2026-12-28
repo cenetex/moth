@@ -124,7 +124,7 @@ function campaignContext() {
 vm.runInContext(`
   assert.equal(anthologyStart, 1010);
   assert.equal(STAGES[anthologyStart - 1].word, "AND I AM HOME");
-  assert.equal(STAGES.length, 1080);
+  assert.equal(STAGES.length, 1590);
   assert.equal(signals.filter(Boolean).length, 1, "only build Morse rows for visited stages");
   const stanzas = poem().trim().split(/\\n\\n/);
   assert.equal(stanzas.length, 100);
@@ -146,7 +146,7 @@ vm.runInContext(`
       assert.equal(row.needs.join(), Array.from(MORSE[row.letter], m => m === "-" ? 2 : 1).join(),
         "each Worlds dash is an independent pair");
     const cost = rows.reduce((n, row) => n + row.needs.reduce((a, b) => a + b), 0);
-    assert(cost <= 68 && letters.length <= 18 && stage.word.length <= 22 && stage.word.split(" ").length <= 5, stage.word);
+    if (i < anthologyStart) assert(cost <= 68 && letters.length <= 18 && stage.word.length <= 22 && stage.word.split(" ").length <= 5, stage.word);
     if (i < openingLength) assert.equal(cost, costs[i]);
     if (i % 10 === 0) assert(stage.plain);
     const rhythm = beats.map(b => (b.gap === 160 ? "." : "-") + (b.boundary ? " / " : b.rest ? " " : ""));
@@ -349,7 +349,28 @@ vm.runInContext(`
 const library = gameContext();
 library.assert = assert;
 vm.runInContext(`
-  const works = STAGES.slice(anthologyStart).map(s => s.work);
+  const book = STAGES.slice(anthologyStart);
+  const works = book.filter(s => !s.page).map(s => s.work);
+  assert.equal(works.length, 70);
+  assert.equal(new Set(book.map(s => s.word)).size, 580);
+  for (const [index, s] of book.entries()) {
+    const [english, , quote] = s.work.pages[s.page];
+    assert(english.join(" ").includes(quote), "quote from page " + (index + 1));
+    assert.equal(s.word, quote.toUpperCase().replace(/[’']/g, "").replace(/[^A-Z]+/g, " ").trim());
+    assert.equal(s.question, quote.endsWith("?"));
+    for (const width of [320, 390, 768]) {
+      const u = Math.min(width / 400, 1.6);
+      const room = width - 2 * journeyBack(u);
+      const ends = phraseLines(anthologyStart + index, room, u);
+      let first = 0;
+      for (const end of ends) {
+        const row = signalFor(anthologyStart + index).words.slice(first, end).join(" ");
+        assert(row.length && row.length <= room / u / 14 + 2, row);
+        first = end;
+      }
+      assert.equal(first, s.word.split(" ").length);
+    }
+  }
   const counts = [18,8,16,16,18,14,3,33, ...Array(18).fill(4),
     ...[24,15,6,19,15,23,29,13,15,23,16,23,18,15,18,29,22,24,35,29,19,19,15,38,43,
       22,21,27,23,39,17,17,15,21,26,26,28,35,13,24,17,36,33,22].map(n => 2*n)];
@@ -360,6 +381,21 @@ vm.runInContext(`
   assert(!adjacentPage(1), "locked translations stay hidden");
   returnToTrail();
   assert.equal(campaignIndex(), anthologyStart);
+  selectStage(anthologyStart);
+  press();
+  const first = signals[w.stage];
+  for (const hits of first.rows.flatMap(r => r.needs))
+    for (let n = 0; n < hits; n++) recordSignal({type:"plain", r:20}, 0);
+  step();
+  assert(w.gate && campaignCleared() === anthologyStart + 1);
+  leaveSky();
+  selectStage(anthologyStart, true);
+  assert.equal(reading.page, 0);
+  assert(!adjacentPage(1), "the next page of this same poem is still locked");
+  showPage(true);
+  assert.equal(reading.page, 0);
+  assert(!adjacentPage(1));
+  returnToTrail();
   unlockStages(STAGES.length);
   selectStage(anthologyStart - 1, true);
   let pages = 0;
@@ -371,12 +407,13 @@ vm.runInContext(`
       adjacentPage(1)();
       assert.equal(reading.work, work);
       assert.equal(reading.page, page);
+      assert.equal(reading.start, anthologyStart + pages);
       assert.equal(reading.lines.map(r => r.line).join(), english.join());
       assert.equal(english.length, original.length);
       assert(english.every(l => /[a-zA-Z]/.test(l)) && original.every(l => l.trim()));
-      showPage(page, true);
+      showPage(true);
       assert.equal(reading.lines.map(r => r.line).join(), original.join());
-      showPage(page, false);
+      showPage(false);
       lines += english.length;
       pages++;
     }
@@ -389,6 +426,22 @@ vm.runInContext(`
   assert(!reading && !soloCampaign);
   assert.equal(campaignIndex(), anthologyStart, "return to the stage selected before reading");
 `, library);
+vm.runInContext(`
+  store(campaignKey, JSON.stringify([...STAGES.slice(0, anthologyStart).map(s => s.id), "swarth", "unknown"]));
+  assert.equal(savedLines().length, anthologyStart + 6);
+  store("moth.worlds.groups.onofri.I LIFT THE GLASS.pairs", 3);
+  unlockStages(anthologyStart);
+  assert.equal(campaignCleared(), anthologyStart + 6);
+  selectStage(anthologyStart + 6);
+  assert.equal(signals[w.stage].bank, 3, "carry unfinished work to its first page");
+  selectStage(anthologyStart + 5, true);
+  assert.equal(reading.page, 5, "old work unlocks keep every page");
+  assert(!adjacentPage(1));
+  adjacentPage(-1)();
+  assert.equal(reading.page, 4);
+`, Object.assign(gameContext(), { assert, localStorage: {
+  data: new Map(), getItem(k) { return this.data.get(k); }, setItem(k,v) { this.data.set(k, String(v)); }
+} }));
 const arrivals = campaignContext();
 vm.runInContext(`
   draw = () => {};
@@ -423,7 +476,7 @@ vm.runInContext(`
   }
   selectStage(STAGES.length - 1);
   press();
-  assert.equal(STAGES[w.stage].word, "TAKE IT TO HEART");
+  assert.equal(STAGES[w.stage].word, "LET THOSE WHO HAVE A HEART TAKE IT TO HEART");
   openWormhole();
   enterWormhole();
   while (tunnel) flyThrough(1 / 60);

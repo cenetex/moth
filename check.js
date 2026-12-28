@@ -1073,12 +1073,12 @@ const post = (port, body) =>
 
   {
     const { localStorage } = game();
-    for (const stage of [10, 11, 340, 670, 1009, 1010, 1011, 1036, 1079, 1080]) {
+    for (const stage of [10, 11, 340, 670, 1009, 1010, 1011, 1036, 1079, 1080, 1589, 1590]) {
       const context = game("", "", { localStorage });
       vm.runInContext(`unlockStages(${stage})`, context);
       const restored = game("", "", { localStorage });
       assert.equal(vm.runInContext("campaignCleared()", restored), stage);
-      assert.equal(vm.runInContext("w.stage", restored), Math.min(stage, 1079));
+      assert.equal(vm.runInContext("w.stage", restored), Math.min(stage, 1589));
     }
   }
 
@@ -1964,6 +1964,7 @@ const post = (port, body) =>
   const plates = new Set(vm.runInContext('anthology().map(w => w.id.split("-")[0])', game()));
   assert.equal(plates.size, 10);
   const manifest = fs.readFileSync(path.join(__dirname, "blazium/addfiles.yml"), "utf8");
+  for (let i = 0; i < 58; i++) plates.add("pages" + i);
   for (const id of plates) {
     const file = "plates/" + id + ".webp";
     assert(manifest.includes("file: " + file));
