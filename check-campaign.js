@@ -346,7 +346,8 @@ vm.runInContext(`
   step();
   assert(w.gate && campaignCleared() === 11, "the first new line opens its own wormhole");
 `, campaignContext());
-const library = campaignContext();
+const library = gameContext();
+library.assert = assert;
 vm.runInContext(`
   const works = STAGES.slice(anthologyStart).map(s => s.work);
   const counts = [18,8,16,16,18,14,3,33, ...Array(18).fill(4),
