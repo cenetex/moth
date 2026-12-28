@@ -413,7 +413,7 @@ const server = http.createServer((req, res) => {
       "text/html; charset=utf-8",
     );
   }
-  const plate = /^\/plates\/([a-z]+\.webp)$/.exec(url.pathname);
+  const plate = /^\/plates\/((?:[a-z]+|pages[0-9]{1,2})\.webp)$/.exec(url.pathname);
   if (req.method === "GET" && plate) {
     return fs.readFile(path.join(__dirname, "plates", plate[1]), (error, bytes) => {
       if (error) return send(res, 404, { error: "not found" });
