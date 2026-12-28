@@ -402,12 +402,12 @@
         A: ".-", C: "-.-.", E: ".", H: "....", L: ".-..", M: "--", N: "-.",
         O: "---", S: "...", T: "-", U: "..-",
       };
-      function signalStage(word, name, number, target, mix) {
+      function signalStage(word, name, number, mix) {
         const beats = Array.from(word).flatMap(letter => Array.from(MORSE[letter], (mark, i) => ({
           gap: mark === "." ? 160 : 248,
           rest: i === MORSE[letter].length - 1,
         })));
-        return { id: word.toLowerCase(), name, number, target, mix, word, beats };
+        return { id: word.toLowerCase(), name, number, mix, word, beats };
       }
       const PUBLIC_STAGES = [
         { id: "night-1", word: "THE", name: "NIGHT SKY", number: 1, target: 40, mix: [] },
@@ -418,24 +418,11 @@
       ];
       const STAGES = [
         ...PUBLIC_STAGES,
-        signalStage("ETU", "NIGHT SKY", 3, 40, []),
-        signalStage("SOS", "JUNGLE", 4, 60, ["drift"]),
-        signalStage("MOTH", "NIGHT SKY", 4, 75, ["pulsar"]),
+        signalStage("ETU", "NIGHT SKY", 3, []),
+        signalStage("SOS", "JUNGLE", 4, ["drift"]),
+        signalStage("MOTH", "NIGHT SKY", 4, ["pulsar"]),
       ];
-      const signals = STAGES.map(({ word }) => {
-        let units = 0, count = 0;
-        const groups = Array.from(word, letter => {
-          const marks = Array.from(MORSE[letter], mark => mark === "." ? 1 : 3);
-          const span = marks.reduce((sum, size) => sum + size + 1, -1);
-          const width = Math.max(5, span);
-          const center = units + width / 2;
-          units += width + 3;
-          count += marks.length;
-          return { letter, marks, span, center, end: count };
-        });
-        return { groups, units: units - 3, count };
-      });
-      let campaignStage = -1, revealedAt = [];
+      let campaignStage = -1;
       const stageName = i => t(STAGES[i].name) + " " + roman(STAGES[i].number);
       const isJungle = i => STAGES[i]?.name === "JUNGLE";
       const keys = () =>
@@ -454,9 +441,19 @@
         }
         return s;
       }
-      function levelNeeds(level) {
-        return levelPattern(level).match(/\.|-+/g).map(g => g === "." ? 1 : 2 ** g.length);
+      function patternNeeds(pattern) {
+        return pattern.match(/\.|-+/g).map(g => g === "." ? 1 : 2 ** g.length);
       }
+      const levelNeeds = level => patternNeeds(levelPattern(level));
+      const signals = STAGES.map(({ word, id }) => {
+        const rows = Array.from(word, letter => {
+          const code = MORSE[letter], needs = patternNeeds(code);
+          const marks = Array.from(code, mark => mark === "-" ? 3 : 1);
+          const units = marks.reduce((n, length) => n + length + 1, -1);
+          return { letter, needs, marks, units, slots: needs.map(() => "any"), lit: needs.map(() => "") };
+        });
+        return { rows, key: "moth.worlds.groups." + id + "." + word, bank: 0, index: 0 };
+      });
       const quest = { best: 0, signs: 0, added: 0, done: 0, earned: 0, last: null,
         slots: ["plain"], needs: [1], lit: [""], streak: 0, streakKind: "" };
       let levelSave;
@@ -540,6 +537,58 @@
         return { slots, needs };
       }
       const directHit = (n, cr) => Math.abs(cr) < n.r * 0.35;
+      function nextGroup(row, kind) {
+        let index = -1;
+        for (let i = 0; i < row.needs.length; i++) {
+          if (row.lit[i] || (row.slots[i] !== "any" && row.slots[i] !== kind)) continue;
+          if (index < 0 || row.needs[i] < row.needs[index]) index = i;
+        }
+        return index;
+      }
+      function hitGroup(row, kind, direct) {
+        if (!direct) {
+          row.streak = 0;
+          row.streakKind = "";
+          return false;
+        }
+        row.streak = row.streakKind === kind ? row.streak + 1 : 1;
+        row.streakKind = kind;
+        const i = nextGroup(row, kind);
+        if (i < 0 || row.streak < row.needs[i]) return false;
+        row.lit[i] = kind;
+        row.streak = 0;
+        row.streakKind = "";
+        return true;
+      }
+      // All kinds can start a Worlds group. Only completed groups survive a retry.
+      function beginSignal(signal) {
+        const { rows, key } = signal;
+        const total = rows.reduce((n, row) => n + row.needs.length, 0);
+        signal.bank = Math.max(signal.bank, savedCount(key, total - 1));
+        let left = signal.bank;
+        signal.index = 0;
+        for (const row of rows) {
+          row.streak = 0;
+          row.streakKind = "";
+          row.lit.fill("");
+          while (left && row.lit.includes("")) {
+            row.lit[nextGroup(row, "any")] = "any";
+            left--;
+          }
+          row.revealed = row.lit.includes("") ? null : -1;
+          if (row.revealed != null) signal.index++;
+        }
+      }
+      function recordSignal(n, cr) {
+        const signal = signals[w.stage], row = signal.rows[signal.index];
+        if (!row || !hitGroup(row, starKind(n), directHit(n, cr))) return;
+        if (!row.lit.includes("")) {
+          row.revealed = w.runT;
+          signal.index++;
+        }
+        signal.bank = signal.index === signal.rows.length ? 0 : signal.bank + 1;
+        store(signal.key, signal.bank);
+      }
       function recordLight(n, cr) {
         const k = starKind(n);
         if (k !== "plain" && kindBest[k] < 2) {
@@ -553,27 +602,9 @@
           quest.best = Math.max(w.p.hops, savedCount(questBest));
           store(questBest, quest.best);
         }
-        // Comets score every brush as perfect, even when the path misses the center.
-        if (!directHit(n, cr)) {
-          quest.streak = 0;
-          quest.streakKind = "";
-          return;
-        }
-        loadQuest();
-        if (quest.streakKind === k) quest.streak++;
-        else {
-          quest.streakKind = k;
-          quest.streak = 1;
-        }
-        let index = -1;
-        for (let i = 0; i < quest.slots.length; i++) {
-          if (quest.slots[i] !== k || quest.lit[i] || quest.needs[i] > quest.streak) continue;
-          if (index < 0 || quest.needs[i] < quest.needs[index]) index = i;
-        }
-        if (index < 0) return;
-        quest.lit[index] = k;
-        quest.streak = 0;
-        quest.streakKind = "";
+        const direct = directHit(n, cr);
+        if (direct) loadQuest();
+        if (!hitGroup(quest, k, direct)) return;
         if (!quest.lit.includes("")) {
           quest.last = { slots: quest.slots, needs: quest.needs, lit: quest.lit, time: scrT };
           quest.earned++;
@@ -2093,7 +2124,7 @@
         if (!ghosting) flown = { xy: [], sc: [] };
         w.stage = inPublicWorld ? campaignStage : preview;
         w.charge = 0;
-        revealedAt = [];
+        if (w.stage >= 0 && !WORLD && !ghosting) beginSignal(signals[w.stage]);
         w.gate = null;
         w.arrival = null;
         w.ra = w.stage >= 0 ? seeded("moth campaign " + STAGES[w.stage].id) : WORLD ? seeded("moth world " + WORLD) : daily ? seeded("moth " + DAY) : null;
@@ -2449,7 +2480,8 @@
           n.paid = true;
           lightSign(n);
           w.p.hops++;
-          if (soloFlight()) recordLight(n, cr);
+          if (soloCampaign && !w.gate) recordSignal(n, cr);
+          else if (soloFlight()) recordLight(n, cr);
           if (w.slow > 0) w.slow--;
           if (!perfect && w.p.combo >= 3) beep(150, 0.22, "triangle", 0.08);
           w.p.combo = perfect ? w.p.combo + 1 : 0;
@@ -2511,7 +2543,7 @@
           }
         } else beep(196, 0.1, "sine", 0.07);
         w.p.signReady = !!inOrder && perfect && !c.done;
-        if (w.stage >= 0 && w.p.active) {
+        if (!soloCampaign && w.stage >= 0 && w.p.active) {
           const earned = w.p.pot.score - was;
           if (earned > 0 || (n.rev && w.moths[n.rev - 1]?.state === "cocoon")) w.p.contributed = true;
           w.charge += Math.max(0, earned);
@@ -3695,54 +3727,43 @@
         g.restore();
       }
       function drawSignal(cx, y, width, u) {
-        const { groups, units, count } = signals[w.stage];
-        const target = STAGES[w.stage].target;
-        const earned = Math.min(w.charge, target) * count / target;
-        const dot = Math.min(5.5 * u, width / units);
-        const join = earned < count ? 0 : smooth(seg(w.runT, revealedAt[groups.length - 1] ?? w.runT, 0.23));
-        g.save();
-        for (const [i, { letter, marks, span, center, end }] of groups.entries()) {
-          if (earned < end) revealedAt[i] = null;
-          else revealedAt[i] ??= w.runT;
-          const reveal = revealedAt[i] == null ? 0 : seg(w.runT, revealedAt[i], 0.23);
-          const x = cx + (center - units / 2) * dot * (1 - join) + (i - (groups.length - 1) / 2) * 21 * u * join;
-          if (reveal < 1) {
-            const scale = dot * (1 - smooth(reveal));
-            let offset = -span / 2;
-            g.globalAlpha = 1 - reveal;
-            for (const [j, size] of marks.entries()) {
-              const fill = clamp01(earned - (end - marks.length + j));
-              const left = x + offset * scale;
-              g.shadowBlur = 0;
-              if (size === 1) {
-                g.beginPath();
-                g.arc(left + scale / 2, y, scale / 2, 0, TAU);
-                g.fillStyle = "#92a7bf";
-                g.fill();
-              } else panel(left, y - scale / 2, size * scale, scale, scale / 2, "#92a7bf");
-              if (fill > 0) {
-                g.save();
-                g.shadowColor = g.fillStyle = RATI.mint;
-                g.shadowBlur = 7 * u;
-                if (fill === 1) g.fill();
-                else {
-                  g.clip();
-                  g.fillRect(left, y - scale / 2, size * scale * fill, scale);
-                }
-                g.restore();
-              }
-              offset += size + 1;
+        const { rows, index } = signals[w.stage];
+        const side = Math.min(26 * u, width / (rows.length + 3));
+        const available = width - (rows.length - 1) * side;
+        const turn = index ? smooth(seg(w.runT, rows[index - 1].revealed, 0.23)) : 1;
+        const gap = row => Math.min(22 * u, available / questSpan(row));
+        const extra = row => row ? Math.max(0, gap(row) * questSpan(row) - side) : 0;
+        const closing = (1 - turn) * extra(rows[index - 1]), opening = turn * extra(rows[index]);
+        let x = cx - (rows.length * side + closing + opening) / 2;
+        for (const [i, row] of rows.entries()) {
+          const cell = side + (i === index ? opening : i === index - 1 ? closing : 0);
+          const mid = x + cell / 2;
+          x += cell;
+          g.save();
+          if (i < index) {
+            const t = i === index - 1 ? turn : 1;
+            if (t < 1) {
+              g.globalAlpha = 1 - t;
+              drawQuestStars(row, mid, y, gap(row) * (1 - t));
+            }
+            const size = (17 + 4 * Math.sin(Math.PI * t)) * u;
+            g.globalAlpha = t;
+            g.shadowColor = RATI.flare;
+            g.shadowBlur = (10 - 6 * t) * u;
+            text(row.letter, mid, y + size * 0.36, size, RATI.flareLight, 800);
+          } else if (i === index) {
+            g.globalAlpha = turn;
+            drawQuestStars(row, mid, y, gap(row) * turn, -1, true);
+          } else {
+            const unit = side / Math.max(7, row.units + 2);
+            let dx = mid - unit * row.units / 2;
+            for (const length of row.marks) {
+              panel(dx, y - unit / 2, length * unit, unit, unit / 2, "#92a7bf");
+              dx += (length + 1) * unit;
             }
           }
-          if (reveal > 0) {
-            g.globalAlpha = smooth(reveal);
-            const size = (17 + 4 * Math.sin(Math.PI * reveal)) * u;
-            g.shadowColor = RATI.flare;
-            g.shadowBlur = (10 - 6 * reveal) * u;
-            text(letter, x, y + size * 0.36, size, RATI.flareLight, 800);
-          }
+          g.restore();
         }
-        g.restore();
       }
       function drawJourney(u) {
         const stage = "‹  " + stageName(w.stage);
@@ -3928,7 +3949,7 @@
         }
 
         if (w.p.state === "play") {
-          if (soloCampaign && w.charge >= STAGES[w.stage].target) {
+          if (soloCampaign && signals[w.stage].index === signals[w.stage].rows.length) {
             if (!w.gate) openWormhole();
             w.freeze = 0;
           }
@@ -5086,8 +5107,10 @@ void main(){
         }
         g.globalAlpha = 1;
         let gather = 0;
-        const wanted = !WORLD && w.stage < 0 && (w.p.state === "play" || w.p.state === "ready")
-          ? quest.slots.filter((_, i) => !quest.lit[i]) : null;
+        const signal = soloCampaign && signals[w.stage];
+        const wanted = signal ? [signal.rows[signal.index]?.streakKind] :
+          !WORLD && w.stage < 0 && (w.p.state === "play" || w.p.state === "ready")
+            ? quest.slots.filter((_, i) => !quest.lit[i]) : null;
         for (const n of w.nodes) {
           if (tunnel && within(n.x, n.y, w.hz)) continue;
           if (!onScreen(n.x, n.y, glOn ? 120 : Math.max(120, 3.4 * n.r))) continue;
@@ -6054,23 +6077,15 @@ void main(){
         g.stroke();
         g.restore();
       }
-      function activeStreakIndex(row) {
-        if (!quest.streak || !quest.streakKind) return -1;
-        let index = -1;
-        for (let i = 0; i < row.slots.length; i++) {
-          if (row.slots[i] !== quest.streakKind || row.lit[i] || row.needs[i] <= 1) continue;
-          if (index < 0 || row.needs[i] < row.needs[index]) index = i;
-        }
-        return index;
-      }
       function drawQuestStars(row, cx, y, gap, age = -1, live = false) {
         const span = questSpan(row);
-        const active = live ? activeStreakIndex(row) : -1;
+        const active = live && row.streak ? nextGroup(row, row.streakKind) : -1;
         let x = cx - gap * span / 2, starIdx = 0;
         row.slots.forEach((kind, i) => {
           const need = row.needs[i];
-          const color = questColors[kind], lit = !!row.lit[i];
-          const filled = lit ? need : (i === active ? Math.min(need, quest.streak) : 0);
+          const lit = !!row.lit[i];
+          const color = questColors[row.lit[i] || (i === active ? row.streakKind : kind)] || RATI.ink;
+          const filled = lit ? need : (i === active ? Math.min(need, row.streak) : 0);
           const startX = x + gap * 0.5, step = gap * QUEST_STEP;
           for (let j = 0; j < need - 1; j++) {
             const pulse = RM ? 0 : Math.sin(Math.PI * clamp01((age - (starIdx + j) * 0.045) / 0.32));

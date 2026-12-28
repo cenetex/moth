@@ -40,7 +40,7 @@ vm.runInContext(`
     start(stage);
     assert(w.nodes.some(n => n.type === type), "Jungle opens with " + type);
   }
-  for (const [stage, goal] of STAGES.entries()) {
+  for (const [stage, goal] of PUBLIC_STAGES.entries()) {
     start(stage);
     for (let slot = 0; slot < SEATS; slot++) addChange(0, slot, "join");
     for (let i = 0; i < 60; i++) netStep(true);
@@ -134,6 +134,16 @@ function campaignContext() {
   return ctx;
 }
 const flight = campaignContext();
+flight.taps = [
+  [30, 77, 118, 161, 204, 218, 279],
+  [15, 63, 96, 172, 241, 292, 407, 453, 501, 530, 565, 635, 660, 674, 751, 799, 831, 874, 889, 956, 982, 1012, 1099, 1133],
+  [15, 39, 79, 123, 222, 268, 346, 421, 467, 490, 552, 587, 607, 643, 676, 711, 749, 777, 811, 863, 914, 983],
+  [74, 133, 173, 213, 239],
+  [119, 156, 185, 219, 278, 315, 353, 402, 470, 571, 614, 642, 751, 828, 903, 962, 985],
+  [64, 86, 144, 220, 272, 326, 357],
+  [40, 79, 136, 193, 316, 393, 413, 482, 516, 559, 654, 681, 723, 753],
+  [62, 181, 217, 271, 334, 402, 462, 520, 574, 614, 654, 687, 742, 773, 885, 911, 933, 960],
+];
 vm.runInContext(`
   draw = () => {};
   let clock = 0;
@@ -152,14 +162,14 @@ vm.runInContext(`
       assert(!w.p.pot.score && !w.p.pot.bounceN && !w.p.pot.free);
     }
     assert(w.p.active && !w.p.node);
-    let boosts = 0;
-    for (let j = 0; j < 12000 && !w.gate && soloCampaign; j++) {
-      if (canRecover(w.p)) { press(); boosts++; }
-      else if (w.p.node && j % (i === 4 ? 42 : 46) === 0) press();
+    let cursor = i ? 0 : 1;
+    for (let j = 0; j < 3000 && !w.gate && soloCampaign; j++) {
+      if (w.stepN === taps[i][cursor]) { press(); cursor++; }
       frame(clock += 1000 / 60);
     }
-    assert(w.gate && !tunnel && w.charge >= goal.target, goal.id + " opens the wormhole, got " + w.charge + " " + w.p.state);
-    assert(boosts && soloCampaign && !daily && !WORLD && w.moths.length === 1);
+    assert(w.gate && !tunnel && signals[i].index === goal.word.length, goal.id + " opens on a complete word");
+    assert.equal(cursor, taps[i].length);
+    assert(soloCampaign && !daily && !WORLD && w.moths.length === 1);
     assert.equal(+store(campaignKey), i + 1);
     const opened = w.stepN, spawned = w.idN;
     const before = w.nodes.map(n => [n, far(n.x, n.y)]);
@@ -206,7 +216,10 @@ vm.runInContext(`
   assert.equal(campaignCleared(), STAGES.length);
   selectStage(0);
   press();
-  w.charge = STAGES[0].target - 1;
+  w.charge = 10000;
+  for (let i = 0; i < 6; i++) brush(mkNode(0, -400, 20), 0, 20, 0);
+  assert.equal(signals[0].index, 2);
+  assert(!w.gate);
   w.p.comet = 1;
   w.p.x = 0; w.p.y = -300; w.p.vx = 0; w.p.vy = -100;
   w.nodes = [];
@@ -224,6 +237,40 @@ vm.runInContext(`
   selectBoard(false); press();
   assert(w.stage === -1 && daily && !w.p.canLift);
 `, flight);
+const retry = campaignContext();
+vm.runInContext(`
+  unlockStages(STAGES.length);
+  selectStage(2);
+  press();
+  const hit = () => land(mkNode(0, -400, 20), true, 0, 20, 0);
+  const goal = signals[2];
+  for (let i = 0; i < 8; i++) hit();
+  assert.equal(goal.index, 1, "C followed by one completed dot of A");
+  assert.equal(goal.rows[1].streak, 1);
+  const perch = w.p.node;
+  land(perch, true, 0, 20, 0);
+  assert.equal(goal.rows[1].streak, 1, "revisits cannot advance a streak");
+  die("test");
+  w.p.deadT = 1;
+  press();
+  assert.equal(goal.index, 1);
+  assert(goal.rows[1].lit[0] && !goal.rows[1].streak, "retry keeps groups, never a partial streak");
+  hit();
+`, retry);
+const restored = campaignContext();
+vm.runInContext(`
+  unlockStages(STAGES.length);
+  selectStage(2);
+  press();
+  const goal = signals[2];
+  assert.equal(goal.index, 1);
+  assert(goal.rows[1].lit[0] && !goal.rows[1].streak);
+  w.p.pot.score = w.charge = 500;
+  step();
+  assert(!w.gate, "points cannot open a Worlds wormhole");
+  for (let i = 0; i < 2; i++) land(mkNode(0, -400, 20), true, 0, 20, 0);
+  assert.equal(goal.index, 2, "two fresh hits complete the dash after a reload");
+`, restored);
 const arrivals = campaignContext();
 vm.runInContext(`
   draw = () => {};
