@@ -24,6 +24,10 @@ vm.runInContext(`
     assert.equal(w.charge, 0);
   }
   assert.equal(STAGES.length, 8);
+  assert.equal(levelNeeds(14).join(), "8", "Classic keeps its long streaks");
+  for (const { rows } of signals) for (const row of rows)
+    assert.equal(row.needs.join(), Array.from(MORSE[row.letter], m => m === "-" ? 2 : 1).join(),
+      "each Worlds dash is an independent pair");
   for (const [i, signal] of [". - ..-", "... --- ...", "-- --- - ...."].entries()) {
     start(i + 5);
     const stage = STAGES[w.stage];
@@ -136,13 +140,13 @@ function campaignContext() {
 const flight = campaignContext();
 flight.taps = [
   [30, 77, 118, 161, 204, 218, 279],
-  [15, 63, 96, 172, 241, 292, 407, 453, 501, 530, 565, 635, 660, 674, 751, 799, 831, 874, 889, 956, 982, 1012, 1099, 1133],
+  [15, 63, 96, 172, 241, 292, 407, 453, 501, 530, 565, 635, 660, 674, 751, 799, 831, 874, 889, 956],
   [15, 39, 79, 123, 222, 268, 346, 421, 467, 490, 552, 587, 607, 643, 676, 711, 749, 777, 811, 863, 914, 983],
   [74, 133, 173, 213, 239],
-  [119, 156, 185, 219, 278, 315, 353, 402, 470, 571, 614, 642, 751, 828, 903, 962, 985],
+  [119, 156, 185, 219, 278, 315, 353, 402, 470, 571, 614, 642, 751, 828, 903],
   [64, 86, 144, 220, 272, 326, 357],
-  [40, 79, 136, 193, 316, 393, 413, 482, 516, 559, 654, 681, 723, 753],
-  [62, 181, 217, 271, 334, 402, 462, 520, 574, 614, 654, 687, 742, 773, 885, 911, 933, 960],
+  [40, 79, 136, 193, 316, 393, 413, 482, 516, 559, 654, 681],
+  [62, 181, 217, 271, 334, 402, 462, 520, 574, 614, 654, 687, 742, 773, 885, 911],
 ];
 vm.runInContext(`
   draw = () => {};
@@ -271,6 +275,20 @@ vm.runInContext(`
   for (let i = 0; i < 2; i++) land(mkNode(0, -400, 20), true, 0, 20, 0);
   assert.equal(goal.index, 2, "two fresh hits complete the dash after a reload");
 `, restored);
+vm.runInContext(`
+  unlockStages(1); selectStage(1); press();
+  const m = signals[1].rows[0];
+  const catchStar = (cr = 0) => land(mkNode(0, -400, 20), !cr, cr, 20, 0);
+  catchStar(); catchStar(); catchStar(); catchStar(9);
+  assert(m.lit[0] && !m.lit[1] && !m.streak, "a graze keeps the first dash and breaks the next pair");
+`, campaignContext());
+vm.runInContext(`
+  unlockStages(1); selectStage(1); press();
+  const goal = signals[1];
+  assert(goal.rows[0].lit[0] && !goal.rows[0].lit[1], "reload restores one completed dash of M");
+  for (let i = 0; i < 2; i++) land(mkNode(0, -400, 20, { type: "drift" }), true, 0, 20, 0);
+  assert.equal(goal.index, 1, "a different kind of pair finishes M");
+`, campaignContext());
 const arrivals = campaignContext();
 vm.runInContext(`
   draw = () => {};
