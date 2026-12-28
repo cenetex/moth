@@ -413,6 +413,14 @@ const server = http.createServer((req, res) => {
       "text/html; charset=utf-8",
     );
   }
+  const plate = /^\/plates\/([a-z]+\.webp)$/.exec(url.pathname);
+  if (req.method === "GET" && plate) {
+    return fs.readFile(path.join(__dirname, "plates", plate[1]), (error, bytes) => {
+      if (error) return send(res, 404, { error: "not found" });
+      res.writeHead(200, { "content-type": "image/webp", "cache-control": "public, max-age=86400" });
+      res.end(bytes);
+    });
+  }
   const song = /^\/songs\/([1-5]|5-es-[12]|amen-drift|tape-worn-momentum)\.m4a$/.exec(url.pathname);
   if (req.method === "GET" && song) return sendSong(req, res, song[1]);
   if (req.method === "GET" && url.pathname === "/api/board") {
