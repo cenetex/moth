@@ -1578,15 +1578,24 @@ const post = (port, body) =>
     trail("store(signalFor(2).key, 2); selectStage(2); menu.hits = []; drawStage(200, 1)");
     assert.equal(labels.join(""), "A", "the trail restores only the letters earned so far");
     const stop = id => trail(`(([x,y,r,b]) => menuAt((x+r)/2,(y+b)/2))(menu.hits.find(h => h[5] === "${id}"))`);
+    function readTrail() {
+      labels.length = 0;
+      trail("menu.hits = []; drawStage(200, 1)");
+      return labels.filter(s => /[A-Z]/.test(s));
+    }
     stop("it-calls");
     assert.equal(trail("campaignIndex()"), 2, "future stars are visible but locked");
     stop("moon");
-    assert.equal(trail("campaignIndex()"), 1, "tap a cleared star to replay it");
-    labels.length = 0;
-    trail("menu.hits = []; drawStage(200, 1)");
-    assert.equal(labels.join(""), "MOON", "a cleared stop shows only its own line");
+    assert(trail("campaignIndex() === 1 && !soloCampaign"), "reading a cleared star does not launch a replay");
+    assert.deepEqual(readTrail(), ["MOTH", "MOON"], "only complete lines are readable");
+    stop("Leave");
+    assert.equal(trail("campaignIndex()"), 2, "back restores the original stage");
+    assert.deepEqual(readTrail(), ["A"], "reading preserves the unfinished line");
+    stop("moth");
+    readTrail();
     stop("a-lamp");
     assert.equal(trail("campaignIndex()"), 2, "tap the open star to resume");
+    assert.deepEqual(readTrail(), ["A"]);
     trail("unlockStages(9); selectStage(8); menu.hits = []; drawStage(200, 1)");
     stop("the-moon-calls-me-home");
     assert.equal(trail("campaignIndex()"), 9, "the trail follows the moth to the finale");
@@ -1597,6 +1606,17 @@ const post = (port, body) =>
     assert.equal(labels.length, 0, "the trail keeps the chapter title hidden until the final clear");
     trail("unlockStages(10); drawStage(200, 1)");
     assert.equal(labels.join(""), finale + "THE LAMP AND THE MOON");
+    readTrail();
+    stop("why-not-the-sun");
+    assert.deepEqual(readTrail(), lines.map(s => s.startsWith("WHY") ? s + "?" : s),
+      "the first full stanza keeps its line breaks and punctuation");
+    stop("Leave");
+    trail("unlockStages(12); selectStage(12)");
+    readTrail();
+    stop("i-go-barefoot");
+    assert.deepEqual(readTrail(), ["I GO BAREFOOT", "ALL SIX FEET"], "stay within the selected stanza");
+    trail("press()");
+    assert(trail("soloCampaign && w.stage === 10 && campaignCleared() === 12"), "replay the selected line without losing progress");
 
     const inkEs = [];
     const { attrs: esAttrs, canvas: esCanvas } = mkCanvas(inkEs);
