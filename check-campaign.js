@@ -23,23 +23,7 @@ vm.runInContext(`
     assert.equal(w.stage, stage);
     assert.equal(w.charge, 0);
   }
-  assert.equal(STAGES.length, 8);
-  assert.equal(levelNeeds(14).join(), "8", "Classic keeps its long streaks");
-  for (const { rows } of signals) for (const row of rows)
-    assert.equal(row.needs.join(), Array.from(MORSE[row.letter], m => m === "-" ? 2 : 1).join(),
-      "each Worlds dash is an independent pair");
-  for (const [i, signal] of [". - ..-", "... --- ...", "-- --- - ...."].entries()) {
-    start(i + 5);
-    const stage = STAGES[w.stage];
-    assert.equal(stage.beats.map(b => (b.gap === 160 ? "." : "-") + (b.rest ? " " : "")).join("").trim(), signal);
-    for (let k = 0; k < 2 * stage.beats.length; k++) {
-      const beat = stage.beats[w.shell % stage.beats.length], r = w.front, count = w.nodes.length;
-      addShell();
-      assert.equal(w.front - r, beat.gap);
-      assert(w.nodes.slice(count).some(n => Math.abs(n.d - w.front) <= 11), "each signal creates a playable ring");
-    }
-  }
-  assert.equal(new Set(STAGES.map(s => s.id)).size, STAGES.length);
+  assert.equal(PUBLIC_STAGES.map(s => s.id).join(), "night-1,night-2,jungle-1,jungle-2,jungle-3");
   for (const [stage, type] of [[2, "drift"], [3, "twin"], [4, "pulsar"]]) {
     start(stage);
     assert(w.nodes.some(n => n.type === type), "Jungle opens with " + type);
@@ -137,16 +121,60 @@ function campaignContext() {
   ctx.assert = assert;
   return ctx;
 }
+vm.runInContext(`
+  assert.equal(STAGES.length, 10);
+  assert.equal(levelNeeds(14).join(), "8", "Classic keeps its long streaks");
+  for (const { rows } of signals) for (const row of rows)
+    assert.equal(row.needs.join(), Array.from(MORSE[row.letter], m => m === "-" ? 2 : 1).join(),
+      "each Worlds dash is an independent pair");
+  assert.equal(new Set(STAGES.map(s => s.id)).size, STAGES.length);
+  store("moth.worlds.cleared", "2");
+  assert.equal(savedLines().join(), "moon", "an old clear carries over the matching line only");
+  store("moth.worlds.cleared", "8");
+  assert.equal(savedLines().join(), "moth,moon", "finishing the old trail keeps both openers");
+  unlockStages(STAGES.length);
+  const costs = [16, 19, 21, 26, 30, 37, 39, 44, 53, 68];
+  for (const [i, stage] of STAGES.entries()) {
+    selectStage(i);
+    const letters = stage.word.replaceAll(" ", "");
+    assert.equal(signals[i].rows.map(row => row.letter).join(""), letters);
+    assert.equal(signals[i].rows.reduce((n, row) => n + row.needs.reduce((a, b) => a + b), 0), costs[i]);
+    const rhythm = stage.beats.map(b => (b.gap === 160 ? "." : "-") + (b.boundary ? " / " : b.rest ? " " : ""));
+    assert.equal(rhythm.join(""), stage.word.split(" ").map(word => Array.from(word, c => MORSE[c]).join(" ")).join(" / ") + " / ",
+      "the sky follows every letter and word break");
+    for (let k = 0; k < stage.beats.length; k++) {
+      const beat = stage.beats[w.shell % stage.beats.length], r = w.front, count = w.nodes.length;
+      addShell();
+      assert.equal(w.front - r, beat.gap);
+      assert(w.nodes.slice(count).some(n => Math.abs(n.d - w.front) <= 11), "each signal creates a playable ring");
+    }
+  }
+`, campaignContext());
+storage.clear();
 const flight = campaignContext();
 flight.taps = [
-  [30, 77, 118, 161, 204, 218, 279],
-  [15, 63, 96, 172, 241, 292, 407, 453, 501, 530, 565, 635, 660, 674, 751, 799, 831, 874, 889, 956],
-  [15, 39, 79, 123, 222, 268, 346, 421, 467, 490, 552, 587, 607, 643, 676, 711, 749, 777, 811, 863, 914, 983],
-  [74, 133, 173, 213, 239],
-  [119, 156, 185, 219, 278, 315, 353, 402, 470, 571, 614, 642, 751, 828, 903],
-  [64, 86, 144, 220, 272, 326, 357],
-  [40, 79, 136, 193, 316, 393, 413, 482, 516, 559, 654, 681],
-  [62, 181, 217, 271, 334, 402, 462, 520, 574, 614, 654, 687, 742, 773, 885, 911],
+  [30, 131, 157, 203, 241, 281, 320, 379, 413, 446, 482, 528, 555, 589, 611, 670, 697, 757],
+  [63, 125, 162, 202, 261, 320, 374, 427, 478, 508, 541, 576, 602, 644, 681, 719, 778, 821, 881],
+  [47, 106, 144, 186, 249, 287, 317, 381, 429, 445, 503, 515, 590, 655, 714, 737, 786, 809, 848, 864, 905],
+  [60, 91, 146, 182, 220, 249, 288, 371, 399, 439, 480, 511, 524, 551, 568, 602, 654, 700, 754, 804, 863,
+   898, 940, 985, 1053, 1086],
+  [61, 104, 123, 168, 228, 264, 301, 359, 373, 405, 437, 467, 483, 520, 579, 625, 644, 671, 743, 767, 827,
+   867, 911, 943, 969, 1015, 1061, 1124, 1204, 1265, 1291, 1350, 1394],
+  [61, 84, 121, 158, 216, 235, 283, 341, 372, 418, 477, 499, 546, 590, 629, 651, 710, 751, 796, 816, 875,
+   908, 945, 1002, 1017, 1074, 1105, 1149, 1191, 1205, 1245, 1289, 1345, 1365, 1407, 1443, 1485],
+  [101, 170, 198, 258, 277, 313, 369, 427, 470, 486, 515, 532, 590, 633, 648, 757, 800, 820, 877, 920, 978,
+   1017, 1054, 1078, 1115, 1143, 1197, 1221, 1265, 1306, 1367, 1408, 1442, 1487, 1554, 1573, 1604, 1647,
+   1686, 1710],
+  [46, 97, 132, 192, 253, 322, 385, 425, 445, 495, 543, 594, 631, 661, 696, 721, 757, 777, 821, 838, 868,
+   911, 954, 984, 1040, 1061, 1113, 1150, 1162, 1190, 1233, 1284, 1324, 1382, 1439, 1494, 1539, 1591, 1634,
+   1689, 1723, 1740, 1805, 1837, 1883, 1927],
+  [46, 97, 132, 192, 253, 322, 385, 425, 445, 495, 543, 594, 631, 661, 696, 721, 757, 777, 821, 838, 868,
+   911, 954, 984, 1040, 1061, 1130, 1167, 1212, 1261, 1309, 1339, 1380, 1440, 1477, 1529, 1573, 1616, 1643,
+   1683, 1728, 1767, 1792, 1829, 1873, 1916, 1967, 2009, 2053, 2098, 2161, 2201, 2225, 2247, 2288],
+  [63, 102, 144, 167, 230, 272, 306, 342, 378, 421, 473, 541, 600, 657, 721, 746, 815, 849, 904, 916, 943,
+   986, 1005, 1060, 1114, 1156, 1214, 1229, 1309, 1354, 1382, 1459, 1505, 1556, 1570, 1598, 1644, 1692, 1732,
+   1749, 1807, 1849, 1874, 1910, 1949, 2021, 2051, 2081, 2115, 2162, 2208, 2255, 2345, 2383, 2407, 2428,
+   2480, 2543, 2571, 2605, 2632, 2653, 2684, 2713, 2740, 2764, 2801, 2840, 2895, 2934],
 ];
 vm.runInContext(`
   draw = () => {};
@@ -156,7 +184,7 @@ vm.runInContext(`
     assert.equal(w.charge, 0);
     if (i === 0) {
       assert.equal(w.p.state, "ready");
-      for (let j = 0; j < 30; j++) frame(clock += 1000 / 60);
+      for (let j = 0; j < taps[0][0]; j++) frame(clock += 1000 / 60);
       press();
       assert(w.p.canLift);
     } else {
@@ -167,14 +195,17 @@ vm.runInContext(`
     }
     assert(w.p.active && !w.p.node);
     let cursor = i ? 0 : 1;
-    for (let j = 0; j < 3000 && !w.gate && soloCampaign; j++) {
+    for (let j = 0; j < 6000 && !w.gate && soloCampaign; j++) {
+      if (i < 2) assert(w.nodes.every(n => n.type === "plain" && !n.power && !n.gold && !n.con),
+        goal.word + " uses plain stars throughout");
       if (w.stepN === taps[i][cursor]) { press(); cursor++; }
       frame(clock += 1000 / 60);
     }
-    assert(w.gate && !tunnel && signals[i].index === goal.word.length, goal.id + " opens on a complete word");
+    assert(w.gate && !tunnel && signals[i].index === signals[i].rows.length, goal.id + " opens on a complete phrase");
     assert.equal(cursor, taps[i].length);
     assert(soloCampaign && !daily && !WORLD && w.moths.length === 1);
-    assert.equal(+store(campaignKey), i + 1);
+    assert.equal(campaignCleared(), i + 1);
+    assert(JSON.parse(store(campaignKey)).includes(goal.id), "the line unlock survives a reload");
     const opened = w.stepN, spawned = w.idN;
     const before = w.nodes.map(n => [n, far(n.x, n.y)]);
     assert(!w.freeze && w.p.node, "the winning catch is still playable");
@@ -221,8 +252,8 @@ vm.runInContext(`
   selectStage(0);
   press();
   w.charge = 10000;
-  for (let i = 0; i < 6; i++) brush(mkNode(0, -400, 20), 0, 20, 0);
-  assert.equal(signals[0].index, 2);
+  for (let i = 0; i < 15; i++) brush(mkNode(0, -400, 20), 0, 20, 0);
+  assert.equal(signals[0].index, 3);
   assert(!w.gate);
   w.p.comet = 1;
   w.p.x = 0; w.p.y = -300; w.p.vx = 0; w.p.vy = -100;
@@ -248,8 +279,8 @@ vm.runInContext(`
   press();
   const hit = () => land(mkNode(0, -400, 20), true, 0, 20, 0);
   const goal = signals[2];
-  for (let i = 0; i < 8; i++) hit();
-  assert.equal(goal.index, 1, "C followed by one completed dot of A");
+  for (let i = 0; i < 7; i++) hit();
+  assert.equal(goal.index, 1, "A and the three dots of L survive a word boundary");
   assert.equal(goal.rows[1].streak, 1);
   const perch = w.p.node;
   land(perch, true, 0, 20, 0);
@@ -258,7 +289,7 @@ vm.runInContext(`
   w.p.deadT = 1;
   press();
   assert.equal(goal.index, 1);
-  assert(goal.rows[1].lit[0] && !goal.rows[1].streak, "retry keeps groups, never a partial streak");
+  assert(goal.rows[1].lit.filter(Boolean).length === 3 && !goal.rows[1].streak, "retry keeps groups, never a partial streak");
   hit();
 `, retry);
 const restored = campaignContext();
@@ -268,7 +299,7 @@ vm.runInContext(`
   press();
   const goal = signals[2];
   assert.equal(goal.index, 1);
-  assert(goal.rows[1].lit[0] && !goal.rows[1].streak);
+  assert(goal.rows[1].lit.filter(Boolean).length === 3 && !goal.rows[1].streak);
   w.p.pot.score = w.charge = 500;
   step();
   assert(!w.gate, "points cannot open a Worlds wormhole");
@@ -293,7 +324,7 @@ const arrivals = campaignContext();
 vm.runInContext(`
   draw = () => {};
   unlockStages(STAGES.length);
-  for (const stage of [5, 6, 7]) for (const tapAt of [-1, 0, SPRING, null]) {
+  for (let stage = 1; stage < STAGES.length; stage++) for (const tapAt of [-1, 0, SPRING, null]) {
     selectStage(stage - 1);
     press();
     w.nodes = [];
