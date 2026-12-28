@@ -116,7 +116,40 @@ function saveJSON(file, value) {
 const recordsFile = path.join(DATA, "moths.v" + SIM + ".json");
 const records = fs.existsSync(recordsFile) ? JSON.parse(fs.readFileSync(recordsFile, "utf8")) : {};
 const recordKey = (id) => crypto.createHash("sha256").update("moth-record:" + id).digest("hex");
-const stageIds = vm.runInContext("PUBLIC_STAGES.map(s => s.id)", gameContext());
+const { stageIds, stages, letterKinds } = vm.runInContext(`({
+  stageIds: PUBLIC_STAGES.map(s => s.id),
+  stages: STAGES,
+  letterKinds: KINDS.slice(0, 6).map(([kind]) => kind),
+})`, gameContext());
+const letterStages = new Map();
+for (const stage of stages) {
+  const ranks = new Set([0]);
+  letterKinds.forEach((kind, i) => {
+    if (kind === "plain" || stage.mix.includes(kind) || (kind === "sign" && !stage.plain)) ranks.add(i + 1);
+  });
+  letterStages.set(stage.id, { length: stage.word.replaceAll(" ", "").length, ranks });
+}
+const lettersFile = path.join(DATA, "letters.v1.json");
+let letters = fs.existsSync(lettersFile) ? JSON.parse(fs.readFileSync(lettersFile, "utf8")) : {};
+function communityLetters(res, { stage, best }) {
+  const rules = letterStages.get(stage);
+  if (!rules) return send(res, 400, { error: "invalid stage" });
+  const valid = a => Array.isArray(a) && a.length === rules.length && a.every(n => rules.ranks.has(n));
+  if (best !== undefined && !valid(best)) return send(res, 400, { error: "invalid letters" });
+  const old = valid(letters[stage]) ? letters[stage] : Array(rules.length).fill(0);
+  if (!best || !best.some((n, i) => n > old[i])) return send(res, 200, { best: old });
+  const merged = best.map((n, i) => Math.max(n, old[i]));
+  const next = { ...letters, [stage]: merged };
+  try {
+    saveJSON(lettersFile, next);
+  } catch (err) {
+    console.error("Letter save failed", err.code);
+    return send(res, 503, { error: "save failed" });
+  }
+  letters = next;
+  return send(res, 200, { best: merged });
+}
+
 const campaignFile = path.join(DATA, "campaign.v1.json");
 let campaign = fs.existsSync(campaignFile) ? JSON.parse(fs.readFileSync(campaignFile, "utf8")) : {};
 function clearedBy(id) {
@@ -340,6 +373,7 @@ function submit(req, res, route) {
     } catch (e) {
       return send(res, 400, { error: "bad json" });
     }
+    if (route === "/api/letters") return communityLetters(res, m || {});
     const { day, id, taps } = m || {};
     if (!dayOk(day)) return send(res, 400, { error: "bad day" });
     if (typeof id !== "string" || !/^[A-Za-z0-9_-]{16,64}$/.test(id))
@@ -437,7 +471,7 @@ const server = http.createServer((req, res) => {
       });
     return send(res, 200, view(day));
   }
-  if (req.method === "POST" && ["/api/board", "/api/seat", "/api/score"].includes(url.pathname))
+  if (req.method === "POST" && ["/api/board", "/api/seat", "/api/score", "/api/letters"].includes(url.pathname))
     return submit(req, res, url.pathname);
   // The worlds with moths in them now, busiest first, then the rest by level, for a player with
   // no address bar. A lock shows; its PIN never does.
