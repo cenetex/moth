@@ -1488,6 +1488,28 @@ const post = (port, body) =>
       assert.equal(fly("store(questLevel)"), savedQuest, "Worlds leaves Classic quest progress intact");
     }
     assert.equal(fly("typeof drawDestination"), "undefined");
+    for (const [stage, prefix, pairs] of [[0, "MO", 1], [9, "THEMOONCALLSMEH", 3]]) {
+      const bank = Array.from(prefix, code).join("").length;
+      const { stars, links, marks, last } = vm.runInContext(`(() => {
+        W = 320; unlockStages(${stage});
+        store(signals[${stage}].key, "${bank}"); selectStage(${stage}); press();
+        w.runT += 1;
+        const stars = [], marks = [];
+        let links = 0, last;
+        questStar = (x, y, r) => stars.push({ x, y, r });
+        questLink = () => links++;
+        text = (s, x) => last = x;
+        panel = (x, y, width, height) => marks.push({ x, y: y + height / 2, right: x + width });
+        drawJourney(1);
+        return { stars, links, marks, last };
+      })()`, hudGame());
+      assert.equal(links, pairs);
+      assert.equal(stars.length, pairs * 2);
+      assert.equal(marks.length, stage ? 3 : 4, "only the letters after the active one stay in Morse");
+      assert(stars.every(s => Math.abs(s.y - marks[0].y) < 1 && s.x - s.r > last && s.x + s.r < marks[0].x),
+        "linked stars replace the active letter between the decoded text and the next marks");
+      assert(last > 44 && marks.at(-1).right < 320, "the active group fits on a narrow phone");
+    }
     function marks(stage) {
       return trail(`(() => {
         const draw = panel, boxes = [];
