@@ -1304,7 +1304,7 @@ const post = (port, body) =>
     choose("Worlds");
     render();
     assert(run("results.worlds && campaignIndex() === 0"));
-    assert(ink.some(s => s.includes("NIGHT SKY")));
+    assert(ink.includes("WORLDS") && !ink.join(" ").includes("NIGHT SKY"));
     assert(!ink.includes("FRIENDS"), "the multiplayer selector requires a room service");
     choose("Solo");
     assert(run("!results.worlds"));
@@ -1421,25 +1421,54 @@ const post = (port, body) =>
     assert(vm.runInContext("results.worlds && !menu.friends && !menuOn()", room));
 
     const labels = [], hud = mkCanvas(labels);
-    const journey = game("", "", { document: { getElementById: () => hud.canvas, querySelector: () => null } });
+    const hudGame = () => game("", "", { document: { getElementById: () => hud.canvas, querySelector: () => null } });
+    const journey = hudGame(), flight = hudGame();
     const trail = src => vm.runInContext(src, journey);
+    const fly = src => vm.runInContext(src, flight);
     const words = "THE MOON CALLS ME HOME ETU SOS MOTH".split(" ");
-    assert.deepEqual([...trail("STAGES.map(s => s.word)")], words);
+    assert.deepEqual([...fly("STAGES.map(s => s.word)")], words);
     const codes = ["- .... .", "-- --- --- -.", "-.-. .- .-.. .-.. ...", "-- .", ".... --- -- .", ". - ..-", "... --- ...", "-- --- - ...."];
-    for (const [i, word] of words.entries()) {
-      const target = trail(`reset(${i}); STAGES[w.stage].target`);
-      const title = "‹  " + trail("stageName(w.stage)");
-      assert.equal(trail('signals[w.stage].groups.map(g => g.marks.map(m => m === 1 ? "." : "-").join("")).join(" ")'), codes[i]);
-      const total = codes[i].replaceAll(" ", "").length;
-      let count = 0;
-      const thresholds = codes[i].split(" ").map(group => Math.ceil((count += group.length) * target / total));
-      for (let charge = 0; charge <= target + 1; charge++) {
-        trail(`w.charge = ${charge}; drawJourney(1); w.runT += 0.5`);
-        labels.length = 0;
-        trail("drawJourney(1)");
-        const earned = thresholds.filter(at => charge >= at).length;
-        assert.deepEqual(labels, [title, ...word.slice(0, earned)], `${word} at ${charge}/${target}`);
+    const savedQuest = fly(`
+      function hit(type = "plain", cr = 0, comet = false) {
+        const n = mkNode(0, -600, 20, { type });
+        if (comet) brush(n, cr, 20, 0);
+        else land(n, directHit(n, cr), cr, 20, 0);
       }
+      selectBoard(false); press(); hit();
+      selectBoard(true); unlockStages(STAGES.length);
+      store(questLevel);
+    `);
+    assert(savedQuest);
+    function revealed(prefix) {
+      fly("drawJourney(1); w.runT += 0.5");
+      labels.length = 0;
+      fly("drawJourney(1)");
+      assert.deepEqual(labels, ["‹", ...prefix]);
+    }
+    for (const [i, word] of words.entries()) {
+      fly(`selectStage(${i}); press()`);
+      assert.equal(fly('Array.from(STAGES[w.stage].word, letter => MORSE[letter]).join(" ")'), codes[i]);
+      revealed("");
+      if (!i) {
+        fly('for (let j = 0; j < 13; j++) hit("plain", 7, true)');
+        assert(fly("w.p.pot.score > 75"), "off-center comets score without revealing a letter");
+        revealed("");
+        fly('hit(); hit("plain", 7); hit(); hit("drift")');
+        revealed("");
+      }
+      for (const [j, pattern] of codes[i].split(" ").entries()) {
+        const needs = pattern.match(/\.|-+/g).map(g => g === "." ? 1 : 2 ** g.length).sort((a, b) => a - b);
+        for (const [k, need] of needs.entries()) {
+          const type = k % 2 ? "drift" : "plain";
+          for (let h = 1; h <= need; h++) {
+            fly(`hit("${type}", 0, ${h === need && need > 1})`);
+            const complete = k === needs.length - 1 && h === need;
+            revealed(word.slice(0, complete ? j + 1 : j));
+          }
+        }
+      }
+      fly("leaveSky()");
+      assert.equal(fly("store(questLevel)"), savedQuest, "Worlds leaves Classic quest progress intact");
     }
     assert.equal(vm.runInContext(`(() => {
       const stops = [];
@@ -1448,25 +1477,29 @@ const post = (port, body) =>
       return stops.join();
     })()`, journey), "night-2,jungle-1,jungle-2,jungle-3,etu,sos,moth,finish");
     labels.length = 0;
-    trail("unlockStages(2); menu.hits = []; drawStage(200, 1)");
-    assert.deepEqual(labels, ["JUNGLE I"], "one label for the active stop");
+    trail("store(signals[0].key, 1); selectStage(0); drawStage(200, 1)");
+    assert.deepEqual(labels, ["T"], "the trail restores only the letters earned so far");
+    labels.length = 0;
+    trail("unlockStages(2); selectStage(2); menu.hits = []; drawStage(200, 1)");
+    assert.deepEqual(labels, [], "unplayed titles show only Morse");
     const stop = id => trail(`(([x,y,r,b]) => menuAt((x+r)/2,(y+b)/2))(menu.hits.find(h => h[5] === "${id}"))`);
     stop("jungle-3");
     assert.equal(trail("campaignIndex()"), 2, "future stars are visible but locked");
     stop("night-2");
     assert.equal(trail("campaignIndex()"), 1, "tap a cleared star to replay it");
     trail("menu.hits = []; drawStage(200, 1)");
+    assert.deepEqual(labels.join(""), "MOON", "a cleared stop is titled by its decoded word");
     stop("jungle-1");
     assert.equal(trail("campaignIndex()"), 2, "tap the open star to resume");
     trail("unlockStages(5); menu.hits = []; drawStage(200, 1)");
     stop("etu");
-    assert.equal(trail("stageName(w.stage)"), "NIGHT SKY III", "five previous clears unlock ETU");
+    assert.equal(trail("STAGES[w.stage].word"), "ETU", "five previous clears unlock ETU");
     trail("unlockStages(7); menu.hits = []; drawStage(200, 1)");
     stop("moth");
-    assert.equal(trail("stageName(w.stage)"), "NIGHT SKY IV");
+    assert.equal(trail("STAGES[w.stage].word"), "MOTH");
     trail("menu.hits = []; drawStage(200, 1)");
     stop("sos");
-    assert.equal(trail("stageName(w.stage)"), "JUNGLE IV");
+    assert.equal(trail("STAGES[w.stage].word"), "SOS");
 
     const inkEs = [];
     const { attrs: esAttrs, canvas: esCanvas } = mkCanvas(inkEs);
@@ -1500,12 +1533,12 @@ const post = (port, body) =>
     await new Promise(setImmediate);
     inkEs.length = 0;
     runEs("scrT = 2; menu.hits = []; drawRankings(W / 2)");
-    assert(inkEs.some(s => s.includes("CIELO NOCTURNO")));
+    assert(!inkEs.join(" ").includes("CIELO NOCTURNO"));
     inkEs.length = 0;
     runEs("press(); draw()");
     assert(runEs("soloCampaign && !WORLD"));
-    assert(!inkEs.join(" ").includes("Ilumina estrellas"));
-    assert(inkEs.some(s => s.includes("CIELO NOCTURNO")));
+    assert(inkEs.includes("‹") && !inkEs.join(" ").includes("Ilumina estrellas"));
+    assert(!inkEs.join(" ").includes("CIELO NOCTURNO"));
     runEs('(([x,y,r,b]) => menuAt((x+r)/2,(y+b)/2))(menu.hits.find(h => h[5] === "Leave"))');
     assert(runEs('!soloCampaign && w.p.state === "ready"'));
     runEs('selectBoard(false); w.p.state = "dead"; boardMsg = "Flight not verified"; scrT = 2; drawRankings(W / 2)');

@@ -28,15 +28,15 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 
 | Mode | How to start | How scores work |
 | --- | --- | --- |
-| Worlds | Tap to continue. Pick a lit star on the trail or use the up and down keys to revisit a stage. | New stars and completed signs charge the wormhole. Bounces keep your charge. A fall ends the attempt. |
+| Worlds | Tap to continue. Pick a lit star on the trail or use the up and down keys to revisit a stage. | Direct hits spell a word in Morse. Complete the word to open the wormhole. |
 | Solo | Select **Solo** for classic Moth. | Everyone flies the same daily sky. Ghosts reset daily. The global board keeps your best verified flight across days under the same rules. |
 | Friends | Select **Friends** to join or create a room, or open a [room link](https://moth-lanterns.fly.dev/?world=lanterns). | The room shares a score, bounce costs and free bounces. Each moth keeps its own combo and sign multiplier. These rounds are unranked. |
 
 ### Worlds
 
-Fly through eight Night Sky and Jungle stages. The last three use Morse code to space stars into short and long leaps. Tap when your wings spread and glow mint at the top of a leap for one extra push away from the hole. Lighting stars fills the Morse dots and dashes at the top of the sky. Each completed group turns into a letter. Finish the word to open the wormhole. If you fall, tap to start the word again. Keep leaping as the last stars fall in. The moth bounces once for free and crosses when it falls back to the rim. The moth and stars burst out together. Tap during the crossing or as you emerge to boost the free bounce.
+Fly through eight Night Sky and Jungle stages. The last three use Morse code to space stars into short and long leaps. Tap when your wings spread and glow mint at the top of a leap for one extra push away from the hole. The current letter uses the same stars as Solo. A dot takes one direct hit on a new star. One, two or three dashes together take 2, 4 or 8 direct hits in a row on the same kind of star. Follow the linked stars. A graze breaks your streak. Changing star kinds starts a new streak. Shorter groups fill first. Each letter you reveal becomes part of the title on the trail. Keep leaping as the last stars fall in. The moth bounces once for free and crosses when it falls back to the rim. The moth and stars burst out together. Tap during the crossing or as you emerge to boost the free bounce.
 
-Completed stages are saved in this browser on this site when storage is available. Press **Escape** or tap the stage name to return to the title. Leaving resets the current stage’s charge.
+Completed groups and stages are saved in this browser when storage is available. If you fall, tap to retry. A new flight resets only the unfinished streak. Press **Escape** or tap the stage name to return to the title.
 
 ### Friends rooms
 
