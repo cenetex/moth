@@ -38,6 +38,8 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 
 After the opening chapter, 1,000 original lines follow the moth through an orchard, a harbour, a weaving room and the night sky. Each line is a stage. Each ten-line stanza starts with plain stars.
 
+The trail then continues for 70 more stages. Each short Morse phrase unlocks a poem, a quatrain from ʿAṭṭār’s [In the Moth’s Voice](https://ganjoor.net/attar/mokhtarname/bb49), or a section of Ahlī Shīrāzī’s [The Candle and the Moth](https://ganjoor.net/ahli/shamopar). The 44 sections include all 1,007 couplets in the Ganjoor text. Tap the language pair or press **L** to switch between the English translation and the original on the same page.
+
 The selected line glows gold. Use the side arrows to read neighbouring stanzas. Tap the back arrow or press **Escape** to return to your place. **Tap to leap** replays the selected line. On a keyboard, use up and down to select a line and left and right to turn the page while reading.
 
 Land near the centre of a fresh star for a direct hit. A dot takes one hit. Each dash takes two direct hits in a row on the same kind of star. A graze breaks the current pair. Changing star kinds starts a new pair. Dots fill first. The current letter expands into stars within the line. Linked stars show a pair.
@@ -61,6 +63,8 @@ WHY NOT THE MOON?<br>
 THE MOON CALLS ME HOME
 
 The chapter adapts the questions in Fan Minghe’s [燈蛾賦](poems/fan-minghe.txt) and gives the moth a new ending. The [collection](poems/) also preserves Sadula’s [燈蛾來](poems/sadula.txt), Ṣāʾeb Tabrizi’s [Ghazal 228](poems/saeb-tabrizi.txt), Francesco Beccuti’s [In questa luce nubilosa e breve](poems/francesco-beccuti.txt) and Víctor Balaguer’s [Albada](poems/victor-balaguer.txt). Each file includes the full original text, its source and transcription credits.
+
+The bilingual anthology in [index.html](index.html) pairs the historical texts with new AI-assisted English verse translations for Moth. The short playable phrases are adaptations. The eight shorter works are by [Hélène Swarth](https://fr.wikisource.org/wiki/Octobre_en_fleur/2/016), [Arturo Onofri](https://www.filidaquilone.it/num004vigilante.html), [Valery Bryusov](https://ru.wikisource.org/wiki/Я_—_мотылёк_ночной._Послушно_%28Брюсов%29), [Joaquim Vieira Botelho da Costa](https://pt.wikisource.org/wiki/A_mariposa), [Julius Sturm](https://de.wikisource.org/wiki/Motten), [Francisca Clotilde](https://repositorio.ufc.br/bitstream/riufc/56911/7/2021_dis_cpcastro.pdf#page=71), [Masaoka Shiki](https://www2s.biglobe.ne.jp/~shunsei/shikiku.htm) and [Chen Zhongshi](https://zh.wikisource.org/zh/燈蛾賦（以「人皆曰子智」為韻）). Clotilde’s sonnet reconciles variant readings with [a second transcription](https://anameliamota.blogspot.com/2021/09/francisca-clotilde-sonetos-e-poemas.html). Shiki’s haiku follows his draft. Ahlī’s own count of 1,001 in section 44 is retained.
 
 </details>
 

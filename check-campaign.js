@@ -122,7 +122,9 @@ function campaignContext() {
   return ctx;
 }
 vm.runInContext(`
-  assert.equal(STAGES.length, 1010);
+  assert.equal(anthologyStart, 1010);
+  assert.equal(STAGES[anthologyStart - 1].word, "AND I AM HOME");
+  assert.equal(STAGES.length, 1080);
   assert.equal(signals.filter(Boolean).length, 1, "only build Morse rows for visited stages");
   const stanzas = poem().trim().split(/\\n\\n/);
   assert.equal(stanzas.length, 100);
@@ -344,6 +346,48 @@ vm.runInContext(`
   step();
   assert(w.gate && campaignCleared() === 11, "the first new line opens its own wormhole");
 `, campaignContext());
+const library = campaignContext();
+vm.runInContext(`
+  const works = STAGES.slice(anthologyStart).map(s => s.work);
+  const counts = [18,8,16,16,18,14,3,33, ...Array(18).fill(4),
+    ...[24,15,6,19,15,23,29,13,15,23,16,23,18,15,18,29,22,24,35,29,19,19,15,38,43,
+      22,21,27,23,39,17,17,15,21,26,26,28,35,13,24,17,36,33,22].map(n => 2*n)];
+  assert.equal(counts.slice(26).reduce((a,b) => a+b) / 2, 1007);
+  unlockStages(anthologyStart);
+  selectStage(anthologyStart - 1, true);
+  assert.equal(reading.lines.at(-1).line, "AND I AM HOME");
+  assert(!adjacentPage(1), "locked translations stay hidden");
+  returnToTrail();
+  assert.equal(campaignIndex(), anthologyStart);
+  unlockStages(STAGES.length);
+  selectStage(anthologyStart - 1, true);
+  let pages = 0;
+  for (const [i, work] of works.entries()) {
+    if (i >= 26) assert.equal(work.id, "ahli-" + (i - 25));
+    else if (i >= 8) assert.equal(work.id, "attar-" + (i - 7));
+    let lines = 0;
+    for (const [page, [english, original]] of work.pages.entries()) {
+      adjacentPage(1)();
+      assert.equal(reading.work, work);
+      assert.equal(reading.page, page);
+      assert.equal(reading.lines.map(r => r.line).join(), english.join());
+      assert.equal(english.length, original.length);
+      assert(english.every(l => /[a-zA-Z]/.test(l)) && original.every(l => l.trim()));
+      showPage(page, true);
+      assert.equal(reading.lines.map(r => r.line).join(), original.join());
+      showPage(page, false);
+      lines += english.length;
+      pages++;
+    }
+    assert.equal(lines, counts[i], work.id);
+  }
+  assert(!adjacentPage(1));
+  while (pages--) adjacentPage(-1)();
+  assert.equal(reading.lines.at(-1).line, "AND I AM HOME");
+  returnToTrail();
+  assert(!reading && !soloCampaign);
+  assert.equal(campaignIndex(), anthologyStart, "return to the stage selected before reading");
+`, library);
 const arrivals = campaignContext();
 vm.runInContext(`
   draw = () => {};
@@ -378,7 +422,7 @@ vm.runInContext(`
   }
   selectStage(STAGES.length - 1);
   press();
-  assert.equal(STAGES[w.stage].word, "AND I AM HOME");
+  assert.equal(STAGES[w.stage].word, "TAKE IT TO HEART");
   openWormhole();
   enterWormhole();
   while (tunnel) flyThrough(1 / 60);

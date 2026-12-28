@@ -1073,12 +1073,12 @@ const post = (port, body) =>
 
   {
     const { localStorage } = game();
-    for (const stage of [10, 11, 340, 670, 1009, 1010]) {
+    for (const stage of [10, 11, 340, 670, 1009, 1010, 1011, 1036, 1079, 1080]) {
       const context = game("", "", { localStorage });
       vm.runInContext(`unlockStages(${stage})`, context);
       const restored = game("", "", { localStorage });
       assert.equal(vm.runInContext("campaignCleared()", restored), stage);
-      assert.equal(vm.runInContext("w.stage", restored), Math.min(stage, 1009));
+      assert.equal(vm.runInContext("w.stage", restored), Math.min(stage, 1079));
     }
   }
 
