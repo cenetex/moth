@@ -1961,6 +1961,21 @@ const post = (port, body) =>
     "served page points at the api",
   );
 
+  const plates = new Set(vm.runInContext('anthology().map(w => w.id.split("-")[0])', game()));
+  assert.equal(plates.size, 10);
+  const manifest = fs.readFileSync(path.join(__dirname, "blazium/addfiles.yml"), "utf8");
+  for (const id of plates) {
+    const file = "plates/" + id + ".webp";
+    assert(manifest.includes("file: " + file));
+    const art = await fetch(`http://127.0.0.1:${port}/${file}`);
+    assert.equal(art.status, 200);
+    assert.equal(art.headers.get("content-type"), "image/webp");
+    const bytes = Buffer.from(await art.arrayBuffer());
+    assert.equal(bytes.toString("ascii", 8, 12), "WEBP");
+    assert.deepEqual(bytes, fs.readFileSync(path.join(__dirname, file)));
+  }
+  assert.equal((await fetch(`http://127.0.0.1:${port}/plates/missing.webp`)).status, 404);
+
   const song = (range) =>
     fetch(`http://127.0.0.1:${port}/songs/1.m4a`, { headers: range ? { range } : {} });
   const whole = await song();

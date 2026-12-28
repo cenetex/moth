@@ -6348,22 +6348,60 @@ void main(){
         spaced("0px");
         g.globalAlpha = 1;
       }
+      let plate;
+      function illustration(id) {
+        const key = id.split("-")[0];
+        if (plate?.key === key) return plate.canvas;
+        const current = plate = { key };
+        const img = new Image();
+        img.onload = () => {
+          if (plate !== current) return;
+          const canvas = document.createElement("canvas");
+          const width = canvas.width = img.naturalWidth, height = canvas.height = img.naturalHeight;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0);
+          ctx.globalCompositeOperation = "destination-in";
+          for (const [x, y] of [[width, 0], [0, height]]) {
+            const fade = ctx.createLinearGradient(0, 0, x, y);
+            fade.addColorStop(0, "transparent");
+            fade.addColorStop(x ? .09 : .18, "black");
+            fade.addColorStop(x ? .91 : .82, "black");
+            fade.addColorStop(1, "transparent");
+            ctx.fillStyle = fade;
+            ctx.fillRect(0, 0, width, height);
+          }
+          current.canvas = canvas;
+        };
+        img.onerror = () => { current.failed = true; };
+        img.src = "plates/" + key + ".webp";
+      }
       function drawTranslation(cx, bottom, edge, u) {
         const { page, work, original, lines, since } = reading;
         const rtl = original && work.lang === "FA";
-        const compact = H < 480;
-        const width = W - 2 * edge;
+        const art = illustration(work.id);
+        const spread = W >= H * 1.05 && !plate.failed;
+        const caption = spread && H < 420 && !!work.section;
+        const gutter = spread ? (W - 2 * edge) * (W < 760 ? .38 : .46) : 0;
+        const width = W - 2 * edge - gutter;
         const switchWidth = Math.max(68, 74 * u);
-        const header = compact ? 19 : Math.max(54, bottom * 0.15);
+        const artHeight = plate.failed ? 0 : Math.min(bottom * (H < 600 ? .31 : .37), W * .56);
+        const header = spread || plate.failed ? Math.max(20, bottom * .12) : artHeight + 24 * u;
+        if (art) {
+          const ratio = art.width / art.height;
+          const h = spread ? Math.min(gutter / ratio, bottom * (caption ? .57 : .87)) : artHeight;
+          const x = spread ? edge + gutter / 2 : cx;
+          const y = spread ? ((caption ? bottom * .74 : bottom) - h) / 2 : 8 * u;
+          g.drawImage(art, x - h * ratio / 2, y, h * ratio, h);
+        }
+        cx += gutter / 2;
         const titleSize = Math.max(13, 16 * u);
         const swap = () => showPage(page, !original);
         text("EN", W - switchWidth * .77, edge / 2 + 4, 12 * u, original ? RATI.ink : RATI.gold);
         text("·", W - switchWidth * .54, edge / 2 + 4, 12 * u, RATI.ink);
         text(work.lang, W - switchWidth * .31, edge / 2 + 4, 12 * u, original ? RATI.gold : RATI.ink);
         menu.hits.push([W - switchWidth, 0, W, edge, swap, "Language"]);
-        if (!compact) drawMoth(cx, header * .45, -HPI, wingBeat(time * 3, .86, .12), "#fff4d2", 1.45 * u, RATI.flare);
         g.font = "700 " + titleSize + "px " + FONT;
-        const room = compact ? W - 2 * switchWidth : width;
+        const room = header < edge + titleSize ? width - 2 * (switchWidth - edge) : width;
         text(work.title, cx, header, titleSize * Math.min(1, room / g.measureText(work.title).width), RATI.gold, 700);
         text(work.author, cx, header + 19 * u, 13 * u, RATI.ink, 500);
         const footer = bottom - 8 * u;
@@ -6372,27 +6410,36 @@ void main(){
         const top = header + 30 * u;
         const space = footer - top - 12 * u;
         const subtitle = original && work.originalTitle || work.section;
-        const layoutKey = [W, H, original, page].join();
+        const layoutKey = [W, H, original, page, plate.failed].join();
         if (reading.layoutKey !== layoutKey) {
-          const wrap = (line, font) => {
+          const wrap = (line, font, limit = width) => {
             g.font = font;
             const words = line.includes(" ") ? line.split(" ") : Array.from(line);
             const gap = line.includes(" ") ? " " : "";
             const rows = [words.shift()];
             for (const word of words) {
               const candidate = rows.at(-1) + gap + word;
-              if (g.measureText(candidate).width <= width) rows[rows.length - 1] = candidate;
+              if (g.measureText(candidate).width <= limit) rows[rows.length - 1] = candidate;
               else rows.push(word);
+            }
+            if (rows.length === 2 && gap) {
+              const first = rows[0].split(" ");
+              while (first.length > 1) {
+                const second = first.pop() + gap + rows[1];
+                if (g.measureText(second).width >= g.measureText(rows[0]).width) break;
+                rows[0] = first.join(gap);
+                rows[1] = second;
+              }
             }
             return rows;
           };
           const headFont = "500 " + Math.max(11, 13 * u) + "px " + FONT;
-          const heading = subtitle ? wrap(subtitle, headFont) : [];
+          const heading = subtitle ? wrap(subtitle, headFont, caption ? gutter : width) : [];
           let size = Math.round(21 * u), rows, font, height;
           do {
             font = size + "px Georgia, 'Times New Roman', serif";
             rows = lines.map(r => wrap(r.line, font));
-            height = (heading.length ? heading.length * 17 * u + 10 * u : 0)
+            height = (!caption && heading.length ? heading.length * 17 * u + 10 * u : 0)
               + rows.reduce((n, row) => n + row.length * size * 1.34 + size * .3, 0);
             if (height <= space) break;
             size--;
@@ -6407,8 +6454,13 @@ void main(){
         g.direction = rtl ? "rtl" : "ltr";
         g.fillStyle = RATI.flare;
         g.font = headFont;
-        for (const line of heading) g.fillText(line, cx, y += 17 * u, width);
-        if (heading.length) y += 10 * u;
+        if (caption) {
+          const baseline = bottom * .82 - (heading.length - 1) * 7 * u;
+          heading.forEach((line, i) => g.fillText(line, edge + gutter / 2, baseline + i * 15 * u, gutter));
+        } else {
+          for (const line of heading) g.fillText(line, cx, y += 17 * u, width);
+          if (heading.length) y += 10 * u;
+        }
         g.fillStyle = RATI.ink;
         g.font = font;
         for (const row of rows) {
@@ -6426,6 +6478,11 @@ void main(){
         const leading = Math.min(36 * u, (bottom - top) / lines.length);
         const size = Math.min(18 * u, leading * 0.6);
         const edge = Math.max(44, 46 * u);
+        if (reading.work) {
+          g.save();
+          drawTranslation(cx, bottom, edge, u);
+          g.restore();
+        }
         text("‹", edge / 2, edge / 2 + 8 * u, 27 * u, RATI.ink, 700);
         menu.hits.push([0, 0, edge, edge, returnToTrail, "Leave"]);
         for (const side of [-1, 1]) {
@@ -6435,10 +6492,7 @@ void main(){
           text(side < 0 ? "‹" : "›", x + edge / 2, middle + 7 * u, 24 * u, RATI.gold);
           menu.hits.push([x, middle - edge, x + edge, middle + edge, turn]);
         }
-        if (reading.work) {
-          drawTranslation(cx, bottom, edge, u);
-          return g.restore();
-        }
+        if (reading.work) return g.restore();
         const first = middle - (lines.length - 1) * leading / 2;
         const markY = Math.max(17, first - Math.min(62 * u, leading * 1.9));
         drawMoth(cx, markY, -HPI, wingBeat(time * 3, 0.86, 0.12), "#fff4d2", Math.min(2 * u, leading / 17), RATI.flare);

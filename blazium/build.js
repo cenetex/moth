@@ -18,7 +18,7 @@ if (require.main === module) {
   fs.mkdirSync(out, { recursive: true });
   fs.writeFileSync(path.join(out, "index.html"), packed);
   fs.copyFileSync(path.join(__dirname, "addfiles.yml"), path.join(out, "addfiles.yml"));
-  fs.cpSync(path.join(root, "songs"), path.join(out, "songs"), { recursive: true });
+  for (const dir of ["songs", "plates"]) fs.cpSync(path.join(root, dir), path.join(out, dir), { recursive: true });
 }
 
 module.exports = { packedPage };
