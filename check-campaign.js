@@ -457,6 +457,7 @@ vm.runInContext(`
   unlockStages(anthologyStart);
   selectStage(anthologyStart - 1, true);
   assert.equal(reading.lines.at(-1).line, "THE MOON CALLS ME HOME");
+  assert.equal(reading.title, "Moth Worlds");
   assert(!adjacentPage(1), "locked translations stay hidden");
   returnToTrail();
   assert.equal(campaignIndex(), anthologyStart);
@@ -511,12 +512,37 @@ vm.runInContext(`
   assert.equal(reading.start, versesStart - 1);
   assert.equal(reading.work.id, "ahli-44");
   while (pages--) adjacentPage(-1)();
+  assert.equal(campaignIndex(), openingLength - 1);
+  assert.equal(reading.title, "Moth Worlds");
   assert(!adjacentPage(-1));
   assert.equal(reading.lines.at(-1).line, "THE MOON CALLS ME HOME");
   returnToTrail();
   assert(!reading && !soloCampaign);
   assert.equal(campaignIndex(), anthologyStart, "return to the stage selected before reading");
 `, library);
+vm.runInContext(`
+  draw = () => {};
+  selectStage(0); press();
+  assert.equal(horizonFlow().power, 0);
+  openWormhole();
+  assert.equal(horizonFlow().power, 0, "opening starts on the original horizon");
+  w.gate.age = 1;
+  const charged = horizonFlow();
+  assert.equal(charged.power, 1);
+  assert.equal(charged.depth, 0, "the sky stays open while the moth can still fly");
+  enterWormhole();
+  assert.deepEqual(horizonFlow(), charged, "contact continues the existing light and rotation");
+  flyThrough(FLIGHT_SECONDS * CROSS + 1e-8);
+  assert.equal(w.stage, 1);
+  assert(horizonFlow().depth > .999);
+  assert.equal(horizonFlow().hue, skyFor(1).hue);
+  flyThrough(FLIGHT_SECONDS);
+  const exit = horizonFlow();
+  assert.equal(exit.depth, 0);
+  assert.equal(exit.power, 1, "the stars emerge from the same active rim");
+  for (let i = 0; i < 55; i++) step();
+  assert.equal(horizonFlow().power, 0, "the new hole settles");
+`, campaignContext());
 const arrivals = campaignContext();
 vm.runInContext(`
   draw = () => {};

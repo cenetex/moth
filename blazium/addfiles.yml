@@ -22,6 +22,7 @@ asset:
     - file: songs/5-es-2.m4a
     - file: songs/amen-drift.m4a
     - file: songs/tape-worn-momentum.m4a
+    - file: plates/front.webp
     - file: plates/swarth.webp
     - file: plates/onofri.webp
     - file: plates/bryusov.webp
