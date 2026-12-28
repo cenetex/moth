@@ -1473,7 +1473,17 @@ const post = (port, body) =>
       assert.equal(fly("store(questLevel)"), savedQuest, "Worlds leaves Classic quest progress intact");
     }
     assert.equal(fly("typeof drawDestination"), "undefined");
-    assert.deepEqual([...fly("signals[1].rows[1].needs")], [2, 2, 2]);
+    const marks = trail(`(() => {
+      const draw = panel, boxes = [];
+      panel = (x, y, width, height) => boxes.push({ x, width, dash: width > height });
+      drawStage(200, 1);
+      panel = draw;
+      return boxes;
+    })()`);
+    assert.equal(marks.map(m => m.dash ? "-" : ".").join(""), codes.slice(0, 5).join("").replaceAll(" ", ""),
+      "the first stop shows every mark of the whole phrase");
+    const gap = i => marks[i].x - marks[i - 1].x - marks[i - 1].width;
+    assert(gap(9) > 0 && gap(10) > 0 && gap(11) > 2 * gap(10), "the O groups in MOON stay distinct");
     const legacy = hudGame(), old = src => vm.runInContext(src, legacy);
     old('store("moth.worlds.groups.night-2.MOON", 2); unlockStages(1); selectStage(1)');
     assert.equal(old("signals[1].index"), 2, "two old groups still reveal MO");
@@ -1491,6 +1501,7 @@ const post = (port, body) =>
     assert.equal(trail("campaignIndex()"), 2, "future stars are visible but locked");
     stop("night-2");
     assert.equal(trail("campaignIndex()"), 1, "tap a cleared star to replay it");
+    labels.length = 0;
     trail("menu.hits = []; drawStage(200, 1)");
     assert.equal(labels.join(""), "THEMOON", "selecting a cleared stop keeps the phrase");
     stop("jungle-1");

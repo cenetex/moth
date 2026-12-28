@@ -3695,7 +3695,7 @@
         function line(from, to, baseline) {
           let cells = (to - from - 1) * 0.72;
           for (let i = from; i < to; i++) cells += signals[i].rows.length;
-          const cell = Math.min(23 * u, width / cells);
+          const cell = Math.min(25 * u, width / cells);
           let x = cx - cells * cell / 2;
           for (let i = from; i < to; i++) {
             const word = signals[i], current = i === stage;
@@ -3707,13 +3707,14 @@
               x += cell;
               g.save();
               if (reveal < 1) {
-                const unit = Math.min(3.2 * u, cell / (row.units + 2));
+                const unit = Math.min(3.2 * u, cell / (row.units + 3.5));
                 let dx = mid - unit * row.units / 2;
                 if (reveal) g.globalAlpha = 1 - reveal;
                 for (let k = 0; k < row.marks.length; k++) {
                   const length = row.marks[k] * unit;
-                  const color = live ? row.lit[k] ? RATI.flare : RATI.mint : current ? RATI.ink : "#9baec9";
-                  panel(dx, baseline - unit / 2, length, unit, unit / 2, color);
+                  const height = Math.min(length, Math.max(2.4 * u, unit));
+                  const color = live ? (row.lit[k] ? RATI.flare : RATI.mint) : (current ? RATI.ink : "#a6bad3");
+                  panel(dx, baseline - height / 2, length, height, height / 2, color);
                   dx += length + unit;
                 }
               }
