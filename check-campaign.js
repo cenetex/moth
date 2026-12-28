@@ -122,11 +122,12 @@ function campaignContext() {
   return ctx;
 }
 vm.runInContext(`
-  assert.equal(STAGES.length, 10);
+  assert.equal(STAGES.length, 1010);
+  assert.equal(signals.filter(Boolean).length, 1, "only build Morse rows for visited stages");
+  const stanzas = poem().trim().split(/\\n\\n/);
+  assert.equal(stanzas.length, 100);
+  assert(stanzas.every(s => s.split("\\n").length === 10));
   assert.equal(levelNeeds(14).join(), "8", "Classic keeps its long streaks");
-  for (const { rows } of signals) for (const row of rows)
-    assert.equal(row.needs.join(), Array.from(MORSE[row.letter], m => m === "-" ? 2 : 1).join(),
-      "each Worlds dash is an independent pair");
   assert.equal(new Set(STAGES.map(s => s.id)).size, STAGES.length);
   store("moth.worlds.cleared", "2");
   assert.equal(savedLines().join(), "moon", "an old clear carries over the matching line only");
@@ -138,12 +139,19 @@ vm.runInContext(`
     selectStage(i);
     const letters = stage.word.replaceAll(" ", "");
     assert.equal(signals[i].rows.map(row => row.letter).join(""), letters);
-    assert.equal(signals[i].rows.reduce((n, row) => n + row.needs.reduce((a, b) => a + b), 0), costs[i]);
-    const rhythm = stage.beats.map(b => (b.gap === 160 ? "." : "-") + (b.boundary ? " / " : b.rest ? " " : ""));
+    const { rows, beats } = signals[i];
+    for (const row of rows)
+      assert.equal(row.needs.join(), Array.from(MORSE[row.letter], m => m === "-" ? 2 : 1).join(),
+        "each Worlds dash is an independent pair");
+    const cost = rows.reduce((n, row) => n + row.needs.reduce((a, b) => a + b), 0);
+    assert(cost <= 68 && letters.length <= 18 && stage.word.length <= 22 && stage.word.split(" ").length <= 5, stage.word);
+    if (i < openingLength) assert.equal(cost, costs[i]);
+    if (i % 10 === 0) assert(stage.plain);
+    const rhythm = beats.map(b => (b.gap === 160 ? "." : "-") + (b.boundary ? " / " : b.rest ? " " : ""));
     assert.equal(rhythm.join(""), stage.word.split(" ").map(word => Array.from(word, c => MORSE[c]).join(" ")).join(" / ") + " / ",
       "the sky follows every letter and word break");
-    for (let k = 0; k < stage.beats.length; k++) {
-      const beat = stage.beats[w.shell % stage.beats.length], r = w.front, count = w.nodes.length;
+    for (let k = 0; k < beats.length; k++) {
+      const beat = beats[w.shell % beats.length], r = w.front, count = w.nodes.length;
       addShell();
       assert.equal(w.front - r, beat.gap);
       assert(w.nodes.slice(count).some(n => Math.abs(n.d - w.front) <= 11), "each signal creates a playable ring");
@@ -179,7 +187,7 @@ flight.taps = [
 vm.runInContext(`
   draw = () => {};
   let clock = 0;
-  for (const [i, goal] of STAGES.entries()) {
+  for (const [i, goal] of STAGES.slice(0, openingLength).entries()) {
     assert.equal(w.stage, i);
     assert.equal(w.charge, 0);
     if (i === 0) {
@@ -236,7 +244,9 @@ vm.runInContext(`
     for (let j = 0; j < 20 && tunnel; j++) frame(clock += 100);
     assert(!tunnel);
   }
-  assert(daily && !soloCampaign && results.worlds && campaignCleared() === STAGES.length);
+  assert(soloCampaign && w.stage === openingLength && campaignCleared() === openingLength);
+  assert.equal(STAGES[w.stage].word, "I GO BAREFOOT");
+  leaveSky();
   selectStage(2);
   assert.equal(campaignIndex(), 2);
   press();
@@ -248,7 +258,7 @@ vm.runInContext(`
   for (let i = 0; i < 18; i++) flyMoth(STEP, STEP, false);
   assert(Math.abs(w.p.y + 390) < 0.01, "90 units of unopposed lift");
   leaveSky();
-  assert.equal(campaignCleared(), STAGES.length);
+  assert.equal(campaignCleared(), openingLength);
   selectStage(0);
   press();
   w.charge = 10000;
@@ -320,9 +330,24 @@ vm.runInContext(`
   for (let i = 0; i < 2; i++) land(mkNode(0, -400, 20, { type: "drift" }), true, 0, 20, 0);
   assert.equal(goal.index, 1, "a different kind of pair finishes M");
 `, campaignContext());
+storage.clear();
+vm.runInContext(`
+  unlockStages(openingLength);
+  assert.equal(campaignIndex(), 10, "existing chapter finishers resume on the first new line");
+  selectStage(11);
+  assert.equal(campaignIndex(), 10, "the next stanza stays locked");
+  selectStage(10);
+  press();
+  const first = signals[10];
+  const hits = first.rows.flatMap(r => r.needs).reduce((a,b) => a + b, 0);
+  for (let i = 0; i < hits; i++) recordSignal({type:"plain", r:20}, 0);
+  step();
+  assert(w.gate && campaignCleared() === 11, "the first new line opens its own wormhole");
+`, campaignContext());
 const arrivals = campaignContext();
 vm.runInContext(`
   draw = () => {};
+  assert.equal(savedLines().length, 11, "the new line was banked");
   unlockStages(STAGES.length);
   for (let stage = 1; stage < STAGES.length; stage++) for (const tapAt of [-1, 0, SPRING, null]) {
     selectStage(stage - 1);
@@ -351,5 +376,12 @@ vm.runInContext(`
     leaveSky();
     assert.equal(w.arrival, null);
   }
+  selectStage(STAGES.length - 1);
+  press();
+  assert.equal(STAGES[w.stage].word, "AND I AM HOME");
+  openWormhole();
+  enterWormhole();
+  while (tunnel) flyThrough(1 / 60);
+  assert(daily && !soloCampaign && results.worlds && campaignCleared() === STAGES.length);
 `, arrivals);
 console.log("Campaign and classic replay checks passed.");
