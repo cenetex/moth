@@ -267,7 +267,7 @@
         "ON THIS DEVICE": "EN ESTE DISPOSITIVO",
         "GLOBAL HIGH  {score}": "RÉCORD GLOBAL  {score}",
         WORLDS: "MUNDOS",
-        "WORLDS COMPLETE": "MUNDOS COMPLETADOS",
+        "THE LAMP AND THE MOON": "LA LÁMPARA Y LA LUNA",
         "World changed": "El mundo cambió",
         "Stage locked": "Etapa bloqueada",
         "Saving…": "Guardando…",
@@ -397,15 +397,31 @@
       // Public Worlds have their own rules. Solo ghosts and Friends keep their original simulation.
       const WORLD_SIM = 2;
       const MORSE = {
-        A: ".-", C: "-.-.", E: ".", H: "....", L: ".-..", M: "--", N: "-.",
-        O: "---", S: "...", T: "-", U: "..-",
+        A: ".-", B: "-...", C: "-.-.", D: "-..", E: ".", F: "..-.", G: "--.", H: "....",
+        I: "..", J: ".---", K: "-.-", L: ".-..", M: "--", N: "-.", O: "---", P: ".--.",
+        Q: "--.-", R: ".-.", S: "...", T: "-", U: "..-", V: "...-", W: ".--", X: "-..-",
+        Y: "-.--", Z: "--..",
       };
-      function signalStage(word, theme, mix) {
-        const beats = Array.from(word).flatMap(letter => Array.from(MORSE[letter], (mark, i) => ({
-          gap: mark === "." ? 160 : 248,
-          rest: i === MORSE[letter].length - 1,
-        })));
-        return { id: word.toLowerCase(), theme, mix, word, beats };
+      function signalStage(word, theme, mix, seed, question = false, endingHue) {
+        if (!/^[A-Z]+( [A-Z]+)*$/.test(word)) throw new Error("Invalid Morse line " + word);
+        const id = word.toLowerCase().replaceAll(" ", "-");
+        const words = word.split(" "), letters = [], beats = [];
+        for (const part of words) {
+          for (const letter of part) {
+            letters.push(letter);
+            for (const mark of MORSE[letter]) beats.push({ gap: mark === "." ? 160 : 248 });
+            beats.at(-1).rest = true;
+          }
+          beats.at(-1).boundary = true;
+        }
+        const cells = letters.length + (words.length - 1) * 0.72 + (question ? 0.66 : 0);
+        let wrap = 0, left = 0, balance = Infinity;
+        for (let i = 1; i < words.length; i++) {
+          left += words[i - 1].length + (i > 1 ? 0.72 : 0);
+          const diff = Math.abs(cells - 0.72 - 2 * left);
+          if (diff < balance) { balance = diff; wrap = i; }
+        }
+        return { id, seed: seed || id, theme, mix, word, words, letters, beats, question, endingHue, cells, wrap, plain: !mix.length };
       }
       const PUBLIC_STAGES = [
         { id: "night-1", word: "THE", theme: "NIGHT SKY", target: 40, mix: [] },
@@ -414,14 +430,22 @@
         { id: "jungle-2", word: "ME", theme: "JUNGLE", target: 60, mix: ["twin", "drift"] },
         { id: "jungle-3", word: "HOME", theme: "JUNGLE", target: 75, mix: ["pulsar", "drift"] },
       ];
+      const CHAPTER = "THE LAMP AND THE MOON";
       const STAGES = [
-        ...PUBLIC_STAGES,
-        signalStage("ETU", "NIGHT SKY", []),
-        signalStage("SOS", "JUNGLE", ["drift"]),
-        signalStage("MOTH", "NIGHT SKY", ["pulsar"]),
+        signalStage("MOTH", "NIGHT SKY", []),
+        signalStage("MOON", "NIGHT SKY", [], "night-2"),
+        signalStage("A LAMP", "JUNGLE", ["drift"]),
+        signalStage("IT CALLS", "JUNGLE", ["fade"]),
+        signalStage("I CIRCLE IT", "JUNGLE", ["twin", "drift"]),
+        signalStage("A WING BURNS", "NIGHT SKY", ["fade", "pulsar"]),
+        signalStage("THE FLAME ASKS", "JUNGLE", ["pulsar", "drift"]),
+        signalStage("WHY NOT THE SUN", "NIGHT SKY", ["pulsar"], "why-not", true, 34),
+        signalStage("WHY NOT THE MOON", "NIGHT SKY", ["pulsar"], "why-not", true, 205),
+        signalStage("THE MOON CALLS ME HOME", "NIGHT SKY", ["drift"]),
       ];
       let campaignStage = -1;
-      const isJungle = i => STAGES[i]?.theme === "JUNGLE";
+      const stageAt = i => (WORLD ? PUBLIC_STAGES : STAGES)[i];
+      const isJungle = i => stageAt(i)?.theme === "JUNGLE";
       const keys = () =>
         daily
           ? ["moth.open.daily." + DAY + ".v" + SIM, "moth.open.dailyHops." + DAY + ".v" + SIM]
@@ -442,14 +466,14 @@
         return pattern.match(/\.|-+/g).map(g => g === "." ? 1 : 2 ** g.length);
       }
       const levelNeeds = level => patternNeeds(levelPattern(level));
-      const signals = STAGES.map(({ word, id }) => {
-        const rows = Array.from(word, letter => {
+      const signals = STAGES.map(({ word, id, letters }) => {
+        const rows = letters.map(letter => {
           const code = MORSE[letter], needs = Array.from(code, mark => mark === "-" ? 2 : 1);
           const marks = needs.map(n => n === 2 ? 2.4 : 1);
           const units = marks.reduce((n, length) => n + length + 1, -1);
           return { letter, needs, marks, units, slots: needs.map(() => "any"), lit: needs.map(() => "") };
         });
-        const key = "moth.worlds.groups." + id + "." + word;
+        const key = "moth.worlds.groups." + (id === "moon" ? "night-2" : id) + "." + word;
         return { rows, key: key + ".pairs", legacy: key, bank: 0, index: 0 };
       });
       const quest = { best: 0, signs: 0, added: 0, done: 0, earned: 0, last: null,
@@ -698,17 +722,36 @@
         myName = store("moth.name") || "";
       const results = { worlds: !WORLD };
       let inPublicWorld = false, soloCampaign = false, tunnel = null;
-      const campaignKey = "moth.worlds.cleared";
-      let clearedStages = savedCount(campaignKey, STAGES.length), selectedStage = -1;
-      const campaignCleared = () => clearedStages;
-      const campaignIndex = () => selectedStage >= 0 ? selectedStage : Math.min(clearedStages, STAGES.length - 1);
+      const campaignKey = "moth.worlds.lamp.v1.cleared";
+      function savedLines() {
+        const raw = store(campaignKey);
+        if (raw == null) {
+          const old = savedCount("moth.worlds.cleared", 8);
+          return old === 8 ? ["moth", "moon"] : old >= 2 ? ["moon"] : [];
+        }
+        try {
+          const ids = JSON.parse(raw);
+          if (Array.isArray(ids)) return ids.filter(id => STAGES.some(s => s.id === id));
+        } catch (e) {}
+        return [];
+      }
+      const completed = new Set(savedLines());
+      let selectedStage = -1;
+      const cleared = i => completed.has(STAGES[i]?.id);
+      function campaignCleared() {
+        let i = 0;
+        while (i < STAGES.length && cleared(i)) i++;
+        return i;
+      }
+      const campaignIndex = () => selectedStage >= 0 ? selectedStage : Math.min(campaignCleared(), STAGES.length - 1);
       function unlockStages(count) {
-        if (!Number.isInteger(count) || count <= clearedStages || count > STAGES.length) return;
-        clearedStages = Math.max(count, savedCount(campaignKey, STAGES.length));
-        store(campaignKey, clearedStages);
+        if (!Number.isInteger(count) || count < 1 || count > STAGES.length) return;
+        for (const id of savedLines()) completed.add(id);
+        for (let i = 0; i < count; i++) completed.add(STAGES[i].id);
+        store(campaignKey, JSON.stringify([...completed]));
       }
       function selectStage(next) {
-        if (!STAGES[next] || next > clearedStages) return;
+        if (!STAGES[next] || (!cleared(next) && next > campaignCleared())) return;
         selectedStage = next;
         reset(selectedStage);
       }
@@ -825,7 +868,6 @@
       }
       function gotBoard(b) {
         if (!b || !Array.isArray(b.top) || b.day !== DAY) throw new Error("Invalid board");
-        unlockStages(b.campaignCleared);
         board = b;
         serverGhosts = Array.isArray(b.ghosts) ? b.ghosts : [];
         if (b.name) {
@@ -1577,7 +1619,7 @@
         !w.nodes.some((m) => far(m.bx - x, m.by - y) < q);
       // One ring of stars, added far outside the view.
       function addShell(openingGap) {
-        const stage = STAGES[w.stage], beats = stage?.beats;
+        const stage = stageAt(w.stage), beats = stage?.beats;
         const beat = beats && !openingGap ? beats[w.shell++ % beats.length] : null;
         // Spread partial lanes over successive rings as the horizon grows.
         const target = (beats ? 10 : 6) + (w.hz - START_HZ) / 52 + w.laneCarry,
@@ -1599,12 +1641,13 @@
             y = dsin(th) * R,
             r = 46 - 18 * d + rr(-3, 3) + (beat?.rest ? 8 : 0),
             roll = rnd(),
-            gold = rnd() < 0.05 && w.p.hops > 3,
+            gold = rnd() < 0.05 && w.p.hops > 3 && !stage?.plain,
             ph = rr(0, TAU),
             pw = rnd();
           if (!clearOf(x, y, 120)) continue;
           const mix = stage?.mix;
-          const type = mix ? (mix.length && roll < 0.44 ? mix[Math.floor(roll * mix.length / 0.44)] : "plain") :
+          const chance = beats ? 0.28 : 0.44;
+          const type = mix ? (mix.length && !beat?.boundary && roll < chance ? mix[Math.floor(roll * mix.length / chance)] : "plain") :
             z === 0 || z === 5 || roll > 0.6
               ? "plain"
               : z < 5
@@ -1631,7 +1674,7 @@
             const n = mkNode(x, y, r, { type, gold });
             // Now and then a plain star ahead of the moth holds a power-up in its heart.
             if (
-              type === "plain" &&
+              type === "plain" && !stage?.plain &&
               !gold &&
               pw < 0.3 &&
               w.p.hops >= 4 &&
@@ -2135,7 +2178,8 @@
         if (w.stage >= 0 && !WORLD && !ghosting) beginSignal(signals[w.stage]);
         w.gate = null;
         w.arrival = null;
-        w.ra = w.stage >= 0 ? seeded("moth campaign " + STAGES[w.stage].id) : WORLD ? seeded("moth world " + WORLD) : daily ? seeded("moth " + DAY) : null;
+        const stage = stageAt(w.stage);
+        w.ra = stage ? seeded("moth campaign " + (stage.seed || stage.id)) : WORLD ? seeded("moth world " + WORLD) : daily ? seeded("moth " + DAY) : null;
         w.nodes = [];
         w.zone = 0;
         w.holes = [];
@@ -2156,7 +2200,7 @@
         w.push = 0;
         w.sign = null;
         w.signN = 0;
-        w.signAt = 3;
+        w.signAt = stage?.plain ? Infinity : 3;
         freeT = 0;
         w.eatT = 0;
         w.signAt0 = Math.floor(rr(0, 12));
@@ -2183,7 +2227,7 @@
         w.p = w.moths[0];
         w.front = 30;
         w.shell = 0;
-        if (STAGES[w.stage]?.beats) {
+        if (stage?.beats) {
           addShell(110);
           addShell(s0.d - w.front);
         }
@@ -3684,30 +3728,29 @@
         if (net.phase !== "open") text(t("waiting for the round to end"), cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, "rgba(255,255,255,.5)", 600);
         else if (net.agree === false) text(t("screens differ"), cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, RATI.danger, 600);
       }
-      const phraseBreak = PUBLIC_STAGES.length;
-      const splitPhrase = (stage, width, u) => stage < phraseBreak && width < 420 * u;
+      const splitPhrase = (stage, width, u) => STAGES[stage].wrap && STAGES[stage].cells * 20 * u > width;
       function drawPhrase(stage, cx, y, width, u, onTrail = false) {
-        const first = stage < phraseBreak, split = splitPhrase(stage, width, u);
-        const start = first ? 0 : phraseBreak, end = first ? phraseBreak : signals.length;
+        const { words, wrap, question } = STAGES[stage], split = splitPhrase(stage, width, u);
         const active = signals[stage], last = active.rows[active.index - 1];
         const turn = last && !onTrail ? smooth(seg(w.runT, last.revealed, 0.24)) : 1;
-        const frontier = onTrail ? campaignCleared() : stage;
+        const count = onTrail && cleared(stage) ? active.rows.length : active.index;
+        let j = 0;
         function line(from, to, baseline) {
-          let cells = (to - from - 1) * 0.72;
-          for (let i = from; i < to; i++) cells += signals[i].rows.length;
-          const cell = Math.min(25 * u, width / cells);
+          const punctuate = question && to === words.length;
+          let cells = (to - from - 1) * 0.72 + (punctuate ? 0.66 : 0);
+          for (let i = from; i < to; i++) cells += words[i].length;
+          const cell = Math.min(26 * u, width / cells);
           let x = cx - cells * cell / 2;
           for (let i = from; i < to; i++) {
-            const word = signals[i], current = i === stage;
-            const count = i < frontier ? word.rows.length : i === frontier ? word.index : 0;
-            for (let j = 0; j < word.rows.length; j++) {
-              const row = word.rows[j], mid = x + cell / 2;
-              const live = current && j === count;
+            const current = j <= count && count < j + words[i].length;
+            for (let n = 0; n < words[i].length; n++, j++) {
+              const row = active.rows[j], mid = x + cell / 2;
+              const live = j === count;
               const reveal = j >= count ? 0 : row === last ? turn : 1;
               x += cell;
               g.save();
               if (reveal < 1) {
-                const unit = Math.min(3.2 * u, cell / (row.units + 3.5));
+                const unit = Math.min(3.4 * u, cell / (row.units + 3.5));
                 let dx = mid - unit * row.units / 2;
                 if (reveal) g.globalAlpha = 1 - reveal;
                 for (let k = 0; k < row.marks.length; k++) {
@@ -3724,6 +3767,8 @@
                 g.shadowColor = RATI.flare;
                 g.shadowBlur = (3 + 7 * (1 - reveal)) * u;
                 text(row.letter, mid, baseline + size * 0.36, size, RATI.flareLight, 800);
+                if (punctuate && j === active.rows.length - 1)
+                  text("?", mid + cell * 0.74, baseline + size * 0.36, size, RATI.flareLight, 800);
               }
               g.restore();
             }
@@ -3731,9 +3776,9 @@
           }
         }
         if (split) {
-          line(start, 2, y - 10 * u);
-          line(2, end, y + 10 * u);
-        } else line(start, end, y);
+          line(0, wrap, y - 10 * u);
+          line(wrap, words.length, y + 10 * u);
+        } else line(0, words.length, y);
         if (onTrail) return;
         const starsY = y + (split ? 37 : 27) * u;
         const stars = (row, alpha) => {
@@ -4020,7 +4065,10 @@
           if (recoil && time - recoil.start >= 0.22) recoil = null;
           banner = Math.max(0, banner - dt);
           freeT = Math.max(0, freeT - dt * 1.5);
-          hueCur += (ZONES[w.zone][1] - hueCur) * Math.min(1, dt * 1.5);
+          const line = soloCampaign && STAGES[w.stage];
+          const ending = line?.endingHue != null && signals[w.stage].index >= line.letters.length - line.words.at(-1).length;
+          const hue = ending ? line.endingHue : ZONES[w.zone][1];
+          hueCur += (hue - hueCur) * Math.min(1, dt * 1.5);
         }
         if (inPublicWorld)
           for (const m of w.moths) if (m.canLift && m.apexAt < 0) m.lastGap = far(m.x, m.y) - w.hz;
@@ -4775,7 +4823,7 @@ void main(){
       }
 
       function openWormhole() {
-        unlockStages(w.stage + 1);
+        if (!cleared(w.stage)) unlockStages(w.stage + 1);
         w.gate = { age: 0, pull: 0, bounced: false };
         danger = w.push = 0;
         w.p.boostTo = w.sign = null;
@@ -6213,17 +6261,21 @@ void main(){
         g.globalAlpha = 1;
       }
       function drawStage(cx, u) {
-        const stage = campaignIndex(), cleared = campaignCleared(), last = STAGES.length - 1;
-        const gap = Math.min(74 * u, (W - 48 * u) / last), y = H * 0.855 - Math.min(64 * u, H * 0.111);
+        const stage = campaignIndex(), frontier = campaignCleared();
+        const span = W - Math.max(48, 48 * u);
+        const steps = Math.min(STAGES.length - 1, Math.max(1, Math.floor(span / Math.max(44, 48 * u))));
+        const first = Math.max(0, Math.min(stage - Math.floor(steps / 2), STAGES.length - 1 - steps));
+        const last = first + steps, gap = Math.min(74 * u, span / steps);
+        const y = H * 0.855 - Math.min(64 * u, H * 0.125);
         const wave = Math.min(15 * u, H * 0.029);
-        const px = i => cx + (i - last / 2) * gap;
+        const px = i => cx + (i - first - steps / 2) * gap;
         const py = i => y + wave * Math.cos(i * 2.3);
         const tint = i => isJungle(i) ? RATI.mint : "#9aeeff";
-        shadeQuest(cx, y, gap * (last / 2 + 1), wave * 4);
+        shadeQuest(cx, y, gap * (steps / 2 + 1), wave * 4);
         g.save();
         g.lineCap = "round";
-        for (let i = 1; i <= last; i++) {
-          const mid = px(i - 0.5), reached = i <= cleared;
+        for (let i = Math.max(1, first); i <= Math.min(last + 1, STAGES.length - 1); i++) {
+          const mid = px(i - 0.5), reached = cleared(i - 1) && i <= frontier;
           g.strokeStyle = reached ? RATI.gold : "#92afc6aa";
           g.lineWidth = 2 * u;
           g.setLineDash(reached ? [] : [u, 6 * u]);
@@ -6233,7 +6285,7 @@ void main(){
           g.stroke();
         }
         g.setLineDash([]);
-        for (const [i, stop] of STAGES.entries()) {
+        for (let i = first; i <= last; i++) {
           const x = px(i), h = py(i), current = i === stage;
           if (current) {
             g.fillStyle = RATI.void;
@@ -6241,14 +6293,14 @@ void main(){
             g.arc(x, h, 14 * u, 0, TAU);
             g.fill();
             drawMoth(x, h - 2 * u, -HPI, wingBeat(time * 5, 0.84, 0.15), "#fff4d2", 1.32 * u, RATI.flare);
-          } else questStar(x, h, 8 * u, i < cleared ? RATI.flare : i === cleared ? tint(i) : ratiA(tint(i), 0.53), i < cleared);
+          } else questStar(x, h, 8 * u, cleared(i) ? RATI.flare : i === frontier ? tint(i) : ratiA(tint(i), 0.53), cleared(i));
           const side = Math.min(gap / 2, Math.max(22, 24 * u));
           if (!current) menu.hits.push([x - side, h - side, x + side, h + side,
-            i <= cleared ? () => selectStage(i) : null, stop.id]);
+            cleared(i) || i === frontier ? () => selectStage(i) : null, STAGES[i].id]);
         }
         drawPhrase(stage, cx, H * 0.843, W - 32 * u, u, true);
-        if (cleared === STAGES.length)
-          text(t("WORLDS COMPLETE"), cx, y - wave - 18 * u, 10 * u, RATI.flare, 700);
+        if (frontier === STAGES.length)
+          text(t(CHAPTER), cx, y - wave - 18 * u, 10 * u, RATI.flare, 700);
         g.restore();
       }
       function drawTitle(cx, full) {
