@@ -136,6 +136,25 @@ vm.runInContext(`
   store("moth.worlds.cleared", "8");
   assert.equal(savedLines().join(), "moth,moon", "finishing the old trail keeps both openers");
   unlockStages(STAGES.length);
+  const randomState = w.ra;
+  const skiesSeen = new Set(), motifs = new Set();
+  for (let i = 0; i < STAGES.length; i++) {
+    const { kind, hue, accent, phase, drift, tilt } = skyFor(i);
+    const look = [kind, hue, accent, phase, drift, tilt].join();
+    assert(!skiesSeen.has(look), "distinct visible theme for " + STAGES[i].id);
+    skiesSeen.add(look);
+    motifs.add(kind);
+  }
+  assert.equal(motifs.size, landscapes.length);
+  assert.equal(w.ra, randomState, "scenery leaves the next star alone");
+  assert.equal(skyFor(-1), null, "Classic has no campaign art");
+  WORLD = "test";
+  assert.equal(skyFor(0), null, "shared skies keep their original art");
+  WORLD = "";
+  assert.equal(skyFor(0).kind, "wings");
+  assert.equal(skyFor(1).kind, "moon");
+  assert.equal(STAGES[7].seed, STAGES[8].seed);
+  assert.notEqual(skyFor(7).kind, skyFor(8).kind);
   const costs = [16, 19, 21, 26, 30, 37, 39, 44, 53, 68];
   for (const [i, stage] of STAGES.entries()) {
     selectStage(i);
@@ -453,6 +472,7 @@ vm.runInContext(`
     w.nodes = [];
     openWormhole();
     enterWormhole();
+    assert.equal(tunnel.hue, skyFor(stage).hue);
     if (tapAt === -1) { press(); press(); }
     while (tunnel) flyThrough(1 / 60);
     const first = w.nodes[0], count = w.nodes.length;
