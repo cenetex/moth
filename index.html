@@ -427,11 +427,11 @@
         signalStage("WHY NOT THE MOON", "NIGHT SKY", ["pulsar"], "why-not", true, 205),
         signalStage("THE MOON CALLS ME HOME", "NIGHT SKY", ["drift"]),
       ];
-      const openingLength = STAGES.length;
+      const openingLength = STAGES.length, stanzaLength = 10;
       const skies = [[], ["drift"], ["fade"], ["twin", "drift"], ["pulsar"], ["fade", "drift"]];
       const verses = poem().trim().split(/\n+/);
       for (const [i, line] of verses.entries()) {
-        const stanza = Math.floor(i / 10), place = i % 10;
+        const stanza = Math.floor(i / stanzaLength), place = i % stanzaLength;
         const jungle = stanza < 33 ? stanza % 4 !== 3 : stanza < 66 ? stanza % 3 === 0 : stanza >= 96;
         const mix = place === 0 ? skies[0] : skies[1 + (stanza + place - 1) % (skies.length - 1)];
         STAGES.push(signalStage(line, jungle ? "JUNGLE" : "NIGHT SKY", mix));
@@ -764,12 +764,33 @@
         for (let i = campaignCleared(); i < count; i++) completed.add(STAGES[i].id);
         store(campaignKey, JSON.stringify([...completed]));
       }
-      function selectStage(next) {
+      let reading = null;
+      function closePoem() {
+        if (!reading) return;
+        reading = null;
+        applyLang();
+      }
+      function returnToTrail() {
+        selectStage(reading.resume);
+      }
+      function selectStage(next, read = false) {
         if (!STAGES[next] || (!cleared(next) && next > campaignCleared())) return;
+        if (read && cleared(next)) {
+          const start = next - next % stanzaLength;
+          const lines = [];
+          for (let i = start; i < start + stanzaLength; i++) {
+            if (cleared(i)) lines.push({ stage: i, line: STAGES[i].word + (STAGES[i].question ? "?" : "") });
+          }
+          reading = { resume: reading?.resume ?? campaignIndex(), start, lines,
+            since: reading?.start === start ? reading.since : time };
+          cv.setAttribute?.("aria-label", lines.map(r => r.line).join("\n"));
+        } else closePoem();
+        menu.hits = [];
         selectedStage = next;
         reset(selectedStage);
       }
       function selectBoard(worlds) {
+        closePoem();
         const changed = results.worlds !== worlds;
         results.worlds = worlds;
         menu.friends = menu.big = false;
@@ -787,6 +808,7 @@
         startDaily();
       }
       function launchCampaign() {
+        closePoem();
         campaignStage = campaignIndex();
         daily = false;
         soloCampaign = inPublicWorld = true;
@@ -3026,7 +3048,7 @@
         const v = menu.view;
         if (v && menuOn() && e.clientX >= v[0] && e.clientX < v[2] && e.clientY >= v[1] && e.clientY < v[3])
           return void (menu.drag = { y: e.clientY, s: menu.scroll, moved: false });
-        if (menuAt(e.clientX, e.clientY)) return;
+        if (menuAt(e.clientX, e.clientY) || reading) return;
         if (!inPublicWorld && inCorner(e)) return toggleMusic();
         if (!inPublicWorld && inLang(e)) return toggleLang();
         press();
@@ -3040,6 +3062,13 @@
           else if (e.key === "Escape") padKey("x");
           return;
         }
+        if (reading && e.code === "Escape") return returnToTrail();
+        if (reading && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
+          e.preventDefault();
+          const next = reading.start + (e.code === "ArrowLeft" ? -stanzaLength : stanzaLength);
+          if (cleared(next)) selectStage(next, true);
+          return;
+        }
         if (e.code === "Escape" && soloCampaign) return leaveSky();
         if (e.code === "Escape" && menu.friends) return selectBoard(results.worlds);
         if (menu.friends && (e.code === "Space" || e.code === "Enter")) return enterWorld(newWorldName());
@@ -3050,7 +3079,7 @@
         }
         if (title && !menu.friends && results.worlds && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
           e.preventDefault();
-          return selectStage(campaignIndex() + (e.code === "ArrowUp" ? -1 : 1));
+          return selectStage(campaignIndex() + (e.code === "ArrowUp" ? -1 : 1), true);
         }
         if (e.code === "Escape" && WORLD) return inPublicWorld ? leaveSky() : enterWorld("");
         if (e.code === "Space" || e.code === "Enter") {
@@ -4589,7 +4618,7 @@ void main(){
         Hh.fill(0);
         // Stars in view, nearest first. Those past the edge dim out before they drop.
         near.length = 0;
-        for (const n of w.nodes) {
+        if (!reading) for (const n of w.nodes) {
           if (n.gone || (tunnel && within(n.x, n.y, w.hz))) continue;
           const x = vx(n.x, n.y), y = vy(n.x, n.y);
           const past = Math.max(0, Math.abs(x) - W / S / 2, Math.abs(y) - (H / S) * 0.52);
@@ -5056,6 +5085,13 @@ void main(){
         }
         g.globalAlpha = 1;
         if (isJungle(w.stage)) drawCanopy(S);
+        if (reading) {
+          menu.hits = [];
+          const u = Math.max(0.8, Math.min(W / 400, H / 640, 1.6));
+          drawStage(W / 2, u);
+          drawLeap(W / 2, u);
+          return;
+        }
 
         g.save();
         skyTransform();
@@ -6285,6 +6321,42 @@ void main(){
         spaced("0px");
         g.globalAlpha = 1;
       }
+      function drawStanza(cx, bottom, u, stage) {
+        const { start, lines, since } = reading;
+        g.save();
+        g.fillStyle = "rgba(5,4,19,.57)";
+        g.fillRect(0, 0, W, H);
+        const top = Math.min(82 * u, H * 0.13);
+        const middle = (top + bottom) / 2;
+        const leading = Math.min(36 * u, (bottom - top) / lines.length);
+        const size = Math.min(18 * u, leading * 0.6);
+        const edge = Math.max(44, 46 * u);
+        text("‹", edge / 2, edge / 2 + 8 * u, 27 * u, RATI.ink, 700);
+        menu.hits.push([0, 0, edge, edge, returnToTrail, "Leave"]);
+        for (const side of [-1, 1]) {
+          const next = start + side * stanzaLength;
+          if (!cleared(next)) continue;
+          const x = side < 0 ? 0 : W - edge;
+          text(side < 0 ? "‹" : "›", x + edge / 2, middle + 7 * u, 24 * u, RATI.gold);
+          menu.hits.push([x, middle - edge, x + edge, middle + edge, () => selectStage(next, true)]);
+        }
+        const first = middle - (lines.length - 1) * leading / 2;
+        const markY = Math.max(17, first - Math.min(62 * u, leading * 1.9));
+        drawMoth(cx, markY, -HPI, wingBeat(time * 3, 0.86, 0.12), "#fff4d2", Math.min(2 * u, leading / 17), RATI.flare);
+        spaced("0.08em");
+        g.font = "700 " + size + "px " + FONT;
+        const width = Math.max(...lines.map(r => g.measureText(r.line).width));
+        const font = size * Math.min(1, (W - 2 * edge) / width);
+        g.globalAlpha = eOut(seg(time, since, 0.2));
+        lines.forEach((row, i) => {
+          const on = stage === row.stage, y = first + i * leading;
+          g.shadowColor = RATI.flare;
+          g.shadowBlur = on ? 7 * u : 0;
+          text(row.line, cx, y + font * 0.36, font, on ? RATI.flareLight : RATI.ink, on ? 700 : 500);
+        });
+        spaced("0px");
+        g.restore();
+      }
       function drawStage(cx, u) {
         const stage = campaignIndex(), frontier = campaignCleared();
         const span = W - Math.max(48, 48 * u);
@@ -6296,6 +6368,7 @@ void main(){
         const px = i => cx + (i - first - steps / 2) * gap;
         const py = i => y + wave * Math.cos(i * 2.3);
         const tint = i => isJungle(i) ? RATI.mint : "#9aeeff";
+        if (reading) drawStanza(cx, y - wave - 18 * u, u, stage);
         shadeQuest(cx, y, gap * (steps / 2 + 1), wave * 4);
         g.save();
         g.lineCap = "round";
@@ -6320,8 +6393,12 @@ void main(){
             drawMoth(x, h - 2 * u, -HPI, wingBeat(time * 5, 0.84, 0.15), "#fff4d2", 1.32 * u, RATI.flare);
           } else questStar(x, h, 8 * u, cleared(i) ? RATI.flare : i === frontier ? tint(i) : ratiA(tint(i), 0.53), cleared(i));
           const side = Math.min(gap / 2, Math.max(22, 24 * u));
-          if (!current) menu.hits.push([x - side, h - side, x + side, h + side,
-            cleared(i) || i === frontier ? () => selectStage(i) : null, STAGES[i].id]);
+          if (!current || (!reading && cleared(i))) menu.hits.push([x - side, h - side, x + side, h + side,
+            cleared(i) || i === frontier ? () => selectStage(i, true) : null, STAGES[i].id]);
+        }
+        if (reading) {
+          menu.hits.push([0, y + wave + 20 * u, W, H, press]);
+          return g.restore();
         }
         drawPhrase(stage, cx, H * 0.843, W - 32 * u, u, true);
         if (frontier >= openingLength && stage < openingLength)
@@ -6350,6 +6427,11 @@ void main(){
           shadeQuest(cx, y, gap * (span / 2 + 1), gap * 1.4);
           drawQuestStars(quest, cx, y, gap);
         }
+        g.restore();
+        drawLeap(cx, full);
+      }
+      function drawLeap(cx, full) {
+        g.save();
         g.globalAlpha = eOut(seg(scrT, 0.35, 0.3)) * (RM ? 1 : 0.89 + 0.11 * Math.sin(time * 3));
         spaced("0.16em");
         text(t("TAP TO LEAP"), cx, H * 0.838 + Math.min(43 * full, H * 0.1), 13 * full, "#ffcf68", 700);

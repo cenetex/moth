@@ -28,7 +28,7 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 
 | Mode | How to start | How scores work |
 | --- | --- | --- |
-| Worlds | Tap to continue. Pick a lit star on the trail or use the up and down keys to revisit a stage. | Direct hits reveal a line of poetry in Morse. Finish the line to open the wormhole. |
+| Worlds | Tap to continue. Tap a gold star to read the lines you’ve unlocked in its stanza. | Direct hits reveal a line of poetry in Morse. Finish the line to open the wormhole. |
 | Solo | Select **Solo** for classic Moth. | Everyone flies the same daily sky. Ghosts reset daily. The global board keeps your best verified flight across days under the same rules. |
 | Friends | Select **Friends** to join or create a room, or open a [room link](https://moth-lanterns.fly.dev/?world=lanterns). | The room shares a score, bounce costs and free bounces. Each moth keeps its own combo and sign multiplier. These rounds are unranked. |
 
@@ -37,6 +37,8 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 **The Lamp and the Moon** is the first chapter. Each of its ten stages holds one line. MOTH and MOON use only plain stars. Moving stars arrive with A LAMP. The whole line starts in Morse, and each letter turns gold as you finish it.
 
 After the opening chapter, 1,000 original lines follow the moth through an orchard, a harbour, a weaving room and the night sky. Each line is a stage. Each ten-line stanza starts with plain stars.
+
+The selected line glows gold. Use the side arrows to read neighbouring stanzas. Tap the back arrow or press **Escape** to return to your place. **Tap to leap** replays the selected line. On a keyboard, use up and down to select a line and left and right to turn the page while reading.
 
 Land near the centre of a fresh star for a direct hit. A dot takes one hit. Each dash takes two direct hits in a row on the same kind of star. A graze breaks the current pair. Changing star kinds starts a new pair. Dots fill first. The current letter expands into stars within the line. Linked stars show a pair.
 
