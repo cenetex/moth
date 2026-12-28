@@ -36,7 +36,7 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 
 **The Lamp and the Moon** is the first chapter. Each of its ten stages holds one line. MOTH and MOON use only plain stars. Moving stars arrive with A LAMP. The whole line starts in Morse, and each letter turns gold as you finish it.
 
-Land near the centre of a fresh star for a direct hit. A dot takes one hit. Each dash takes two direct hits in a row on the same kind of star. A graze breaks the current pair. Changing star kinds starts a new pair. Dots fill first. Follow the linked stars beneath the line.
+Land near the centre of a fresh star for a direct hit. A dot takes one hit. Each dash takes two direct hits in a row on the same kind of star. A graze breaks the current pair. Changing star kinds starts a new pair. Dots fill first. The current letter expands into stars within the line. Linked stars show a pair.
 
 Tap when your wings spread and glow mint at the top of a leap for one extra push. The last letter opens the wormhole. Keep leaping as the stars fall in. The moth bounces once for free and crosses when it falls back to the rim. The moth and stars burst out together. Tap during the crossing or as you emerge to boost the free bounce.
 

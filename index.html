@@ -3728,31 +3728,49 @@
         if (net.phase !== "open") text(t("waiting for the round to end"), cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, "rgba(255,255,255,.5)", 600);
         else if (net.agree === false) text(t("screens differ"), cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, RATI.danger, 600);
       }
-      const splitPhrase = (stage, width, u) => STAGES[stage].wrap && STAGES[stage].cells * 20 * u > width;
+      const journeyBack = u => Math.max(44, 48 * u);
+      const splitPhrase = (stage, width, u, onTrail = false) =>
+        STAGES[stage].wrap && (STAGES[stage].cells * 20 + (onTrail ? 0 : 100)) * u > width;
       function drawPhrase(stage, cx, y, width, u, onTrail = false) {
-        const { words, wrap, question } = STAGES[stage], split = splitPhrase(stage, width, u);
+        const { words, wrap, question } = STAGES[stage], split = splitPhrase(stage, width, u, onTrail);
         const active = signals[stage], last = active.rows[active.index - 1];
         const turn = last && !onTrail ? smooth(seg(w.runT, last.revealed, 0.24)) : 1;
+        const fade = clamp01(1 - 2 * turn), rise = clamp01(1.5 * turn - 0.5);
         const count = onTrail && cleared(stage) ? active.rows.length : active.index;
         let j = 0;
         function line(from, to, baseline) {
           const punctuate = question && to === words.length;
-          let cells = (to - from - 1) * 0.72 + (punctuate ? 0.66 : 0);
-          for (let i = from; i < to; i++) cells += words[i].length;
-          const cell = Math.min(26 * u, width / cells);
-          let x = cx - cells * cell / 2;
+          let end = j;
+          for (let i = from; i < to; i++) end += words[i].length;
+          const cells = end - j + (to - from - 1) * 0.72 + (punctuate ? 0.66 : 0);
+          const room = Math.max(0, width - cells * 16 * u);
+          function expand(index, amount) {
+            if (onTrail || !amount || index < j || index >= end) return 0;
+            const extra = (questSpan(active.rows[index]) * 22 - 20) * u;
+            return amount * Math.min(room, extra);
+          }
+          const closing = expand(count - 1, 1 - turn), opening = expand(count, turn);
+          const extra = closing + opening;
+          const cell = Math.min(26 * u, (width - extra) / cells);
+          let x = cx - (cells * cell + extra) / 2;
           for (let i = from; i < to; i++) {
             const current = j <= count && count < j + words[i].length;
             for (let n = 0; n < words[i].length; n++, j++) {
-              const row = active.rows[j], mid = x + cell / 2;
-              const live = j === count;
-              const reveal = j >= count ? 0 : row === last ? turn : 1;
-              x += cell;
+              const row = active.rows[j], live = j === count, previous = j === count - 1;
+              const reveal = j >= count ? 0 : previous ? rise : 1;
+              const advance = cell + (live ? opening : previous ? closing : 0);
+              const mid = x + advance / 2;
+              const stars = onTrail ? 0 : live ? rise : previous ? fade : 0;
+              x += advance;
               g.save();
-              if (reveal < 1) {
+              if (stars > 0) {
+                g.globalAlpha = stars;
+                drawQuestStars(row, mid, baseline, (advance - 6 * u) / questSpan(row), -1, live);
+              }
+              if (j > count || (live && (onTrail || fade))) {
                 const unit = Math.min(3.4 * u, cell / (row.units + 3.5));
                 let dx = mid - unit * row.units / 2;
-                if (reveal) g.globalAlpha = 1 - reveal;
+                if (live && !onTrail) g.globalAlpha = fade;
                 for (let k = 0; k < row.marks.length; k++) {
                   const length = row.marks[k] * unit;
                   const height = Math.min(length, Math.max(2.4 * u, unit));
@@ -3779,22 +3797,11 @@
           line(0, wrap, y - 10 * u);
           line(wrap, words.length, y + 10 * u);
         } else line(0, words.length, y);
-        if (onTrail) return;
-        const starsY = y + (split ? 37 : 27) * u;
-        const stars = (row, alpha) => {
-          if (!row || !alpha) return;
-          g.save();
-          g.globalAlpha = alpha;
-          drawQuestStars(row, cx, starsY, Math.min(24 * u, width / questSpan(row)) * (0.75 + 0.25 * alpha), -1, true);
-          g.restore();
-        };
-        stars(last, Math.max(0, 1 - turn * 2));
-        stars(active.rows[active.index], Math.max(0, turn * 2 - 1));
       }
       function drawJourney(u) {
-        const back = Math.max(44, 48 * u), width = W - 2 * back;
-        const y = (splitPhrase(w.stage, width, u) ? 26 : 18) * u;
-        shadeQuest(W / 2, y + 5 * u, W * 0.82, 64 * u);
+        const back = journeyBack(u), width = W - 2 * back;
+        const split = splitPhrase(w.stage, width, u), y = (split ? 26 : 18) * u;
+        shadeQuest(W / 2, y, W * 0.82, (split ? 38 : 27) * u);
         g.save();
         g.shadowColor = RATI.void;
         g.shadowBlur = 4 * u;
@@ -6141,13 +6148,14 @@ void main(){
         const held = [];
         if (w.p.charged || w.p.comet) held.push("comet");
         if (w.slow) held.push("slow");
+        const offset = soloCampaign && splitPhrase(w.stage, W - 2 * journeyBack(u), u) ? 22 : 0;
         if ((WORLD || soloCampaign) && w.p.signMul > 1)
-          text("×" + w.p.signMul, cx, ((held.length ? 82 : 48) + (soloCampaign ? 46 : 0)) * u, 24 * u, "#6fe9ff", 800);
+          text("×" + w.p.signMul, cx, ((held.length ? 82 : 48) + offset) * u, 24 * u, "#6fe9ff", 800);
         held.forEach((k, i) =>
           icon(
             k,
             cx + (i - (held.length - 1) / 2) * 34 * u,
-            (soloCampaign ? 92 : !WORLD ? 68 : 40) * u,
+            (soloCampaign ? 46 + offset : !WORLD ? 68 : 40) * u,
             0,
             1.2 * u,
             0,
