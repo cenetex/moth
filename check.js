@@ -1072,6 +1072,17 @@ const post = (port, body) =>
   }
 
   {
+    const { localStorage } = game();
+    for (const stage of [10, 11, 340, 670, 1009, 1010]) {
+      const context = game("", "", { localStorage });
+      vm.runInContext(`unlockStages(${stage})`, context);
+      const restored = game("", "", { localStorage });
+      assert.equal(vm.runInContext("campaignCleared()", restored), stage);
+      assert.equal(vm.runInContext("w.stage", restored), Math.min(stage, 1009));
+    }
+  }
+
+  {
     const c = game();
     vm.runInContext("gotBoard({ day: DAY, top: [], campaignCleared: 3 })", c);
     assert(vm.runInContext("campaignIndex() === 0 && !campaignCleared()", c),
@@ -1438,7 +1449,7 @@ const post = (port, body) =>
     const fly = src => vm.runInContext(src, flight);
     const lines = ["MOTH", "MOON", "A LAMP", "IT CALLS", "I CIRCLE IT", "A WING BURNS", "THE FLAME ASKS",
       "WHY NOT THE SUN", "WHY NOT THE MOON", "THE MOON CALLS ME HOME"];
-    assert.deepEqual([...fly("STAGES.map(s => s.word)")], lines);
+    assert.deepEqual([...fly("STAGES.slice(0, openingLength).map(s => s.word)")], lines);
     const alphabet = ".- -... -.-. -.. . ..-. --. .... .. .--- -.- .-.. -- -. --- .--. --.- .-. ... - ..- ...- .-- -..- -.-- --..".split(" ");
     assert.deepEqual([...fly('Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ", c => MORSE[c])')], alphabet);
     const code = c => alphabet[c.charCodeAt(0) - 65];
@@ -1492,7 +1503,7 @@ const post = (port, body) =>
       const bank = Array.from(prefix, code).join("").length;
       const { stars, links, marks, last } = vm.runInContext(`(() => {
         W = 320; unlockStages(${stage});
-        store(signals[${stage}].key, "${bank}"); selectStage(${stage}); press();
+        store(signalFor(${stage}).key, "${bank}"); selectStage(${stage}); press();
         w.runT += 1;
         const stars = [], marks = [];
         let links = 0, last;
@@ -1564,7 +1575,7 @@ const post = (port, body) =>
       }
     }
     labels.length = 0;
-    trail("store(signals[2].key, 2); selectStage(2); menu.hits = []; drawStage(200, 1)");
+    trail("store(signalFor(2).key, 2); selectStage(2); menu.hits = []; drawStage(200, 1)");
     assert.equal(labels.join(""), "A", "the trail restores only the letters earned so far");
     const stop = id => trail(`(([x,y,r,b]) => menuAt((x+r)/2,(y+b)/2))(menu.hits.find(h => h[5] === "${id}"))`);
     stop("it-calls");

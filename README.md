@@ -36,6 +36,8 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 
 **The Lamp and the Moon** is the first chapter. Each of its ten stages holds one line. MOTH and MOON use only plain stars. Moving stars arrive with A LAMP. The whole line starts in Morse, and each letter turns gold as you finish it.
 
+After the opening chapter, 1,000 original lines follow the moth through an orchard, a harbour, a weaving room and the night sky. Each line is a stage. Each ten-line stanza starts with plain stars.
+
 Land near the centre of a fresh star for a direct hit. A dot takes one hit. Each dash takes two direct hits in a row on the same kind of star. A graze breaks the current pair. Changing star kinds starts a new pair. Dots fill first. The current letter expands into stars within the line. Linked stars show a pair.
 
 Tap when your wings spread and glow mint at the top of a leap for one extra push. The last letter opens the wormhole. Keep leaping as the stars fall in. The moth bounces once for free and crosses when it falls back to the rim. The moth and stars burst out together. Tap during the crossing or as you emerge to boost the free bounce.
@@ -96,7 +98,7 @@ lua5.4 blazium/check-lobby.lua
 ```
 
 - [check.js](check.js) covers physics, replays, cocoon revivals, menus, Friends rooms, scores and the packaged Blazium page.
-- [check-campaign.js](check-campaign.js) checks all ten stages, apex recovery and classic replay results.
+- [check-campaign.js](check-campaign.js) checks all 1,010 stages, apex recovery and classic replay results.
 - [check-seats.js](check-seats.js) tests public World entry, version mismatches, idle departures, shared clears, save recovery and persistence.
 - [blazium/check-live.js](blazium/check-live.js) tests the browser adapter with a simulated SDK and lobby service. The Lua checks exercise the hosted callbacks offline. Test live admission separately.
 

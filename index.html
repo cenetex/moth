@@ -405,23 +405,7 @@
       function signalStage(word, theme, mix, seed, question = false, endingHue) {
         if (!/^[A-Z]+( [A-Z]+)*$/.test(word)) throw new Error("Invalid Morse line " + word);
         const id = word.toLowerCase().replaceAll(" ", "-");
-        const words = word.split(" "), letters = [], beats = [];
-        for (const part of words) {
-          for (const letter of part) {
-            letters.push(letter);
-            for (const mark of MORSE[letter]) beats.push({ gap: mark === "." ? 160 : 248 });
-            beats.at(-1).rest = true;
-          }
-          beats.at(-1).boundary = true;
-        }
-        const cells = letters.length + (words.length - 1) * 0.72 + (question ? 0.66 : 0);
-        let wrap = 0, left = 0, balance = Infinity;
-        for (let i = 1; i < words.length; i++) {
-          left += words[i - 1].length + (i > 1 ? 0.72 : 0);
-          const diff = Math.abs(cells - 0.72 - 2 * left);
-          if (diff < balance) { balance = diff; wrap = i; }
-        }
-        return { id, seed: seed || id, theme, mix, word, words, letters, beats, question, endingHue, cells, wrap, plain: !mix.length };
+        return { id, seed: seed || id, theme, mix, word, question, endingHue, plain: !mix.length };
       }
       const PUBLIC_STAGES = [
         { id: "night-1", word: "THE", theme: "NIGHT SKY", target: 40, mix: [] },
@@ -443,6 +427,16 @@
         signalStage("WHY NOT THE MOON", "NIGHT SKY", ["pulsar"], "why-not", true, 205),
         signalStage("THE MOON CALLS ME HOME", "NIGHT SKY", ["drift"]),
       ];
+      const openingLength = STAGES.length;
+      const skies = [[], ["drift"], ["fade"], ["twin", "drift"], ["pulsar"], ["fade", "drift"]];
+      const verses = poem().trim().split(/\n+/);
+      for (const [i, line] of verses.entries()) {
+        const stanza = Math.floor(i / 10), place = i % 10;
+        const jungle = stanza < 33 ? stanza % 4 !== 3 : stanza < 66 ? stanza % 3 === 0 : stanza >= 96;
+        const mix = place === 0 ? skies[0] : skies[1 + (stanza + place - 1) % (skies.length - 1)];
+        STAGES.push(signalStage(line, jungle ? "JUNGLE" : "NIGHT SKY", mix));
+      }
+      const stageIds = new Set(STAGES.map(s => s.id));
       let campaignStage = -1;
       const stageAt = i => (WORLD ? PUBLIC_STAGES : STAGES)[i];
       const isJungle = i => stageAt(i)?.theme === "JUNGLE";
@@ -466,7 +460,26 @@
         return pattern.match(/\.|-+/g).map(g => g === "." ? 1 : 2 ** g.length);
       }
       const levelNeeds = level => patternNeeds(levelPattern(level));
-      const signals = STAGES.map(({ word, id, letters }) => {
+      const signals = [];
+      function signalFor(i) {
+        if (signals[i]) return signals[i];
+        const { word, id, question } = STAGES[i];
+        const words = word.split(" "), letters = [], beats = [];
+        for (const part of words) {
+          for (const letter of part) {
+            letters.push(letter);
+            for (const mark of MORSE[letter]) beats.push({ gap: mark === "." ? 160 : 248 });
+            beats.at(-1).rest = true;
+          }
+          beats.at(-1).boundary = true;
+        }
+        const cells = letters.length + (words.length - 1) * 0.72 + (question ? 0.66 : 0);
+        let wrap = 0, left = 0, balance = Infinity;
+        for (let i = 1; i < words.length; i++) {
+          left += words[i - 1].length + (i > 1 ? 0.72 : 0);
+          const diff = Math.abs(cells - 0.72 - 2 * left);
+          if (diff < balance) { balance = diff; wrap = i; }
+        }
         const rows = letters.map(letter => {
           const code = MORSE[letter], needs = Array.from(code, mark => mark === "-" ? 2 : 1);
           const marks = needs.map(n => n === 2 ? 2.4 : 1);
@@ -474,8 +487,9 @@
           return { letter, needs, marks, units, slots: needs.map(() => "any"), lit: needs.map(() => "") };
         });
         const key = "moth.worlds.groups." + (id === "moon" ? "night-2" : id) + "." + word;
-        return { rows, key: key + ".pairs", legacy: key, bank: 0, index: 0 };
-      });
+        return signals[i] = { rows, words, letters, beats, cells, wrap, question,
+          key: key + ".pairs", legacy: key, bank: 0, index: 0 };
+      }
       const quest = { best: 0, signs: 0, added: 0, done: 0, earned: 0, last: null,
         slots: ["plain"], needs: [1], lit: [""], streak: 0, streakKind: "" };
       let levelSave;
@@ -731,23 +745,23 @@
         }
         try {
           const ids = JSON.parse(raw);
-          if (Array.isArray(ids)) return ids.filter(id => STAGES.some(s => s.id === id));
+          if (Array.isArray(ids)) return ids.filter(id => stageIds.has(id));
         } catch (e) {}
         return [];
       }
       const completed = new Set(savedLines());
       let selectedStage = -1;
       const cleared = i => completed.has(STAGES[i]?.id);
+      let frontier = 0;
       function campaignCleared() {
-        let i = 0;
-        while (i < STAGES.length && cleared(i)) i++;
-        return i;
+        while (frontier < STAGES.length && cleared(frontier)) frontier++;
+        return frontier;
       }
       const campaignIndex = () => selectedStage >= 0 ? selectedStage : Math.min(campaignCleared(), STAGES.length - 1);
       function unlockStages(count) {
         if (!Number.isInteger(count) || count < 1 || count > STAGES.length) return;
         for (const id of savedLines()) completed.add(id);
-        for (let i = 0; i < count; i++) completed.add(STAGES[i].id);
+        for (let i = campaignCleared(); i < count; i++) completed.add(STAGES[i].id);
         store(campaignKey, JSON.stringify([...completed]));
       }
       function selectStage(next) {
@@ -1619,7 +1633,7 @@
         !w.nodes.some((m) => far(m.bx - x, m.by - y) < q);
       // One ring of stars, added far outside the view.
       function addShell(openingGap) {
-        const stage = stageAt(w.stage), beats = stage?.beats;
+        const stage = stageAt(w.stage), beats = !WORLD && stage && signalFor(w.stage).beats;
         const beat = beats && !openingGap ? beats[w.shell++ % beats.length] : null;
         // Spread partial lanes over successive rings as the horizon grows.
         const target = (beats ? 10 : 6) + (w.hz - START_HZ) / 52 + w.laneCarry,
@@ -1645,7 +1659,7 @@
             ph = rr(0, TAU),
             pw = rnd();
           if (!clearOf(x, y, 120)) continue;
-          const mix = stage?.mix;
+          const mix = openingGap && w.stage >= openingLength ? [] : stage?.mix;
           const chance = beats ? 0.28 : 0.44;
           const type = mix ? (mix.length && !beat?.boundary && roll < chance ? mix[Math.floor(roll * mix.length / chance)] : "plain") :
             z === 0 || z === 5 || roll > 0.6
@@ -2175,7 +2189,7 @@
         if (!ghosting) flown = { xy: [], sc: [] };
         w.stage = inPublicWorld ? campaignStage : preview;
         w.charge = 0;
-        if (w.stage >= 0 && !WORLD && !ghosting) beginSignal(signals[w.stage]);
+        if (w.stage >= 0 && !WORLD && !ghosting) beginSignal(signalFor(w.stage));
         w.gate = null;
         w.arrival = null;
         const stage = stageAt(w.stage);
@@ -2227,7 +2241,7 @@
         w.p = w.moths[0];
         w.front = 30;
         w.shell = 0;
-        if (stage?.beats) {
+        if (!WORLD && stage) {
           addShell(110);
           addShell(s0.d - w.front);
         }
@@ -3729,11 +3743,13 @@
         else if (net.agree === false) text(t("screens differ"), cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, RATI.danger, 600);
       }
       const journeyBack = u => Math.max(44, 48 * u);
-      const splitPhrase = (stage, width, u, onTrail = false) =>
-        STAGES[stage].wrap && (STAGES[stage].cells * 20 + (onTrail ? 0 : 100)) * u > width;
+      function splitPhrase(stage, width, u, onTrail = false) {
+        const { wrap, cells } = signalFor(stage);
+        return wrap && (cells * 20 + (onTrail ? 0 : 100)) * u > width;
+      }
       function drawPhrase(stage, cx, y, width, u, onTrail = false) {
-        const { words, wrap, question } = STAGES[stage], split = splitPhrase(stage, width, u, onTrail);
-        const active = signals[stage];
+        const active = signalFor(stage), split = splitPhrase(stage, width, u, onTrail);
+        const { words, wrap, question } = active;
         const count = onTrail && cleared(stage) ? active.rows.length : active.index;
         function decoded(i) {
           if (i < 0) return 1;
@@ -4073,8 +4089,8 @@
           if (recoil && time - recoil.start >= 0.22) recoil = null;
           banner = Math.max(0, banner - dt);
           freeT = Math.max(0, freeT - dt * 1.5);
-          const line = soloCampaign && STAGES[w.stage];
-          const ending = line?.endingHue != null && signals[w.stage].index >= line.letters.length - line.words.at(-1).length;
+          const line = soloCampaign && STAGES[w.stage], signal = signals[w.stage];
+          const ending = line?.endingHue != null && signal.index >= signal.letters.length - signal.words.at(-1).length;
           const hue = ending ? line.endingHue : ZONES[w.zone][1];
           hueCur += (hue - hueCur) * Math.min(1, dt * 1.5);
         }
@@ -6308,7 +6324,7 @@ void main(){
             cleared(i) || i === frontier ? () => selectStage(i) : null, STAGES[i].id]);
         }
         drawPhrase(stage, cx, H * 0.843, W - 32 * u, u, true);
-        if (frontier === STAGES.length)
+        if (frontier >= openingLength && stage < openingLength)
           text(t(CHAPTER), cx, y - wave - 18 * u, 10 * u, RATI.flare, 700);
         g.restore();
       }
@@ -6476,6 +6492,1110 @@ void main(){
         cv.focus({ preventScroll: true });
       } catch (e) {}
       requestAnimationFrame(frame);
+
+      function poem() {
+        return `
+I GO BAREFOOT
+ALL SIX FEET
+THE GATE IS SHUT
+A RUSTY HINGE
+LETS OUT A NOTE
+THIN AS A PIN
+I SLIP INSIDE IT
+AND COME OUT
+SMELLING OF MINT
+ON THE OTHER SIDE
+
+A DROP OF DEW
+BENDS THE GRASS
+INSIDE THE DROP
+A SECOND GARDEN
+GROWS HEAD DOWN
+I BEND TO DRINK
+MY TWIN RISES
+WE MEET AT LAST
+MOUTH TO MOUTH
+THEN I AM ALONE
+
+ON THE THIRD ROSE
+AN EARWIG KEEPS
+A LITTLE INN
+THE BEDS ARE RED
+THE BEDS ARE DEEP
+THE COST IS ONE
+GOOD TALE OF FIRE
+I TELL HER MINE
+SHE LETS ME STAY
+TILL ALL IS ASH
+
+DEAR SNAIL
+I READ YOUR TRAIL
+IN SILVER INK
+PAST THE SAGE
+ACROSS A BRICK
+UP THE BLUE POT
+AND AT THE RIM
+A LONG PAUSE
+DID YOU FORGET
+OR CHANGE YOUR MIND
+
+A BOY OF STONE
+HOLDS UP A FISH
+THE FISH LETS FALL
+A GLASSY BONE
+IT BREAKS
+IT MENDS
+I COUNT THE YEARS
+BY HOW MUCH MOSS
+THE BOY HAS GROWN
+FOR A BEARD
+
+WHITE TRUMPETS
+OPEN AT DUSK
+ONE FOR EACH STAR
+ONE LEFT OVER
+I UNROLL
+MY LITTLE TONGUE
+TO TASTE THE NOTE
+TOO LOW TO HEAR
+IT IS HONEY
+WITH A GREEN EDGE
+
+WHAT DID I CATCH
+ASKS THE SPIDER
+A BIT OF WHITE
+A THREAD OF GOLD
+IS IT ENOUGH
+TO MAKE A MOTH
+I FOLD MY WINGS
+OUT OF HER SIGHT
+AND LEAVE HER
+TO GUESS MY SIZE
+
+THE HIVE IS WARM
+I REST AGAINST IT
+A HUM GETS IN
+AMONG MY BONES
+IF I HAD BONES
+I WOULD KEEP IT
+IN THE SMALLEST
+AND TAKE IT OUT
+IN WINTER
+TO HEAT MY FEET
+
+ONE PEAR
+TOUCHES THE WALL
+THE WALL IS WARM
+FROM THE SUN
+ALL NIGHT THE PEAR
+TAKES IN THE HEAT
+BY MORNING
+ONE GOLD CHEEK
+WILL KNOW SUMMER
+THE OTHER AUTUMN
+
+IN A FALLEN APPLE
+A SMALL BROWN DOOR
+I KNOCK ONCE
+A GRUB LOOKS OUT
+HIS HEAD IS RED
+HIS HOUSE IS SWEET
+HE SAYS THE TREE
+WAS GETTING OLD
+SO HE CAME DOWN
+TO PLANT ANOTHER
+
+SOMEONE HAS LEFT
+A LADDER HERE
+THE LAST RUNG
+IS LEVEL WITH
+A PAIR OF SHOES
+TIED BY THE LACES
+HIGH IN THE PLUM
+I TRY TO PICTURE
+THE REST OF HIM
+STILL CLIMBING
+
+A BAT CUTS LOOSE
+FROM THE RAFTERS
+HIS CALL GOES OUT
+AND COMES BACK
+IN THE SHAPE OF ME
+I DROP LIKE FRUIT
+HE BITES THE AIR
+FOR ONE BEAT
+THERE ARE TWO MOTHS
+BOTH OF US SAFE
+
+BEYOND THE FENCE
+THE WILD GUAVA
+HAS SPLIT ITS LIP
+PINK SEEDS SPILL
+INTO THE WEEDS
+THE WEEDS GROW FAT
+ON WHAT THEY FIND
+AND SOON I WALK
+THE LAST FEW FEET
+OF ANY PATH
+
+HIGH IN A FORK
+AN ORCHID LIVES
+ON MIST AND AIR
+ITS ROOTS HANG OUT
+LIKE PALE FINGERS
+I LAND ON ONE
+IT HOLDS ME UP
+THE WAY A BRANCH
+CAN HOLD THE WEIGHT
+OF A BIRDSONG
+
+GECKO ON BARK
+BARK ON GECKO
+WHICH IS THE TREE
+A GOLD SLIT
+IN A PATCH OF GREY
+CLOSES
+I MOVE
+IT OPENS AGAIN
+NOW I AM SURE
+THE TREE CAN SEE
+
+UNDER THE FERNS
+THE GREEN SAILS
+OF A TINY FLEET
+TACK UP A HILL
+EACH CUT TO FIT
+A SINGLE ANT
+EACH ANT BENT
+ON BRINGING HOME
+ITS OWN SMALL PIECE
+OF THE HIGH ROOF
+
+RAIN CALLER
+THROAT OF GLASS
+SING ME A WAY
+OUT OF THIS HEAT
+THE FROG SWELLS UP
+TO TWICE HIS SIZE
+A CLEAR BELL
+FALLS FROM HIS LIPS
+ANOTHER RINGS
+A MILE AWAY
+
+I ENTER A TREE
+WHERE A TREE WAS
+THE FIG HAS WOVEN
+A ROOM OF ROOTS
+AROUND THE AIR
+THAT USED TO BE
+A SOLID TRUNK
+IT TAKES ME AGES
+TO FLY THE LENGTH
+OF WHAT IS GONE
+
+IN A LEAF SEAM
+TWO BEAKS SLEEP
+THE TAILOR BIRD
+HAS STITCHED A BED
+WITH STOLEN SILK
+SHE PULLS ONE END
+THE LEAF CURLS IN
+THE STARS GO OUT
+FOR TWO SMALL BIRDS
+BEFORE THE REST
+
+FIRST A TAP
+ON A BROAD LEAF
+THEN A HAND
+THEN MANY HANDS
+THE WHOLE FOREST
+IS CLAPPING
+AND THE FROG
+WHO CALLED FOR RAIN
+HAS LEFT THE STAGE
+TO TAKE A BATH
+
+A CUP OF LEAVES
+BRIMS OVER
+MY REFUGE TIPS
+I GRIP THE EDGE
+THE WATER LEAPS
+IN ONE LONG ROPE
+TO A LOWER CUP
+THEN DOWN AGAIN
+THE TREES ARE BUSY
+POURING TEA
+
+WHERE ROOTS PART
+A THREAD RUNS OUT
+CARRYING SAND
+IT TAKES A TURN
+AROUND A STONE
+ANOTHER THREAD
+TIES ON
+A BROOK IS BORN
+WITH JUST ENOUGH
+ROOM FOR A LEAF
+
+I SIGN ON
+AS CAPTAIN
+OF A LEAF OF TEAK
+MY CARGO
+ONE WET MOTH
+MY CHART
+A MAP OF VEINS
+THAT ALL LEAD BACK
+TO A SINGLE STEM
+I STEER BY EAR
+
+BELOW THE KEEL
+A SILVER FISH
+MATCHES MY PACE
+WHERE ARE YOU BOUND
+I ASK HER
+SHE FLICKS A FIN
+THE RIVER TURNS
+A HUNDRED FISH
+ALL POINT ONE WAY
+I TAKE THE HINT
+
+THE RIVER STOPS
+AT A WHITE LINE
+I HEAR IT GO ON
+FAR BELOW ME
+GOODBYE OLD SHIP
+I LIFT MY WINGS
+THE LEAF GOES FIRST
+FOR HALF A BREATH
+WE BOTH HAVE
+THE GIFT OF FLIGHT
+
+UNDER THE FALLS
+A RED CANOE
+A LAMP IN ITS BOW
+A GIRL IN ITS STERN
+HER PADDLE DIPS
+THE LAMP WRITES
+A FIERY NAME
+THE GIRL REACHES
+BACK WITH HER BLADE
+TO CROSS THE T
+
+ROUND THE BEND
+THE RAIN LETS UP
+I WEAR THE LAST
+THREE DROPS OF IT
+TWO ON MY BACK
+ONE IN MY EYE
+THROUGH THAT ONE
+THE FARTHEST STAR
+IS CLOSE ENOUGH
+TO BLINK AWAY
+
+THE FERRYMAN
+HAS LOST A COIN
+HE HOLDS HIS LIGHT
+CLOSE TO THE DECK
+I LAND BESIDE IT
+AND SPREAD MY WINGS
+TWO COPPER RINGS
+HE LAUGHS AT ME
+KEEP THE CHANGE
+HE SAYS SOFTLY
+
+BENEATH AN ARCH
+THE RIVER WEARS
+A BELT OF DARK
+ABOVE MY HEAD
+A TRAIN GOES BY
+I FEEL THE WHEELS
+THROUGH THE STONE
+LONG AFTER
+THE LAST RED EYE
+HAS FALLEN SHUT
+
+REEDS GIVE WAY
+TO FIELDS OF SALT
+A CURLEW STANDS
+ON A SINGLE LEG
+THE TIDE COMES IN
+INCH AFTER INCH
+AT LAST HE LOWERS
+HIS OTHER FOOT
+AND STEPS INTO
+A DIFFERENT SEA
+
+THE HARBOR DAWN
+IS HOURS AWAY
+BUT ON THE PIER
+THE MEN IN BLUE
+ARE SHAKING STARS
+OUT OF A NET
+ONE SHIVERS
+ON THE WET BOARDS
+A BOY KICKS IT
+BACK TO THE DEEP
+
+THE TOWER SWEEPS
+A LONG WHITE ARM
+ACROSS THE BAY
+IT PASSES OVER
+A STACK OF CRATES
+A SLEEPING DOG
+A COIL OF ROPE
+EACH TIME IT COMES
+THE DOG IS NEARER
+TO THE FISH
+
+ONE WINDOW LIT
+THEN TWO
+THEN TWENTY
+EACH WITH ITS OWN
+SMALL WEATHER
+STEAM ON GLASS
+A CURTAIN STIRRED
+A SNOW OF FLOUR
+I FOLLOW THE SCENT
+OF BREAD FROM SHORE
+
+AT THE QUAY
+THE RIVER ENDS
+IN KNOTS
+HEMP AS THICK
+AS A MAN
+SINGS UNDER LOAD
+AND IN ONE STRAND
+A SPIDER
+MENDS HER BRIDGE
+TO THE SHIP
+
+BELOW THE PIER
+A SECOND TOWN
+KEEPS ITS LAMPS
+IN THE TIDE
+AN OAR DIPS
+THROUGH A ROOF
+ONE GOLD ROOM
+BREAKS INTO TEN
+I GO UP
+TO FIND THE DOOR
+
+A SAILOR RUNS
+FOR SHELTER
+I RIDE INSIDE
+THE TURNED EDGE
+OF HIS HAT
+RAIN BEATS
+A TIN MARCH
+WE ENTER DRY
+EXCEPT FOR HIM
+HE DRIPS FOR TWO
+
+THE STOVE
+HAS FOUR FEET
+AND A RED TONGUE
+THE COOK FEEDS IT
+SPLIT PINE
+I KNOW THAT TREE
+ITS SAP
+HELD MY BROTHER
+FOR A WHOLE
+HOT AFTERNOON
+
+TWO BOWLS
+ON THE SHELF
+ONE IN HER HAND
+THE COOK STIRS
+THE LENTILS
+AND TIPS A FEW
+INTO A CRACK
+IN THE STEP
+EVEN THE ANTS
+EAT HERE
+
+UPSTAIRS
+A GIRL SITS
+WITH A GREAT SEA
+OF GREEN SILK
+IN HER LAP
+EACH TIME
+SHE DRAWS BREATH
+A LITTLE CAPE
+OF LAND
+RISES AND SINKS
+
+SHE LICKS
+THE END OF A THREAD
+AND CLOSES
+ONE EYE
+FOR A MOMENT
+IT IS THE NEEDLE
+THAT LOOKS
+AT THE GIRL
+AND LETS HER
+THROUGH
+
+IN A RUSH BASKET
+A HUNDRED BEDS
+OF SILK
+I TAP ON EACH
+SOFT LID
+SOMEONE TAPS
+FROM WITHIN
+THE GIRL HIDES
+THIS ONE
+IN HER SLEEVE
+
+MULBERRY LEAF
+I ATE YOU
+EDGE TO VEIN
+DID YOU HEAR
+THAT FINE RAIN
+IN THE RAFTERS
+MY SISTERS
+AND I
+MAKING A SKY
+OUT OF YOUR SKIN
+
+AT HER LOOM
+THE OLD WOMAN
+HAS TWO HEARTS
+ONE IN HER RIBS
+ONE IN THE WOOD
+HER FEET KEEP
+THEM IN TIME
+WHEN SHE LAUGHS
+THE WOODEN ONE
+MISSES A BEAT
+
+A THREAD SNAPS
+THE ROOM STOPS
+A FLY
+GOES ON BUZZING
+THE GIRL TIES
+RED TO RED
+CUTS THE ENDS
+WITH HER TEETH
+AND SPITS OUT
+A TINY FLAME
+
+WHO ORDERED
+THIS LENGTH
+OF NIGHT
+BLACK ON BLACK
+WITH A SINGLE
+SCARLET HEM
+THE WEAVER SAYS
+A MAN AT SEA
+MUST BE ABLE
+TO SEE HER WAVE
+
+A CHILD HOLDS
+ME TO THE WALL
+WITH A CANDLE
+NOW I AM
+A GIANT
+MY WINGS REACH
+FROM BED TO DOOR
+THE CHILD LAUGHS
+AND I LET HIM
+KEEP MY SHAPE
+
+HE HAS A SHIP
+OF PEAR WOOD
+HE SAILS IT
+OVER THE QUILT
+AT THE FAR END
+OF THE BED
+A PAIR OF BOOTS
+POINTS OUT
+THE WAY
+HIS FATHER WENT
+
+INSIDE ONE BOOT
+THE SEA REMAINS
+IN A WHITE SEAM
+OF SALT
+THE CHILD
+TAKES A FLAKE
+ON HIS TONGUE
+AND AT ONCE
+THE ROOM TILTS
+TO PORT
+
+HE FINDS
+A FOLDED NOTE
+IN THE LINING
+OF A COAT
+THE PAPER
+HAS BEEN WORN
+SO THIN
+I CAN READ IT
+FROM THE OTHER
+SIDE
+
+ON THE SEAL
+A WAX BIRD
+HAS LOST A WING
+THE BOY
+SETS ME BESIDE IT
+THE SIZES MATCH
+HE BREATHES
+ON THE WAX
+I THINK
+I HAD BEST GO
+
+DEAR SON
+THE SNOW HERE
+FALLS UP
+OFF THE SEA
+ALL DAY
+WE CHIP THE ICE
+FROM THE RAIL
+AT NIGHT I SLEEP
+IN BOTH SHIRTS
+EVEN THE GOOD ONE
+
+YOUR MOTHER
+WILL ASK
+ABOUT MY COUGH
+TELL HER
+THE GULLS
+HAVE TAKEN IT
+YOU CAN HEAR THEM
+FROM THE DOCK
+TRYING IT OUT
+ON EACH OTHER
+
+THE LAST LINE
+TRAILS AWAY
+A LONG STROKE
+OF BLUE
+I HAVE SEEN
+THAT HAND BEFORE
+A SHIP
+DRAWING A WAKE
+UNTIL THE INK
+GIVES OUT
+
+IN THE SHOP
+ACROSS THE LANE
+A PRINTER
+SETS THE NEWS
+BACK TO FRONT
+ALL THE LOST
+AND ALL THE FOUND
+LIE SIDE BY SIDE
+IN LITTLE BEDS
+OF LEAD
+
+THE PRESS FALLS
+THE PRESS LIFTS
+A WET PAGE
+HANGS TO DRY
+I LAND
+BESIDE A COMMA
+WHEN I LEAVE
+THERE ARE TWO
+THE READER
+RESTS A BIT LONGER
+
+AT THE BINDERY
+A BOOK LIES OPEN
+ON ITS FACE
+ALL NIGHT
+THE MAP INSIDE
+HAS HELD
+A MOUNTAIN RANGE
+AS FLAT
+AS A PRESSED
+VIOLET
+
+I WALK
+THE COAST ROAD
+IN THE MARGIN
+AT THE FOLD
+A WHOLE ISLAND
+DISAPPEARS
+I SLIP BETWEEN
+THE PAGES
+AND THERE IT IS
+UNDER MY FOOT
+
+A READER LEFT
+A NAME HERE
+IN LEMON JUICE
+I BRING
+THE LAMP NEAR
+AND THE LETTERS
+RISE IN BROWN
+A ROW OF DEER
+AT THE EDGE
+OF A FIELD
+
+IN THE CLOCK SHOP
+TWO HANDS
+MEET AT TWELVE
+I STEP
+FROM ONE
+TO THE OTHER
+BEFORE THEY PART
+AND GO AROUND
+THE LONG WAY
+IN A MINUTE
+
+AN OLD MAN
+WINDS THE SPRING
+BACK INTO A COIL
+I ONCE SLEPT
+LIKE THAT
+HEAD TO KNEE
+CARRYING
+ALL MY DAYS
+IN THE TURN
+OF A SINGLE THREAD
+
+AT THIS HOUR
+THE BOY DREAMS
+THE SEA IS GONE
+HE WALKS
+ACROSS THE MUD
+WITH HIS LUNCH
+IN A TIN
+TO MEET A SHIP
+STANDING TALL
+ON ITS KEEL
+
+HIS MOTHER
+DREAMS OF A MAST
+GROWING LEAVES
+AND PEARS
+AS HARD AS BELLS
+SHE SHAKES IT
+ONCE
+AND EVERY HOUSE
+ALONG THE QUAY
+WAKES RINGING
+
+FOG IN THE LANE
+THE GIRL OPENS
+HER SLEEVE
+A PALE HEAD
+TWO WET WINGS
+WE WAIT
+UNTIL THE SILK
+CAN HOLD THE AIR
+THEN BOTH OF US
+TAKE THE STAIRS
+
+THE TOWER
+HAS ONE EYE
+IT SHUTS
+THE TOWN IS GONE
+IT OPENS
+EVERY DROP
+OF FOG
+HAS A SMALL
+BRIGHT TOWER
+OF ITS OWN
+
+ON THE BREAKWATER
+A WOMAN WAVES
+THE RED HEM
+OF HER CLOAK
+A PIN OF LIGHT
+FAR OUT
+RISES
+VANISHES
+RISES AGAIN
+SHE RUNS
+
+MY PALE COUSIN
+TURNS FOR HOME
+I TAKE THE BEAM
+OUT PAST THE BELL
+OUT PAST
+THE LAST BUOY
+BEHIND ME
+A BOY IS RUNNING
+WITH HIS ARMS
+ALREADY OPEN
+
+AT THE END OF LAND
+A WHITE TOWER
+TURNS A PAGE
+OF WATER
+READS ME
+BY A FLASH
+AND TURNS AGAIN
+ON THE NEXT PAGE
+I AM ALREADY
+AT SEA
+
+THE TIDE UNPINS
+THE LITTLE BOATS
+ONE BY ONE
+I LET GO TOO
+ON THE RECEDING SHORE
+THE LAST PINE
+BALANCES
+A DROP OF RESIN
+ON THE TIP
+OF A NEEDLE
+
+IN THE LANTERN
+THE KEEPER
+TAKES A RAG
+TO A SPECK OF ASH
+THE SPECK EVADES
+HIS THUMB
+OUTSIDE THE GLASS
+OUTSIDE HIS REACH
+SOMETHING SMALL
+HAS TAKEN FLIGHT
+
+A GUST OF SALT
+MY TONGUE
+IS A COIL
+OF DRY GRASS
+I UNROLL IT
+FOR ONE BEAD
+OF SWEET RAIN
+THE REST
+OF ALL THIS WATER
+I CANNOT DRINK
+
+BENEATH MY FEET
+A HERRING TURNS
+THEN TEN
+THEN TEN ACRES
+OF THIN SILVER
+ALL AT ONCE
+A GREAT BLADE
+SLIPS BACK
+INTO THE SHEATH
+OF THE SEA
+
+RED BUOY
+TIED BY THE ANKLE
+TO A STONE
+I HEAR YOU RING
+IN THE TROUGH
+I SEE YOU TOSS
+ON THE CREST
+WHAT WOULD YOU DO
+IF I COULD BITE
+THE CHAIN IN TWO
+
+THERE IS A HILL
+WHERE NO HILL WAS
+BLACK AND WET
+IT BREATHES
+A GARDEN OF MIST
+BLOOMS ON ITS BACK
+I FLY THROUGH IT
+AND FOR A MILE
+I SMELL
+OF WHALE
+
+MY SAIL IS SLACK
+THE SAILOR SAYS
+HIS NEEDLE WAITS
+HALFWAY
+THROUGH THE CLOTH
+A MOTH GOES BY
+IT TAKES SO LITTLE
+WIND HE SAYS
+TO FILL A SAIL
+THAT SIZE
+
+THUNDER RIPS
+THE SEAM
+ALL THE RAIN
+IN THE WORLD
+COMES THROUGH
+I TAKE SHELTER
+IN THE CROOK
+OF A COLD
+BLUE LETTER
+OF LIGHTNING
+
+WHEN IT IS OVER
+THE WATER SETS
+A SECOND SKY
+AT MY FEET
+ONE STAR ABOVE
+ONE STAR BELOW
+I CHOOSE THE ONE
+A PASSING FIN
+CANNOT
+BREAK IN TWO
+
+UP THE LONG
+INVISIBLE STAIR
+THE SEA HAD MADE
+OF ITS OWN HEAT
+I CLIMB
+EACH TIME I LOOK
+THE STAIR IS GONE
+EACH TIME I FALL
+ANOTHER STEP
+IS THERE
+
+A CLOUD LETS DOWN
+ITS ROOTS
+INTO THE WAVES
+I RISE WITH THEM
+PAST PALE SEEDS
+OF HAIL
+PAST THE LAST
+SOFT BEARD
+OF A HALF FORMED
+SNOWFLAKE
+
+A PILOT CALLS
+I LOST A STAR
+HAVE YOU SEEN IT
+LOW IN THE EAST
+A LITTLE GREEN
+I NEED IT
+TO GET HOME
+I MOVE ASIDE
+AND THERE
+IT IS
+
+UP HERE
+THE SKY HAS LOST
+ITS THREAD
+THE STARS COME OUT
+OF EVERY PATTERN
+AS I PASS
+A FISH IS FREE
+TO LEAVE ITS TWIN
+A SWAN TO REST
+ITS NECK
+
+THREE BRASS STUDS
+ON A BELT
+WHERE IS THE MAN
+WHO WORE IT
+OUT ALL NIGHT
+THE HUNTER
+HAS LAID ASIDE
+HIS SWORD
+TO LIFT A MOTH
+OFF HIS SLEEVE
+
+THE GREAT BEAR
+SHAKES HER COAT
+A FINE SLEET
+OF HOT SPARKS
+FALLS ON MY HEAD
+SHE WADES BACK IN
+AND TESTS THE ICE
+AROUND THE POLE
+WITH ONE
+ENORMOUS PAW
+
+THAT PALE ROAD
+ACROSS THE DARK
+IS ALL WINDOWS
+LIT FROM WITHIN
+HOW MANY HANDS
+ON THAT ROAD
+ARE CUPPED
+AROUND A MATCH
+TO KEEP THE DRAFT
+FROM GETTING IN
+
+THE MOON AT LAST
+A WHITE BOWL
+FULL OF DENTS
+I SEARCH THE RIM
+FOR A CHIP
+I USED TO SEE
+FROM THE GARDEN
+IT TAKES ME HALF
+A LIFETIME
+TO CROSS IT
+
+ICE AND GRIT
+A COMET DRAGS
+ITS TATTERED HEM
+ACROSS MY PATH
+ONCE IT PASSED
+ABOVE A CHILD
+THAT CHILD IS OLD
+AND AT THE GATE
+STILL LOOKING UP
+FOR IT
+
+HERE IS A WORLD
+WITH RINGS
+THEY SEEM SO FINE
+UNTIL I FIND
+A CHUNK OF ICE
+AS BIG AS HOME
+I TOUCH IT
+IT TURNS
+AND SHOWS ME
+THE SUN IN PIECES
+
+FARTHER STILL
+NO SCENT
+NO BREATH OF AIR
+I BEAT MY WINGS
+AGAINST NOTHING
+AND THE NOTHING
+LETS ME GO
+AT THE SAME SPEED
+IN THE SAME
+DIRECTION
+
+I TURN MY HEAD
+A LITTLE
+AND THE WHOLE
+OF CREATION
+SLIDES ACROSS
+MY EYE
+I NEVER KNEW
+HOW MUCH COULD FIT
+ON THE HEAD
+OF A PIN
+
+A PULSE OF LIGHT
+A PAUSE
+TWO QUICK BEATS
+I KNOW THAT KNOCK
+THE BRANCH
+OF THE OLD PEAR
+ON THE PANE
+WHEN THE WIND
+HAS NEWS
+FROM THE EAST
+
+WHICH WAY IS EAST
+I ASK THE DARK
+THE DARK GIVES ME
+A THOUSAND
+RIGHT ANSWERS
+I CUP MY WINGS
+AND LISTEN
+FOR THE ONE
+WITH A PEAR TREE
+AT THE END
+
+A BLUE SEED
+IN A CREASE
+OF THE NIGHT
+I BEND MY COURSE
+AROUND ITS WEIGHT
+THE CLOSER I GET
+THE LESS I SEE
+OF THE STARS
+THE MORE I FEEL
+THE PULL
+
+AT THE EDGE OF AIR
+I OPEN MY WINGS
+THE FIRST THIN
+SHRED OF WIND
+CATCHES IN THEM
+LIKE A NAIL
+IN LACE
+AND I REMEMBER
+THE OLD ART
+OF A SLOW FALL
+
+THE OCEAN
+IS STILL THERE
+MENDING THE TEAR
+THE STORM MADE
+ITS BUSY NEEDLES
+DIP AND RISE
+THE FISHING BOATS
+HAVE CHANGED
+THEIR PLACES
+IN THE CLOTH
+
+A FAMILIAR FLASH
+THEN DARKNESS
+THEN THE FLASH
+THE KEEPER STANDS
+WITH HIS COAT ON
+ONE ARM IN
+ONE ARM OUT
+I HAVE BEEN GONE
+THE TIME IT TAKES
+TO FIND A SLEEVE
+
+THE PEAR TREE
+IS IN FLOWER
+ONE WHITE PETAL
+IS TRYING TO FLY
+AGAINST THE WIND
+THE CHILD INSIDE
+UNLATCHES
+THE LOWER PANE
+TO LET
+THE PETAL IN
+
+BESIDE THE BED
+A LAMP IS LIT
+THE LAST INCH
+OF ITS WICK
+LEANS TOWARD ME
+LITTLE TRAVELLER
+WAS THE SUN
+TOO FAR
+WAS THE MOON
+TOO COLD
+
+I HAVE CROSSED
+THE GREAT DARK
+TO TELL YOU THIS
+NEITHER LIGHT
+EVER NEEDED ME
+TO SHELTER IT
+SEE HOW STILL
+I HOLD MY WINGS
+WHEN THE DOOR
+SWINGS WIDE
+
+THE CHILD STIRS
+A BIRD TRIES OUT
+A SINGLE NOTE
+THE ROOM
+COMES BACK
+ONE THING AT A TIME
+A CHAIR
+A BASIN
+A BLUE SHOE
+BENEATH THE CHAIR
+
+THE SUN COMES IN
+WITHOUT A SOUND
+THE LAMP GOES OUT
+ONE THREAD
+OF SMOKE
+STITCHES THE TWO
+TOGETHER
+THEN SLIPS
+THROUGH THE EYE
+OF MORNING
+
+ON THE CURTAIN
+I CLOSE MY WINGS
+THE CHILD COUNTS
+THE SPOTS
+ON MY BACK
+AND JOINS THEM
+WITH A FINGER
+AT LAST
+I AM THE SKY
+AND I AM HOME
+`;
+      }
     </script>
   </body>
 </html>
