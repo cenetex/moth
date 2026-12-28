@@ -1304,7 +1304,7 @@ const post = (port, body) =>
     choose("Worlds");
     render();
     assert(run("results.worlds && campaignIndex() === 0"));
-    assert(ink.some(s => s.includes("NIGHT SKY")));
+    assert(ink.includes("WORLDS") && !ink.join(" ").includes("NIGHT SKY"));
     assert(!ink.includes("FRIENDS"), "the multiplayer selector requires a room service");
     choose("Solo");
     assert(run("!results.worlds"));
@@ -1443,7 +1443,7 @@ const post = (port, body) =>
       fly("drawJourney(1); w.runT += 0.5");
       labels.length = 0;
       fly("drawJourney(1)");
-      assert.deepEqual(labels, ["‹  " + fly("stageName(w.stage)"), ...prefix]);
+      assert.deepEqual(labels, ["‹", ...prefix]);
     }
     for (const [i, word] of words.entries()) {
       fly(`selectStage(${i}); press()`);
@@ -1477,25 +1477,29 @@ const post = (port, body) =>
       return stops.join();
     })()`, journey), "night-2,jungle-1,jungle-2,jungle-3,etu,sos,moth,finish");
     labels.length = 0;
-    trail("unlockStages(2); menu.hits = []; drawStage(200, 1)");
-    assert.deepEqual(labels, ["JUNGLE I"], "one label for the active stop");
+    trail("store(signals[0].key, 1); selectStage(0); drawStage(200, 1)");
+    assert.deepEqual(labels, ["T"], "the trail restores only the letters earned so far");
+    labels.length = 0;
+    trail("unlockStages(2); selectStage(2); menu.hits = []; drawStage(200, 1)");
+    assert.deepEqual(labels, [], "unplayed titles show only Morse");
     const stop = id => trail(`(([x,y,r,b]) => menuAt((x+r)/2,(y+b)/2))(menu.hits.find(h => h[5] === "${id}"))`);
     stop("jungle-3");
     assert.equal(trail("campaignIndex()"), 2, "future stars are visible but locked");
     stop("night-2");
     assert.equal(trail("campaignIndex()"), 1, "tap a cleared star to replay it");
     trail("menu.hits = []; drawStage(200, 1)");
+    assert.deepEqual(labels.join(""), "MOON", "a cleared stop is titled by its decoded word");
     stop("jungle-1");
     assert.equal(trail("campaignIndex()"), 2, "tap the open star to resume");
     trail("unlockStages(5); menu.hits = []; drawStage(200, 1)");
     stop("etu");
-    assert.equal(trail("stageName(w.stage)"), "NIGHT SKY III", "five previous clears unlock ETU");
+    assert.equal(trail("STAGES[w.stage].word"), "ETU", "five previous clears unlock ETU");
     trail("unlockStages(7); menu.hits = []; drawStage(200, 1)");
     stop("moth");
-    assert.equal(trail("stageName(w.stage)"), "NIGHT SKY IV");
+    assert.equal(trail("STAGES[w.stage].word"), "MOTH");
     trail("menu.hits = []; drawStage(200, 1)");
     stop("sos");
-    assert.equal(trail("stageName(w.stage)"), "JUNGLE IV");
+    assert.equal(trail("STAGES[w.stage].word"), "SOS");
 
     const inkEs = [];
     const { attrs: esAttrs, canvas: esCanvas } = mkCanvas(inkEs);
@@ -1529,12 +1533,12 @@ const post = (port, body) =>
     await new Promise(setImmediate);
     inkEs.length = 0;
     runEs("scrT = 2; menu.hits = []; drawRankings(W / 2)");
-    assert(inkEs.some(s => s.includes("CIELO NOCTURNO")));
+    assert(!inkEs.join(" ").includes("CIELO NOCTURNO"));
     inkEs.length = 0;
     runEs("press(); draw()");
     assert(runEs("soloCampaign && !WORLD"));
-    assert(!inkEs.join(" ").includes("Ilumina estrellas"));
-    assert(inkEs.some(s => s.includes("CIELO NOCTURNO")));
+    assert(inkEs.includes("‹") && !inkEs.join(" ").includes("Ilumina estrellas"));
+    assert(!inkEs.join(" ").includes("CIELO NOCTURNO"));
     runEs('(([x,y,r,b]) => menuAt((x+r)/2,(y+b)/2))(menu.hits.find(h => h[5] === "Leave"))');
     assert(runEs('!soloCampaign && w.p.state === "ready"'));
     runEs('selectBoard(false); w.p.state = "dead"; boardMsg = "Flight not verified"; scrT = 2; drawRankings(W / 2)');

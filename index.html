@@ -267,8 +267,6 @@
         "ON THIS DEVICE": "EN ESTE DISPOSITIVO",
         "GLOBAL HIGH  {score}": "RÉCORD GLOBAL  {score}",
         WORLDS: "MUNDOS",
-        "NIGHT SKY": "CIELO NOCTURNO",
-        JUNGLE: "SELVA",
         "WORLDS COMPLETE": "MUNDOS COMPLETADOS",
         "World changed": "El mundo cambió",
         "Stage locked": "Etapa bloqueada",
@@ -402,29 +400,28 @@
         A: ".-", C: "-.-.", E: ".", H: "....", L: ".-..", M: "--", N: "-.",
         O: "---", S: "...", T: "-", U: "..-",
       };
-      function signalStage(word, name, number, mix) {
+      function signalStage(word, theme, mix) {
         const beats = Array.from(word).flatMap(letter => Array.from(MORSE[letter], (mark, i) => ({
           gap: mark === "." ? 160 : 248,
           rest: i === MORSE[letter].length - 1,
         })));
-        return { id: word.toLowerCase(), name, number, mix, word, beats };
+        return { id: word.toLowerCase(), theme, mix, word, beats };
       }
       const PUBLIC_STAGES = [
-        { id: "night-1", word: "THE", name: "NIGHT SKY", number: 1, target: 40, mix: [] },
-        { id: "night-2", word: "MOON", name: "NIGHT SKY", number: 2, target: 60, mix: ["fade"] },
-        { id: "jungle-1", word: "CALLS", name: "JUNGLE", number: 1, target: 40, mix: ["drift"] },
-        { id: "jungle-2", word: "ME", name: "JUNGLE", number: 2, target: 60, mix: ["twin", "drift"] },
-        { id: "jungle-3", word: "HOME", name: "JUNGLE", number: 3, target: 75, mix: ["pulsar", "drift"] },
+        { id: "night-1", word: "THE", theme: "NIGHT SKY", target: 40, mix: [] },
+        { id: "night-2", word: "MOON", theme: "NIGHT SKY", target: 60, mix: ["fade"] },
+        { id: "jungle-1", word: "CALLS", theme: "JUNGLE", target: 40, mix: ["drift"] },
+        { id: "jungle-2", word: "ME", theme: "JUNGLE", target: 60, mix: ["twin", "drift"] },
+        { id: "jungle-3", word: "HOME", theme: "JUNGLE", target: 75, mix: ["pulsar", "drift"] },
       ];
       const STAGES = [
         ...PUBLIC_STAGES,
-        signalStage("ETU", "NIGHT SKY", 3, []),
-        signalStage("SOS", "JUNGLE", 4, ["drift"]),
-        signalStage("MOTH", "NIGHT SKY", 4, ["pulsar"]),
+        signalStage("ETU", "NIGHT SKY", []),
+        signalStage("SOS", "JUNGLE", ["drift"]),
+        signalStage("MOTH", "NIGHT SKY", ["pulsar"]),
       ];
       let campaignStage = -1;
-      const stageName = i => t(STAGES[i].name) + " " + roman(STAGES[i].number);
-      const isJungle = i => STAGES[i]?.name === "JUNGLE";
+      const isJungle = i => STAGES[i]?.theme === "JUNGLE";
       const keys = () =>
         daily
           ? ["moth.open.daily." + DAY + ".v" + SIM, "moth.open.dailyHops." + DAY + ".v" + SIM]
@@ -3677,7 +3674,7 @@
         else if (net.agree === false) text(t("screens differ"), cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, RATI.danger, 600);
       }
       function drawDestination(x, y, u, next) {
-        const jungle = next?.name === "JUNGLE";
+        const jungle = next?.theme === "JUNGLE";
         g.save();
         g.translate(x, y);
         g.scale(u, u);
@@ -3726,14 +3723,15 @@
         }
         g.restore();
       }
-      function drawSignal(cx, y, width, u) {
-        const { rows, index } = signals[w.stage];
-        const side = Math.min(26 * u, width / (rows.length + 3));
+      function drawSignal(stage, cx, y, width, u, trail = false) {
+        const signal = signals[stage], rows = signal.rows;
+        const index = trail && stage < campaignCleared() ? rows.length : signal.index;
+        const side = trail ? Math.min(34 * u, width / rows.length) : Math.min(26 * u, width / (rows.length + 3));
         const available = width - (rows.length - 1) * side;
-        const turn = index ? smooth(seg(w.runT, rows[index - 1].revealed, 0.23)) : 1;
+        const turn = !trail && index ? smooth(seg(w.runT, rows[index - 1].revealed, 0.23)) : 1;
         const gap = row => Math.min(22 * u, available / questSpan(row));
         const extra = row => row ? Math.max(0, gap(row) * questSpan(row) - side) : 0;
-        const closing = (1 - turn) * extra(rows[index - 1]), opening = turn * extra(rows[index]);
+        const closing = (1 - turn) * extra(rows[index - 1]), opening = trail ? 0 : turn * extra(rows[index]);
         let x = cx - (rows.length * side + closing + opening) / 2;
         for (const [i, row] of rows.entries()) {
           const cell = side + (i === index ? opening : i === index - 1 ? closing : 0);
@@ -3751,14 +3749,14 @@
             g.shadowColor = RATI.flare;
             g.shadowBlur = (10 - 6 * t) * u;
             text(row.letter, mid, y + size * 0.36, size, RATI.flareLight, 800);
-          } else if (i === index) {
+          } else if (!trail && i === index) {
             g.globalAlpha = turn;
             drawQuestStars(row, mid, y, gap(row) * turn, -1, true);
           } else {
             const unit = side / Math.max(7, row.units + 2);
             let dx = mid - unit * row.units / 2;
             for (const length of row.marks) {
-              panel(dx, y - unit / 2, length * unit, unit, unit / 2, "#92a7bf");
+              panel(dx, y - unit / 2, length * unit, unit, unit / 2, trail ? "#c2d7eb" : "#92a7bf");
               dx += (length + 1) * unit;
             }
           }
@@ -3766,23 +3764,21 @@
         }
       }
       function drawJourney(u) {
-        const stage = "‹  " + stageName(w.stage);
         const end = W - 30 * u, y = 24.5 * u;
         shadeQuest(W / 2, y, W * 0.9, 30 * u);
         g.save();
         g.shadowColor = RATI.void;
         g.shadowBlur = 5 * u;
-        text(stage, 16 * u, 29 * u, 13 * u, RATI.ink, 700, "left");
-        const left = Math.max(100 * u, 28 * u + g.measureText(stage).width);
-        menu.hits.push([0, 0, left, 48 * u, leaveSky, "Leave"]);
-        const right = end - 25 * u, width = Math.max(1, Math.min(260 * u, right - left));
-        drawSignal(right - width / 2, y, width, u);
+        text("‹", 24 * u, y + 7 * u, 24 * u, RATI.ink, 700);
+        const back = Math.max(44, 48 * u);
+        menu.hits.push([0, 0, back, back, leaveSky, "Leave"]);
+        drawSignal(w.stage, W / 2, y, Math.min(280 * u, W - 110 * u), u);
         drawDestination(end, y, u, STAGES[w.stage + 1]);
         g.restore();
       }
       function drawWorld(u) {
         const left = 16 * u;
-        text((w.stage >= 0 ? stageName(w.stage) : WORLD.toUpperCase()) + (net.lockMine ? "  ·  PIN " + net.pin : net.locked ? t("  ·  locked") : ""), left, H - 18 * u, 11 * u, worldCol(net.lv), 700, "left");
+        text(WORLD.toUpperCase() + (net.lockMine ? "  ·  PIN " + net.pin : net.locked ? t("  ·  locked") : ""), left, H - 18 * u, 11 * u, worldCol(net.lv), 700, "left");
         const status =
           t(net.msg) ||
           (net.phase === "open"
@@ -6268,9 +6264,7 @@ void main(){
           if (!current) menu.hits.push([x - side, h - side, x + side, h + side,
             i <= cleared ? () => selectStage(i) : null, stop.id]);
         }
-        spaced("0.06em");
-        text(stageName(stage), cx, H * 0.855, 13 * u, tint(stage), 800);
-        spaced("0px");
+        drawSignal(stage, cx, H * 0.848, W - 48 * u, u, true);
         if (cleared === STAGES.length)
           text(t("WORLDS COMPLETE"), cx, y - wave - 18 * u, 10 * u, RATI.flare, 700);
         g.restore();
