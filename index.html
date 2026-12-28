@@ -4346,6 +4346,8 @@ precision highp float;
 precision mediump float;
 #endif
 uniform vec2 uRes;
+uniform sampler2D uLandscape;
+uniform vec3 uPaper;
 uniform float uT, uS, uOX, uCy, uScroll, uScrollX, uHue, uDanger;
 uniform vec3 uC;
 uniform vec2 uR;
@@ -4397,6 +4399,11 @@ void main(){
   vec3 col = vec3(.008, .007, .026);
   col += pal(uHue) * n1 * n1 * n1 * .36 + pal(uHue - .08) * n2 * n2 * n2 * n2 * .34;
   col += vec3(.9, .95, 1.) * (field(bp, 34.) + .6 * field(bp * 1.7 + 50., 34.));
+  if (uPaper.z > 0.) {
+    vec2 uv = px / uRes;
+    vec4 paper = texture2D(uLandscape, vec2(uv.x * uPaper.x + uPaper.y, uv.y));
+    col = mix(col, paper.rgb, paper.a * uPaper.z);
+  }
   // Auroras: curtains hung round the hole, behind the stars. A crisp hem below, rays that fade upward,
   // and gaps, so each reads as weather and not as a drawn ring. They turn with the stars.
   vec2 ad = vec2(dC.x * uV.x + dC.y * uV.y, dC.y * uV.x - dC.x * uV.y) / rC;
@@ -4552,6 +4559,7 @@ void main(){
           const u = {};
           for (const k of [
             "uRes",
+            "uPaper",
             "uT",
             "uS",
             "uOX",
@@ -4572,6 +4580,11 @@ void main(){
             "uMC",
           ])
             u[k] = gl.getUniformLocation(pr, k);
+          gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
           gx = {
             gl,
             u,
@@ -4671,11 +4684,16 @@ void main(){
       }
       // Keep projected lights out of the game state and its rollback snapshots.
       const near = [], lights = [];
-      function drawGL(rc, rs) {
+      function drawGL(rc, rs, paper) {
         if (!gx) return false;
         const { gl, u, A, B, K, Hh } = gx,
           vx = (x, y) => (x - camX) * rc - (y - camY) * rs,
           vy = (x, y) => (x - camX) * rs + (y - camY) * rc;
+        if (paper && !paper.uploaded) {
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, paper.canvas);
+          paper.uploaded = true;
+        }
+        gl.uniform3f(u.uPaper, W / (W + 32), paper ? -paper.x / (W + 32) : 0, paper?.alpha || 0);
         gl.viewport(0, 0, glc.width, glc.height);
         A.fill(0);
         B.fill(0);
@@ -4744,7 +4762,7 @@ void main(){
         gl.uniform1f(u.uOX, (W / 2 + shX) * GLS);
         gl.uniform1f(u.uCy, (H * 0.52 + shY) * GLS);
         gl.uniform1f(u.uScroll, (bgY * 0.3) % 8192);
-        gl.uniform1f(u.uHue, isJungle(w.stage) ? 0.46 : hueCur / 360);
+        gl.uniform1f(u.uHue, skyHue() / 360);
         gl.uniform1f(u.uScrollX, (bgX * 0.3) % 8192);
         gl.uniform3f(u.uC, vx(0, 0), vy(0, 0), w.hz);
         gl.uniform2f(
@@ -4851,6 +4869,287 @@ void main(){
         g.lineWidth = 2.5;
         g.strokeStyle = RATI.flareLight;
         g.stroke();
+        g.restore();
+      }
+
+      const landscapes = [
+        ["harbour", 201, 37, /SHIP|BOAT|SAIL|HARBOUR|HARBOR|ANCHOR|MAST|KEEL|FERRY|DOCK/],
+        ["tide", 185, 174, /SEA\b|TIDE|SURF|WAVE|WATER|RIVER|POOL|PEARL|DROWN|RAIN|TEAR|FLOOD/],
+        ["rose", 319, 357, /ROSE|PETAL|THORN|BLOOM|BLOSSOM|FLOWER|GARDEN|TULIP|FRAGRAN/],
+        ["dunes", 267, 26, /DUST|DESERT|SAND|WANDER|EXILE|WASTE|CAMEL/],
+        ["city", 237, 42, /PALACE|CITY|KING|CROWN|THRONE|TOWER|STREET|COURT|MOSQUE|GATE|SULTAN/],
+        ["winter", 209, 185, /FROST|COLD|SNOW|ICE\b|WINTER|SILVER|CHILL/],
+        ["grove", 163, 80, /LEAF|LEAVES|WOOD|TREE|FOREST|ORCHARD|GREEN|GRASS|BRANCH|VINE|CYPRESS/],
+        ["loom", 277, 187, /LOOM|THREAD|SILK|CLOTH|WOVE|WEAV|NEEDLE|WARP|VEIL|RIBBON/],
+        ["lantern", 337, 34, /LAMP|LANTERN|CANDLE|WICK|WAX|FEAST/],
+        ["cinders", 350, 18, /FIRE|BURN|FLAME|BLAZE|SMOKE|HEAT|ASH|SPARK|COAL|BRAND/],
+        ["dawn", 287, 22, /SUN|DAWN|MORNING|DAY|GOLD/],
+        ["moon", 223, 193, /MOON|NIGHT|DARK|STAR|HEAVEN/],
+        ["peaks", 253, 316, /HILL|MOUNTAIN|PEAK|ROCK|VALLEY|ROAD|STONE|HIGH/],
+        ["wings", 231, 45, /MOTH|WING|BIRD|FLY|FLIGHT|FEATHER|BUTTERFLY/],
+      ];
+      const openingScenes = ["wings", "moon", "lantern", "grove", "tide", "cinders", "lantern", "dawn", "moon", "peaks"];
+      function skyFor(i) {
+        const stage = STAGES[i];
+        if (WORLD || !stage) return null;
+        if (stage.sky) return stage.sky;
+        const seed = seeded(stage.id + "/" + stage.word) >>> 0;
+        const matches = landscapes.filter(([name, , , pattern]) =>
+          i < openingLength ? name === openingScenes[i] : pattern.test(stage.word));
+        if (!matches.length) {
+          const start = i - i % stanzaLength;
+          const verse = stage.work ? stage.work.pages[stage.page][0].join(" ").toUpperCase()
+            : STAGES.slice(start, start + stanzaLength).map(s => s.word).join(" ");
+          matches.push(...landscapes.filter(([, , , pattern]) => pattern.test(verse)));
+        }
+        const choices = matches.length ? matches : landscapes;
+        const [kind, base, glow] = choices[seed % choices.length];
+        const hue = (base + (seed >>> 6) % 77 - 38 + 360) % 360;
+        const accent = (glow + (seed >>> 14) % 65 - 32 + 360) % 360;
+        return stage.sky = { kind, seed, hue, accent, phase: (seed >>> 21) / 2048,
+          drift: (seed & 255) / 255, tilt: ((seed >>> 8) & 255) / 255 };
+      }
+      function skyHue() {
+        const sky = skyFor(w.stage);
+        if (!sky) return isJungle(w.stage) ? 165.6 : hueCur;
+        const line = STAGES[w.stage], signal = signals[w.stage];
+        return line.endingHue != null && signal && signal.index >= signal.letters.length - signal.words.at(-1).length
+          ? hueCur : sky.hue;
+      }
+
+      // Paint the distant paper silhouettes once, outside the simulation's random stream.
+      let scenery;
+      function paintHorizon(sky) {
+        const { hue, accent, kind, tilt, phase } = sky;
+        let state = sky.seed;
+        const noise = () => ((state = (Math.imul(1664525, state) + 1013904223) >>> 0) / 4294967296);
+        const canvas = document.createElement("canvas");
+        const scale = Math.min(dpr, 1.5, 1500 / Math.max(W, H)), width = W + 32;
+        canvas.width = Math.ceil(width * scale);
+        canvas.height = Math.ceil(H * scale);
+        const c = canvas.getContext("2d");
+        c.scale(scale, scale);
+        const unit = Math.min(W, H, 650);
+        const ink = (h, l, a = 1) => "hsla(" + h + ",68%," + l + "%," + a + ")";
+        const warm = ink(accent, 76, .74), dark = ink(hue, 8);
+        function path(d, color, line = 0) {
+          const p = new Path2D(d);
+          if (line) {
+            c.lineWidth = line;
+            c.strokeStyle = color;
+            c.stroke(p);
+          } else {
+            c.fillStyle = color;
+            c.fill(p);
+          }
+        }
+        function oval(x, y, rx, ry, color, angle = 0) {
+          c.beginPath();
+          c.ellipse(x, y, rx, ry, angle, 0, TAU);
+          c.fillStyle = color;
+          c.fill();
+        }
+        function glow(x, y, radius, h, opacity) {
+          const light = c.createRadialGradient(x, y, 0, x, y, radius);
+          light.addColorStop(0, ink(h, 66, opacity));
+          light.addColorStop(.4, ink(h, 52, opacity * .42));
+          light.addColorStop(1, ink(h, 40, 0));
+          c.fillStyle = light;
+          c.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+        }
+        const water = kind === "harbour" || kind === "tide";
+        const side = sky.seed & 1 ? 1 : -1;
+        const mx = width * (.5 + side * (.25 + tilt * .1));
+        const my = H * (.19 + phase * .19);
+        const r = unit * (kind === "moon" ? .117 : .065 + .046 * sky.drift);
+        glow(mx, my, 5 * r, accent, .29);
+        c.save();
+        c.translate(mx, my);
+        c.rotate((tilt - .5) * 1.6);
+        if (["moon", "city", "winter", "dunes"].includes(kind)) for (let i = 0; i < 3; i++) {
+          c.beginPath();
+          c.arc(0, 0, r * (1.23 + i * .18), i * .43, TAU - .28 - i * .45);
+          c.strokeStyle = ink(accent, 80, .32 - i * .08);
+          c.lineWidth = .72;
+          c.stroke();
+        }
+        c.scale(r, r);
+        if (kind === "wings") {
+          for (const sign of [-1, 1]) {
+            c.save();
+            c.scale(sign, 1);
+            const points = [[0, 0], [.48,-.51], [1.34,-.86], [1.14,-.18], [.59,.13], [.76,.55], [.42,.94], [0,.32]];
+            path("M0 .32L0 -.26Q.16 -.7 .42 -.78M" + points.join("L") + "ZM0 0L.59 .13L.42 .94", warm, .016);
+            for (const [x,y] of points) oval(x, y, .046, .046, warm);
+            c.restore();
+          }
+        } else if (kind === "lantern") {
+          for (let i = 0; i < 4; i++) {
+            const x = (i - 2) * .9, y = noise() * 2 - 1.4;
+            glow(x, y, 1.2, accent, .45);
+            oval(x, y, .23, .32, ink(accent, 68, .8));
+            path("M" + x + " " + (y - .38) + "v-.7m0 1.44v.49", warm, .023);
+          }
+        } else if (kind === "rose" || kind === "grove") {
+          const petals = 6 + Math.floor(tilt * 8);
+          for (let i = 0; i < petals; i++) {
+            path("M0 0Q-.84 -.62 0 -1.34Q.84 -.62 0 0", ink(accent, 81, .46), .017);
+            c.rotate(TAU / petals);
+          }
+        } else if (kind === "cinders" || kind === "peaks") {
+          for (let i = 0; i < 7; i++) {
+            const x = noise() * 3 - 1.5, y = noise() * 3 - 1.5;
+            path("M" + x + " " + y + "l" + (side * 3) + " -3", ink(accent, 80, .34), .014);
+            oval(x, y, .037, .037, warm);
+          }
+        } else if (kind === "dawn" || kind === "loom") {
+          const rays = 14 + Math.floor(phase * 19);
+          for (let i = 0; i < rays; i++) {
+            path("M0 -1.05L0 -" + (1.6 + noise() * 1.4), ink(accent, 68, .28), .019);
+            c.rotate(TAU / rays);
+          }
+          oval(0, 0, 1, 1, ink(accent, 74, .66));
+        } else {
+          const cut = kind === "moon" ? -.84 + .25 * tilt : 1.25 - phase * 2.2;
+          path("M0 -1A1 1 0 0 0 0 1C" + cut + " .5 " + cut + " -.5 0 -1", ink(accent, 83, .55));
+          oval(0, 0, 1, 1, ink(hue, 54, .14));
+        }
+        c.restore();
+        const horizon = H * (.76 + .14 * tilt);
+        glow(mx, horizon, unit * .68, accent, .38);
+        const soft = kind === "dunes" || water;
+        for (let layer = 0; layer < 3; layer++) {
+          const step = unit * (soft ? .35 : .085) * (.8 + phase);
+          const ridge = ink(hue + layer * 13, 32 - layer * 10, .58 + layer * .12);
+          let d = "M-1 " + H;
+          for (let x = -step; x <= width + step; x += step) {
+            const valley = Math.abs(x / width - .5);
+            const y = horizon + unit * (.11 * layer - (noise() * .22 + .48 * valley) * (soft ? .45 : 1));
+            d += soft ? "Q" + x + " " + y + " " + (x + step / 2) + " " + (y + unit * .06) : "L" + x + " " + y;
+          }
+          path(d + "L" + width + " " + H + "Z", ridge);
+        }
+        if (water) {
+          const lake = c.createLinearGradient(0, horizon, 0, H);
+          lake.addColorStop(0, ink(hue, 24));
+          lake.addColorStop(1, dark);
+          c.fillStyle = lake;
+          c.fillRect(0, horizon, width, H - horizon);
+          for (let i = 0; i < 156; i++) {
+            const depth = noise(), x = noise() * width;
+            c.fillStyle = ink(accent, 78, Math.abs(x - mx) < r * (1 + depth * 2) ? noise() * .74 : .12);
+            c.fillRect(x, horizon + depth * (H - horizon), unit * (.01 + noise() * .08), .6 + depth);
+          }
+        }
+        for (const sign of [-1, 1]) {
+          c.save();
+          c.translate(sign < 0 ? width : 0, H);
+          c.scale(sign * unit, -unit);
+          const count = 4 + Math.floor(noise() * 5);
+          for (let i = 0; i < count; i++) {
+            const x = (i + .5) * .36 / count;
+            const h = (.22 + noise() * .47) * (1 - x * 1.65);
+            c.save();
+            c.translate(x, -.02);
+            if (kind === "city" || kind === "dunes") {
+              const roof = h * .6, radius = .023 + noise() * .03;
+              c.fillStyle = dark;
+              c.fillRect(-radius, 0, radius * 2, roof);
+              c.translate(0, roof);
+              c.scale(radius, radius);
+              path("M-1 0Q-1.4 .84 0 1.65Q1.4 .84 1 0Z", dark);
+              path("M-1 0Q-1.4 .84 0 1.65Q1.4 .84 1 0M0 1.6V2.25", warm, .035);
+              for (let j = -1; j <= 1; j++) oval(j * .55, -.46, .09, .2, warm);
+            } else if (kind === "harbour" && i === 2) {
+              c.translate(0, (H - horizon) / unit - .02);
+              c.scale(h * .49, h * .49);
+              path("M-.55 .2L.51 .2L.35 0H-.35ZM-.04 .25V1.28L-.54 .25ZM.02 .28V1Q.47 .54 .46 .28Z", dark);
+              path("M-.54 .25L-.04 1.28V.21", warm, .012);
+            } else if (kind === "lantern" || kind === "cinders") {
+              const z = h * .72;
+              c.fillStyle = ink(hue, 10);
+              c.fillRect(-.014, 0, .028, z);
+              c.translate(0, z);
+              c.scale(.024, .024);
+              glow(0, 1, 4, accent, .8);
+              path("M0 0Q-1.35 .56 .12 2.65Q1.39 .4 0 0", warm);
+              path("M0 0Q-.6 .4 .1 1.5Q.58 .4 0 0", "#fff6c7");
+              if (kind === "lantern") path("M-1.1 0H1.1V2.7L0 3.6L-1.1 2.7ZM-1.4 2.7H1.4", dark, .16);
+            } else if (kind === "rose" || kind === "grove" || kind === "tide") {
+              c.rotate((noise() - .45) * .47);
+              c.scale(h, h);
+              path("M0 0Q-.04 .48 0 1", dark, .012);
+              for (let j = 1; j < 8; j++) {
+                const dir = j % 2 ? 1 : -1;
+                oval(dir * .05, .1 + j * .108, .106, .024, ink(hue, 12 + j), dir * .9);
+              }
+              if (kind === "rose") {
+                c.translate(0, 1);
+                for (let j = 0; j < 12; j++) {
+                  oval(0, .044, .034, .059, ink(accent + j * 3, 45 + j, .76));
+                  c.rotate(2.4);
+                }
+                oval(0, 0, .027, .027, warm);
+              }
+            } else if (kind === "loom") {
+              c.strokeStyle = ink(i % 2 ? hue : accent, 79, .47);
+              c.lineWidth = .003;
+              c.beginPath();
+              c.arc(-x, 0, h, 0, HPI);
+              c.stroke();
+              oval(h * .707 - x, h * .707, .008, .008, warm);
+            } else {
+              c.scale(h, h);
+              path("M-.01 0H.01V.91H-.01Z", dark);
+              for (let j = 0; j < 6; j++) {
+                const y = .25 + j * .1, b = .155 - .018 * j;
+                path("M-" + b + " " + y + "l" + b + " .26 " + b + " -.26Z", dark);
+                if (kind === "winter") path("M-" + b + " " + y + "l" + b + " .26", warm, .008);
+              }
+            }
+            c.restore();
+          }
+          c.restore();
+        }
+        return { canvas, sky, width: W, height: H, dpr };
+      }
+      function horizonFor(sky) {
+        if (!sky || reading || typeof Path2D === "undefined") return;
+        if (scenery?.sky !== sky || scenery.width !== W || scenery.height !== H || scenery.dpr !== dpr)
+          scenery = paintHorizon(sky);
+        const veil = tunnel ? smooth(Math.abs(tunnel.t - CROSS) * 2.4) : 1;
+        scenery.x = -16 + (RM ? 0 : 10 * Math.sin(bgX * .0006 + time * .09));
+        scenery.alpha = veil * (w.p.state === "ready" ? .88 : .74);
+        return scenery;
+      }
+      function drawVerseSky({ sky, alpha, canvas, x }, glOn) {
+        const t = RM ? 0 : time, unit = Math.min(W, H, 650);
+        g.save();
+        g.globalAlpha = alpha;
+        if (!glOn) g.drawImage(canvas, x, 0, W + 32, H);
+        const wings = sky.kind === "wings", flakes = sky.kind === "winter";
+        const count = wings ? 6 : 21;
+        for (let i = 0; i < count; i++) {
+          const phase = i * 2.4 + sky.tilt * TAU;
+          const speed = (i % 4 + 2) * (.004 + sky.drift * .006);
+          const pos = ((i * .618 + sky.phase + t * speed) % 1);
+          const x = (i % 2 ? W : 0) + (i % 2 ? -1 : 1) * unit * (.1 + .09 * Math.sin(phase + pos * 4));
+          const y = (flakes ? pos : 1 - pos) * H;
+          g.fillStyle = "hsl(" + (sky.accent + i) + ",86%,79%)";
+          g.globalAlpha = alpha * Math.sin(pos * Math.PI) * (.41 + .24 * Math.sin(t + phase));
+          g.save();
+          g.translate(x, y);
+          g.rotate(.55 * Math.sin(t * .8 + phase));
+          if (wings) {
+            const spread = 2 + 4 * (.5 + .5 * Math.sin(t * 4 + phase));
+            for (const sign of [-1, 1]) {
+              g.beginPath();
+              g.ellipse(sign * spread / 2, 0, spread * .67, 1.8, -sign * .64, 0, TAU);
+              g.fill();
+            }
+          } else g.fillRect(-.8, -1, 1.6, flakes ? 1.6 : 3);
+          g.restore();
+        }
         g.restore();
       }
 
@@ -4976,7 +5275,7 @@ void main(){
       const CROSS = 0.46, FLIGHT_SECONDS = RM ? 0.32 : 0.64;
       function enterWormhole() {
         const m = w.p;
-        tunnel = { t: 0, jungle: isJungle(w.stage + 1),
+        tunnel = { t: 0, hue: skyFor((w.stage + 1) % STAGES.length).hue,
           radius: far(m.x, m.y), angle: Math.atan2(m.y, m.x), head: Math.atan2(m.vy, m.vx) };
         m.node = m.boostTo = null;
         menu.hits = [];
@@ -5021,7 +5320,7 @@ void main(){
         const alpha = (tunnel ? 1 : smooth(w.gate.age / 0.35)) * (1 - smooth((p - 0.62) / 0.32));
         if (!alpha) return;
         const rim = w.hz * S, speed = RM ? 0.5 : smooth(p / 0.88);
-        const hue = 285 - (tunnel?.jungle ? 121 : 78) * speed;
+        const hue = 285 + (((tunnel?.hue ?? 207) + 255) % 360 - 180) * speed;
         const light = (h, l, a = 1) => `hsla(${h},95%,${l}%,${a})`;
         g.save();
         g.rotate(-camRot + (RM ? 0 : time * 0.8));
@@ -5122,7 +5421,8 @@ void main(){
           shX = (rc * recoil.x - rs * recoil.y) * push;
           shY = (rs * recoil.x + rc * recoil.y) * push;
         }
-        const glOn = drawGL(rc, rs);
+        const sky = skyFor(w.stage), paper = horizonFor(sky);
+        const glOn = drawGL(rc, rs, paper);
         // Include recoil and the full radius of each halo in the clip.
         const onScreen = (x, y, r) => {
           const dx = x - camX, dy = y - camY,
@@ -5133,7 +5433,7 @@ void main(){
         };
         if (glOn) g.clearRect(0, 0, W, H);
         else {
-          const hue = isJungle(w.stage) ? 166 : Math.round(hueCur);
+          const hue = Math.round(skyHue());
           const bg = g.createLinearGradient(0, 0, 0, H);
           bg.addColorStop(0, `hsl(${hue},45%,7%)`);
           bg.addColorStop(1, `hsl(${hue + 30},50%,13%)`);
@@ -5148,7 +5448,8 @@ void main(){
           }
         }
         g.globalAlpha = 1;
-        if (isJungle(w.stage)) drawCanopy(S);
+        if (paper) drawVerseSky(paper, glOn);
+        if (sky ? sky.kind === "grove" : isJungle(w.stage)) drawCanopy(S);
         if (reading) {
           menu.hits = [];
           const u = Math.max(0.8, Math.min(W / 400, H / 640, 1.6));
@@ -6388,14 +6689,14 @@ void main(){
       let plate;
       function illustration(index, work) {
         const key = "pages" + Math.floor(index / 10);
-        if (plate?.key !== key) {
+        if (plate?.key !== key || (plate.fallback && plate.cover !== work.id.split("-")[0])) {
           const img = new Image();
-          const current = plate = { key, img };
+          const current = plate = { key, img, cover: work.id.split("-")[0] };
           img.onerror = () => {
             if (current.fallback) current.failed = true;
             else {
               current.fallback = true;
-              img.src = "plates/" + work.id.split("-")[0] + ".webp";
+              img.src = "plates/" + current.cover + ".webp";
             }
           };
           img.src = "plates/" + key + ".webp";
@@ -6556,7 +6857,10 @@ void main(){
         const wave = Math.min(15 * u, H * 0.029);
         const px = i => cx + (i - first - steps / 2) * gap;
         const py = i => y + wave * Math.cos(i * 2.3);
-        const tint = i => isJungle(i) ? RATI.mint : "#9aeeff";
+        const tint = (i, alpha = 1) => {
+          const sky = skyFor(i);
+          return sky ? "hsla(" + sky.accent + ",86%,76%," + alpha + ")" : RATI.mint;
+        };
         if (reading) drawStanza(cx, y - wave - 18 * u, u, stage);
         shadeQuest(cx, y, gap * (steps / 2 + 1), wave * 4);
         g.save();
@@ -6580,7 +6884,7 @@ void main(){
             g.arc(x, h, 14 * u, 0, TAU);
             g.fill();
             drawMoth(x, h - 2 * u, -HPI, wingBeat(time * 5, 0.84, 0.15), "#fff4d2", 1.32 * u, RATI.flare);
-          } else questStar(x, h, 8 * u, cleared(i) ? RATI.flare : i === frontier ? tint(i) : ratiA(tint(i), 0.53), cleared(i));
+          } else questStar(x, h, 8 * u, cleared(i) ? RATI.flare : i === frontier ? tint(i) : tint(i, .53), cleared(i));
           const side = Math.min(gap / 2, Math.max(22, 24 * u));
           if (!current || (!reading && cleared(i))) menu.hits.push([x - side, h - side, x + side, h + side,
             cleared(i) || i === frontier ? () => selectStage(i, true) : null, STAGES[i].id]);
