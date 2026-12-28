@@ -34,9 +34,9 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 
 ### Worlds
 
-Fly through eight Night Sky and Jungle stages. The last three use Morse code to space stars into short and long leaps. Tap when your wings spread and glow mint at the top of a leap for one extra push away from the hole. The current letter uses the same stars as Solo. A dot takes one direct hit on a new star. One, two or three dashes together take 2, 4 or 8 direct hits in a row on the same kind of star. Follow the linked stars. A graze breaks your streak. Changing star kinds starts a new streak. Shorter groups fill first. Each letter you reveal becomes part of the title on the trail. Keep leaping as the last stars fall in. The moth bounces once for free and crosses when it falls back to the rim. The moth and stars burst out together. Tap during the crossing or as you emerge to boost the free bounce.
+Fly through eight Night Sky and Jungle stages. The last three use Morse code to space stars into short and long leaps. Tap when your wings spread and glow mint at the top of a leap for one extra push away from the hole. The current letter uses the same stars as Solo. A dot takes one direct hit on a new star. Each dash takes two direct hits in a row on the same kind of star. Every pair counts separately. A graze breaks the current pair. Changing star kinds starts a new pair. Dots fill first. Follow the linked stars to reveal each letter of the phrase. Finish the current word to open the wormhole. Keep leaping as the last stars fall in. The moth bounces once for free and crosses when it falls back to the rim. The moth and stars burst out together. Tap during the crossing or as you emerge to boost the free bounce.
 
-Completed groups and stages are saved in this browser when storage is available. If you fall, tap to retry. A new flight resets only the unfinished streak. Press **Escape** or tap the stage name to return to the title.
+Completed groups and stages are saved in this browser when storage is available. If you fall, tap to retry. A new flight resets only the unfinished streak. Press **Escape** or tap the back arrow to return to the title.
 
 ### Friends rooms
 

@@ -1439,13 +1439,15 @@ const post = (port, body) =>
       store(questLevel);
     `);
     assert(savedQuest);
+    let prior = "";
     function revealed(prefix) {
       fly("drawJourney(1); w.runT += 0.5");
       labels.length = 0;
       fly("drawJourney(1)");
-      assert.deepEqual(labels, ["‹", ...prefix]);
+      assert.deepEqual(labels, ["‹", ...prior, ...prefix]);
     }
     for (const [i, word] of words.entries()) {
+      prior = words.slice(i < 5 ? 0 : 5, i).join("");
       fly(`selectStage(${i}); press()`);
       assert.equal(fly('Array.from(STAGES[w.stage].word, letter => MORSE[letter]).join(" ")'), codes[i]);
       revealed("");
@@ -1457,7 +1459,7 @@ const post = (port, body) =>
         revealed("");
       }
       for (const [j, pattern] of codes[i].split(" ").entries()) {
-        const needs = pattern.match(/\.|-+/g).map(g => g === "." ? 1 : 2 ** g.length).sort((a, b) => a - b);
+        const needs = Array.from(pattern, g => g === "." ? 1 : 2).sort((a, b) => a - b);
         for (const [k, need] of needs.entries()) {
           const type = k % 2 ? "drift" : "plain";
           for (let h = 1; h <= need; h++) {
@@ -1470,30 +1472,35 @@ const post = (port, body) =>
       fly("leaveSky()");
       assert.equal(fly("store(questLevel)"), savedQuest, "Worlds leaves Classic quest progress intact");
     }
-    assert.equal(vm.runInContext(`(() => {
-      const stops = [];
-      drawDestination = (x, y, u, next) => stops.push(next?.id || "finish");
-      for (let i = 0; i < STAGES.length; i++) { w.stage = i; drawJourney(1); }
-      return stops.join();
-    })()`, journey), "night-2,jungle-1,jungle-2,jungle-3,etu,sos,moth,finish");
+    assert.equal(fly("typeof drawDestination"), "undefined");
+    assert.deepEqual([...fly("signals[1].rows[1].needs")], [2, 2, 2]);
+    const legacy = hudGame(), old = src => vm.runInContext(src, legacy);
+    old('store("moth.worlds.groups.night-2.MOON", 2); unlockStages(1); selectStage(1)');
+    assert.equal(old("signals[1].index"), 2, "two old groups still reveal MO");
+    assert.equal(old("signals[1].bank"), 5, "five separate dashes survive migration");
+    old('store(signals[1].key, "0"); signals[1].bank = 0; selectStage(1)');
+    assert.equal(old("signals[1].index"), 0, "completed words never inherit old progress on replay");
     labels.length = 0;
     trail("store(signals[0].key, 1); selectStage(0); drawStage(200, 1)");
     assert.deepEqual(labels, ["T"], "the trail restores only the letters earned so far");
     labels.length = 0;
     trail("unlockStages(2); selectStage(2); menu.hits = []; drawStage(200, 1)");
-    assert.deepEqual(labels, [], "unplayed titles show only Morse");
+    assert.equal(labels.join(""), "THEMOON", "show the full earned prefix before CALLS");
     const stop = id => trail(`(([x,y,r,b]) => menuAt((x+r)/2,(y+b)/2))(menu.hits.find(h => h[5] === "${id}"))`);
     stop("jungle-3");
     assert.equal(trail("campaignIndex()"), 2, "future stars are visible but locked");
     stop("night-2");
     assert.equal(trail("campaignIndex()"), 1, "tap a cleared star to replay it");
     trail("menu.hits = []; drawStage(200, 1)");
-    assert.deepEqual(labels.join(""), "MOON", "a cleared stop is titled by its decoded word");
+    assert.equal(labels.join(""), "THEMOON", "selecting a cleared stop keeps the phrase");
     stop("jungle-1");
     assert.equal(trail("campaignIndex()"), 2, "tap the open star to resume");
     trail("unlockStages(5); menu.hits = []; drawStage(200, 1)");
     stop("etu");
     assert.equal(trail("STAGES[w.stage].word"), "ETU", "five previous clears unlock ETU");
+    labels.length = 0;
+    trail("drawStage(200, 1)");
+    assert.deepEqual(labels, [], "ETU starts the next phrase in Morse");
     trail("unlockStages(7); menu.hits = []; drawStage(200, 1)");
     stop("moth");
     assert.equal(trail("STAGES[w.stage].word"), "MOTH");

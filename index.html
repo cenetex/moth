@@ -444,12 +444,13 @@
       const levelNeeds = level => patternNeeds(levelPattern(level));
       const signals = STAGES.map(({ word, id }) => {
         const rows = Array.from(word, letter => {
-          const code = MORSE[letter], needs = patternNeeds(code);
-          const marks = Array.from(code, mark => mark === "-" ? 3 : 1);
+          const code = MORSE[letter], needs = Array.from(code, mark => mark === "-" ? 2 : 1);
+          const marks = needs.map(n => n === 2 ? 2.4 : 1);
           const units = marks.reduce((n, length) => n + length + 1, -1);
           return { letter, needs, marks, units, slots: needs.map(() => "any"), lit: needs.map(() => "") };
         });
-        return { rows, key: "moth.worlds.groups." + id + "." + word, bank: 0, index: 0 };
+        const key = "moth.worlds.groups." + id + "." + word;
+        return { rows, key: key + ".pairs", legacy: key, bank: 0, index: 0 };
       });
       const quest = { best: 0, signs: 0, added: 0, done: 0, earned: 0, last: null,
         slots: ["plain"], needs: [1], lit: [""], streak: 0, streakKind: "" };
@@ -561,6 +562,16 @@
       function beginSignal(signal) {
         const { rows, key } = signal;
         const total = rows.reduce((n, row) => n + row.needs.length, 0);
+        if (store(key) == null) {
+          // Old saves counted each run of dashes as one completed group.
+          const groups = rows.flatMap(row => MORSE[row.letter].match(/\.|-+/g)
+            .map(run => run.length).sort((a, b) => a - b));
+          const count = savedCount(signal.legacy, groups.length - 1);
+          if (count) {
+            signal.bank = Math.max(signal.bank, groups.slice(0, count).reduce((n, length) => n + length, 0));
+            store(key, signal.bank);
+          }
+        }
         signal.bank = Math.max(signal.bank, savedCount(key, total - 1));
         let left = signal.bank;
         signal.index = 0;
@@ -584,7 +595,7 @@
           signal.index++;
         }
         signal.bank = signal.index === signal.rows.length ? 0 : signal.bank + 1;
-        store(signal.key, signal.bank);
+        store(signal.key, String(signal.bank));
       }
       function recordLight(n, cr) {
         const k = starKind(n);
@@ -3673,107 +3684,77 @@
         if (net.phase !== "open") text(t("waiting for the round to end"), cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, "rgba(255,255,255,.5)", 600);
         else if (net.agree === false) text(t("screens differ"), cx, y + w.moths.length * 22 * u + 10 * u, 12 * u, RATI.danger, 600);
       }
-      function drawDestination(x, y, u, next) {
-        const jungle = next?.theme === "JUNGLE";
-        g.save();
-        g.translate(x, y);
-        g.scale(u, u);
-        g.beginPath();
-        g.arc(0, 0, 16, 0, TAU);
-        const sky = g.createRadialGradient(0, -3, 0, 0, 0, 16);
-        sky.addColorStop(0, jungle ? "#248971" : "#4a407f");
-        sky.addColorStop(1, jungle ? "#03272e" : "#090d28");
-        g.fillStyle = sky;
-        g.fill();
-        g.shadowBlur = 0;
-        g.strokeStyle = !next ? RATI.gold : jungle ? RATI.mint : "#b7d6ff";
-        g.lineWidth = 1.25;
-        g.stroke();
-        g.clip();
-        if (!next) {
-          drawMoth(0, 0, -HPI, wingBeat(0), "#fff3cf", 1.05, "#ffb02e");
-        } else if (jungle) {
-          for (const side of [1, -1]) {
-            g.save();
-            g.scale(side, 1);
-            jungleLeaf(-15, 10, -1.15, 18, 8, true);
-            jungleLeaf(-13, 13, -0.55, 14, 7, true);
-            jungleLeaf(-12, -14, 0.58, 13, 6, false);
-            g.restore();
-          }
-          if (next.mix.includes("twin")) {
-            questStar(-4, -1, 3.1, "#fff0a5", true);
-            questStar(4, -5, 3.1, "#fff0a5", true);
-          } else {
-            if (next.mix.includes("pulsar")) {
-              g.beginPath();
-              g.arc(0, -3, 7.5, 0, TAU);
-              g.stroke();
+      const phraseBreak = PUBLIC_STAGES.length;
+      const splitPhrase = (stage, width, u) => stage < phraseBreak && width < 420 * u;
+      function drawPhrase(stage, cx, y, width, u, onTrail = false) {
+        const first = stage < phraseBreak, split = splitPhrase(stage, width, u);
+        const start = first ? 0 : phraseBreak, end = first ? phraseBreak : signals.length;
+        const active = signals[stage], last = active.rows[active.index - 1];
+        const turn = last && !onTrail ? smooth(seg(w.runT, last.revealed, 0.24)) : 1;
+        const frontier = onTrail ? campaignCleared() : stage;
+        function line(from, to, baseline) {
+          let cells = (to - from - 1) * 0.72;
+          for (let i = from; i < to; i++) cells += signals[i].rows.length;
+          const cell = Math.min(23 * u, width / cells);
+          let x = cx - cells * cell / 2;
+          for (let i = from; i < to; i++) {
+            const word = signals[i], current = i === stage;
+            const count = i < frontier ? word.rows.length : i === frontier ? word.index : 0;
+            for (let j = 0; j < word.rows.length; j++) {
+              const row = word.rows[j], mid = x + cell / 2;
+              const live = current && j === count;
+              const reveal = j >= count ? 0 : row === last ? turn : 1;
+              x += cell;
+              g.save();
+              if (reveal < 1) {
+                const unit = Math.min(3.2 * u, cell / (row.units + 2));
+                let dx = mid - unit * row.units / 2;
+                if (reveal) g.globalAlpha = 1 - reveal;
+                for (let k = 0; k < row.marks.length; k++) {
+                  const length = row.marks[k] * unit;
+                  const color = live ? row.lit[k] ? RATI.flare : RATI.mint : current ? RATI.ink : "#9baec9";
+                  panel(dx, baseline - unit / 2, length, unit, unit / 2, color);
+                  dx += length + unit;
+                }
+              }
+              if (reveal > 0) {
+                const size = Math.min(16 * u, cell * 0.81) * (1 + 0.22 * Math.sin(Math.PI * reveal));
+                if (reveal < 1) g.globalAlpha = reveal;
+                g.shadowColor = RATI.flare;
+                g.shadowBlur = (3 + 7 * (1 - reveal)) * u;
+                text(row.letter, mid, baseline + size * 0.36, size, RATI.flareLight, 800);
+              }
+              g.restore();
             }
-            questStar(0, -3, 4.5, "#ffdf87", true);
+            x += cell * 0.72;
           }
-        } else {
-          g.fillStyle = "#fff0bc";
-          g.beginPath();
-          g.arc(-2, 0, 9, -1.25, 1.12, true);
-          g.bezierCurveTo(-4, 6, -6, -3, 1, -8.55);
-          g.fill();
-          questStar(6, -3, 3.2, "#d7f5ff", true);
-          questStar(9, 4, 1.2, "#d7f5ff", true);
         }
-        g.restore();
-      }
-      function drawSignal(stage, cx, y, width, u, trail = false) {
-        const signal = signals[stage], rows = signal.rows;
-        const index = trail && stage < campaignCleared() ? rows.length : signal.index;
-        const side = trail ? Math.min(34 * u, width / rows.length) : Math.min(26 * u, width / (rows.length + 3));
-        const available = width - (rows.length - 1) * side;
-        const turn = !trail && index ? smooth(seg(w.runT, rows[index - 1].revealed, 0.23)) : 1;
-        const gap = row => Math.min(22 * u, available / questSpan(row));
-        const extra = row => row ? Math.max(0, gap(row) * questSpan(row) - side) : 0;
-        const closing = (1 - turn) * extra(rows[index - 1]), opening = trail ? 0 : turn * extra(rows[index]);
-        let x = cx - (rows.length * side + closing + opening) / 2;
-        for (const [i, row] of rows.entries()) {
-          const cell = side + (i === index ? opening : i === index - 1 ? closing : 0);
-          const mid = x + cell / 2;
-          x += cell;
+        if (split) {
+          line(start, 2, y - 10 * u);
+          line(2, end, y + 10 * u);
+        } else line(start, end, y);
+        if (onTrail) return;
+        const starsY = y + (split ? 37 : 27) * u;
+        const stars = (row, alpha) => {
+          if (!row || !alpha) return;
           g.save();
-          if (i < index) {
-            const t = i === index - 1 ? turn : 1;
-            if (t < 1) {
-              g.globalAlpha = 1 - t;
-              drawQuestStars(row, mid, y, gap(row) * (1 - t));
-            }
-            const size = (17 + 4 * Math.sin(Math.PI * t)) * u;
-            g.globalAlpha = t;
-            g.shadowColor = RATI.flare;
-            g.shadowBlur = (10 - 6 * t) * u;
-            text(row.letter, mid, y + size * 0.36, size, RATI.flareLight, 800);
-          } else if (!trail && i === index) {
-            g.globalAlpha = turn;
-            drawQuestStars(row, mid, y, gap(row) * turn, -1, true);
-          } else {
-            const unit = side / Math.max(7, row.units + 2);
-            let dx = mid - unit * row.units / 2;
-            for (const length of row.marks) {
-              panel(dx, y - unit / 2, length * unit, unit, unit / 2, trail ? "#c2d7eb" : "#92a7bf");
-              dx += (length + 1) * unit;
-            }
-          }
+          g.globalAlpha = alpha;
+          drawQuestStars(row, cx, starsY, Math.min(24 * u, width / questSpan(row)) * (0.75 + 0.25 * alpha), -1, true);
           g.restore();
-        }
+        };
+        stars(last, Math.max(0, 1 - turn * 2));
+        stars(active.rows[active.index], Math.max(0, turn * 2 - 1));
       }
       function drawJourney(u) {
-        const end = W - 30 * u, y = 24.5 * u;
-        shadeQuest(W / 2, y, W * 0.9, 30 * u);
+        const back = Math.max(44, 48 * u), width = W - 2 * back;
+        const y = (splitPhrase(w.stage, width, u) ? 26 : 18) * u;
+        shadeQuest(W / 2, y + 5 * u, W * 0.82, 64 * u);
         g.save();
         g.shadowColor = RATI.void;
-        g.shadowBlur = 5 * u;
-        text("‹", 24 * u, y + 7 * u, 24 * u, RATI.ink, 700);
-        const back = Math.max(44, 48 * u);
+        g.shadowBlur = 4 * u;
+        text("‹", 24 * u, 31 * u, 24 * u, RATI.ink, 700);
         menu.hits.push([0, 0, back, back, leaveSky, "Leave"]);
-        drawSignal(w.stage, W / 2, y, Math.min(280 * u, W - 110 * u), u);
-        drawDestination(end, y, u, STAGES[w.stage + 1]);
+        drawPhrase(w.stage, W / 2, y, width, u);
         g.restore();
       }
       function drawWorld(u) {
@@ -6112,12 +6093,12 @@ void main(){
         if (w.p.charged || w.p.comet) held.push("comet");
         if (w.slow) held.push("slow");
         if ((WORLD || soloCampaign) && w.p.signMul > 1)
-          text("×" + w.p.signMul, cx, ((held.length ? 82 : 48) + (soloCampaign ? 20 : 0)) * u, 24 * u, "#6fe9ff", 800);
+          text("×" + w.p.signMul, cx, ((held.length ? 82 : 48) + (soloCampaign ? 46 : 0)) * u, 24 * u, "#6fe9ff", 800);
         held.forEach((k, i) =>
           icon(
             k,
             cx + (i - (held.length - 1) / 2) * 34 * u,
-            (!WORLD ? 68 : 40) * u,
+            (soloCampaign ? 92 : !WORLD ? 68 : 40) * u,
             0,
             1.2 * u,
             0,
@@ -6264,7 +6245,7 @@ void main(){
           if (!current) menu.hits.push([x - side, h - side, x + side, h + side,
             i <= cleared ? () => selectStage(i) : null, stop.id]);
         }
-        drawSignal(stage, cx, H * 0.848, W - 48 * u, u, true);
+        drawPhrase(stage, cx, H * 0.843, W - 32 * u, u, true);
         if (cleared === STAGES.length)
           text(t("WORLDS COMPLETE"), cx, y - wave - 18 * u, 10 * u, RATI.flare, 700);
         g.restore();
