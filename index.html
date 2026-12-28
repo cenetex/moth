@@ -3733,44 +3733,45 @@
         STAGES[stage].wrap && (STAGES[stage].cells * 20 + (onTrail ? 0 : 100)) * u > width;
       function drawPhrase(stage, cx, y, width, u, onTrail = false) {
         const { words, wrap, question } = STAGES[stage], split = splitPhrase(stage, width, u, onTrail);
-        const active = signals[stage], last = active.rows[active.index - 1];
-        const turn = last && !onTrail ? smooth(seg(w.runT, last.revealed, 0.24)) : 1;
-        const fade = clamp01(1 - 2 * turn), rise = clamp01(1.5 * turn - 0.5);
+        const active = signals[stage];
         const count = onTrail && cleared(stage) ? active.rows.length : active.index;
+        function decoded(i) {
+          if (i < 0) return 1;
+          if (i >= count) return 0;
+          return onTrail ? 1 : smooth(seg(w.runT, active.rows[i].revealed, 0.38));
+        }
         let j = 0;
         function line(from, to, baseline) {
           const punctuate = question && to === words.length;
           let end = j;
           for (let i = from; i < to; i++) end += words[i].length;
           const cells = end - j + (to - from - 1) * 0.72 + (punctuate ? 0.66 : 0);
-          const room = Math.max(0, width - cells * 16 * u);
-          function expand(index, amount) {
-            if (onTrail || !amount || index < j || index >= end) return 0;
-            const extra = (questSpan(active.rows[index]) * 22 - 20) * u;
-            return amount * Math.min(room, extra);
-          }
-          const closing = expand(count - 1, 1 - turn), opening = expand(count, turn);
-          const extra = closing + opening;
-          const cell = Math.min(26 * u, (width - extra) / cells);
+          const room = onTrail ? 0 : Math.min(80 * u, Math.max(0, width - cells * 16 * u));
+          const cell = Math.min(26 * u, (width - room) / cells);
+          let entered = decoded(j - 1);
+          const extra = room * (entered - decoded(end - 1));
           let x = cx - (cells * cell + extra) / 2;
           for (let i = from; i < to; i++) {
             const current = j <= count && count < j + words[i].length;
             for (let n = 0; n < words[i].length; n++, j++) {
-              const row = active.rows[j], live = j === count, previous = j === count - 1;
-              const reveal = j >= count ? 0 : previous ? rise : 1;
-              const advance = cell + (live ? opening : previous ? closing : 0);
+              const row = active.rows[j], live = j === count;
+              const done = decoded(j);
+              const focus = onTrail ? 0 : entered - done;
+              const advance = cell + room * focus;
               const mid = x + advance / 2;
-              const stars = onTrail ? 0 : live ? rise : previous ? fade : 0;
+              const reveal = smooth((done - 0.61) / 0.39);
+              entered = done;
               x += advance;
               g.save();
-              if (stars > 0) {
-                g.globalAlpha = stars;
-                drawQuestStars(row, mid, baseline, (advance - 6 * u) / questSpan(row), -1, live);
+              if (focus > 0) {
+                const gap = Math.min(23 * u, (cell + room - 6 * u) / questSpan(row));
+                g.globalAlpha = smooth(focus / 0.3);
+                drawQuestStars(row, mid, baseline, gap * focus, -1, live);
               }
-              if (j > count || (live && (onTrail || fade))) {
+              if (j >= count && focus < 0.28) {
                 const unit = Math.min(3.4 * u, cell / (row.units + 3.5));
                 let dx = mid - unit * row.units / 2;
-                if (live && !onTrail) g.globalAlpha = fade;
+                g.globalAlpha = 1 - smooth(focus / 0.28);
                 for (let k = 0; k < row.marks.length; k++) {
                   const length = row.marks[k] * unit;
                   const height = Math.min(length, Math.max(2.4 * u, unit));
@@ -3780,7 +3781,7 @@
                 }
               }
               if (reveal > 0) {
-                const size = Math.min(16 * u, cell * 0.81) * (1 + 0.22 * Math.sin(Math.PI * reveal));
+                const size = Math.min(16 * u, cell * 0.81) * (0.45 + 0.55 * eOut(reveal));
                 if (reveal < 1) g.globalAlpha = reveal;
                 g.shadowColor = RATI.flare;
                 g.shadowBlur = (3 + 7 * (1 - reveal)) * u;
