@@ -1510,6 +1510,29 @@ const post = (port, body) =>
         "linked stars replace the active letter between the decoded text and the next marks");
       assert(last > 44 && marks.at(-1).right < 320, "the active group fits on a narrow phone");
     }
+    const [before, during, after] = vm.runInContext(`(() => {
+      store(signals[0].key, "2"); selectStage(0); press();
+      function sample(t) {
+        w.runT = t;
+        const anchors = [], gaps = {};
+        text = (s, x, y, size) => { if (s === "M") anchors.push(x, size); };
+        panel = (x, y, width, height) => { if (width <= height) anchors.push(x, width); };
+        drawQuestStars = (row, x, y, gap) => { gaps[row.letter] = gap; };
+        drawJourney(1);
+        return { anchors, gaps };
+      }
+      const start = sample(0);
+      for (let i = 0; i < 6; i++) recordSignal({ type: "plain", r: 20 }, 0);
+      return [start, sample(0.16), sample(0.5)];
+    })()`, hudGame());
+    assert.equal(before.anchors.length, 10, "M and the four dots of H are visible");
+    for (const frame of [during, after]) {
+      assert.equal(frame.anchors.length, before.anchors.length);
+      assert(frame.anchors.every((v, i) => Math.abs(v - before.anchors[i]) < 0.01),
+        "M and H stay fixed as O becomes a letter and T opens");
+    }
+    assert(before.gaps.O > during.gaps.O && during.gaps.O > 0 && after.gaps.T > during.gaps.T && during.gaps.T > 0,
+      "the stars of O shrink while the stars of T expand");
     function marks(stage) {
       return trail(`(() => {
         const draw = panel, boxes = [];
