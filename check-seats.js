@@ -206,7 +206,7 @@ async function campaignChecks(game) {
 
 async function phraseChecks(game) {
   const connect = stage => new WebSocket(api.replace("http:", "ws:") + "/phrase?" + new URLSearchParams({ stage }));
-  for (const stage of ["", "__proto__", "night-1"]) {
+  for (const stage of ["", "__proto__", "night-1", "level:0", "level:01", "level:1.5", "level:9007199254740992", "es/moth"]) {
     const closed = await event(connect(stage), "close");
     assert.deepEqual([closed.code, closed.reason], [4000, "invalid stage"]);
   }
@@ -223,6 +223,19 @@ async function phraseChecks(game) {
     send(a, { ...pose, ...bad });
   const otherStage = connect("moon");
   assert.deepEqual(await message(otherStage, "phrase"), { t: "phrase", seat: 0, peers: [] });
+  const classic = connect("level:1");
+  assert.deepEqual(await message(classic, "phrase"), { t: "phrase", seat: 0, peers: [] });
+  const partner = connect("level:1");
+  assert.deepEqual(await message(partner, "phrase"), { t: "phrase", seat: 1, peers: [] });
+  const move = message(partner, "peers");
+  send(classic, pose);
+  assert.deepEqual((await move).peers, [{ seat: 0, ...pose }]);
+  const next = connect("level:2");
+  assert.deepEqual(await message(next, "phrase"), { t: "phrase", seat: 0, peers: [] });
+  await Promise.all([classic, partner, next].map(ws => {
+    ws.close();
+    return event(ws, "close");
+  }));
   const seen = message(a, "peers");
   send(b, { x: 1, y: -2, a: 3 });
   const second = { seat: 1, x: 1, y: -2, a: 3, p: 0 };

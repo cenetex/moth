@@ -847,6 +847,7 @@ function joinSky(room, name, id, ip, sock, head, stage) {
   sendStandings(peer);
   if (head && head.length) peer.data(head);
 }
+const phraseIds = new Set(stages.map(s => s.id));
 const phrases = new Map();
 function phrasePeers(room, self) {
   const peers = [];
@@ -868,9 +869,11 @@ function updatePhrase(room) {
   }
 }
 function joinPhrase(stage, ip, sock, head, refuse) {
-  if (!letterStages.has(stage)) return refuse(4000, "invalid stage");
+  const level = /^level:([1-9][0-9]{0,15})$/.exec(stage);
+  if (!phraseIds.has(stage) && !(level && Number.isSafeInteger(+level[1]))) return refuse(4000, "invalid stage");
   let room = phrases.get(stage);
   if (!room) {
+    if (phrases.size >= MAX_ROOMS) return refuse(4029, "too many rooms");
     room = { seats: new Map() };
     phrases.set(stage, room);
     room.timer = setInterval(() => updatePhrase(room), 100);
