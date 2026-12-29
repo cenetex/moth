@@ -463,6 +463,42 @@ function frameWork() {
   assert(run("paints === before + 3"), "input, resizing and a camera turn repaint between steps");
   run('w.freeze = 0; w.p.state = "dead"; frame(2008); frame(2010)');
   assert(run("paints === before + 5"), "results animation still draws on every frame");
+  const idle = game();
+  vm.runInContext(`
+    let paints = 0;
+    draw = () => paints++;
+    scrT = 1;
+    frame(0);
+    for (let i = 1; i <= 120; i++) frame(i * 1000 / 120);
+  `, idle);
+  assert(vm.runInContext("paints === 61 && w.stepN === 60", idle), "no duplicate ready frames at 120 Hz");
+  assert(vm.runInContext("selectBoard(false); frame(1002); toggleMusic(); frame(1004); paints === 63", idle),
+    "mode and music changes paint before the next simulation step");
+}
+
+function phraseWork() {
+  const ctx = game();
+  ctx.assert = assert;
+  vm.runInContext(`
+    let shapes = 0, dots = 0;
+    window.Path2D = class {
+      constructor() { shapes++; }
+      roundRect() { dots++; }
+    };
+    const row = signalFor(0).rows[1];
+    const shape = codeShape(row, 20, 1);
+    assert.equal(dots, 3, "O has three separate dashes");
+    for (let i = 0; i < 120; i++) assert.equal(codeShape(row, 20, 1), shape);
+    assert.equal(shapes, 1, "reuse one outline as the letters move");
+    assert.notEqual(codeShape(row, 19, 1), shape);
+    const resized = codeShape(row, 19, 1);
+    assert.notEqual(codeShape(row, 19, 1.1), resized);
+    setLang("zh");
+    const chinese = signalFor(0).rows[0];
+    dots = 0;
+    codeShape(chinese, 20, 1);
+    assert.equal(dots, chinese.marks.length, "all four telegraph digits are visible");
+  `, ctx);
 }
 
 function flightAnimation() {
@@ -985,6 +1021,7 @@ const post = (port, body) =>
   spiralAndDensity();
   mothlight();
   frameWork();
+  phraseWork();
   flightAnimation();
 
   // A moth that catches an occupied star knocks the first moth off; a quick tap boosts it.
@@ -2024,11 +2061,38 @@ const post = (port, body) =>
   ]) {
     assert.strictEqual((await post(port, bad)).status, 400);
   }
-  const page = await fetch(`http://127.0.0.1:${port}/`).then((r) => r.text());
-  assert(
-    page.includes('name="moth:api" content="/api"'),
-    "served page points at the api",
-  );
+  {
+    const page = (encoding, tag, method = "GET") => {
+      const headers = { "accept-encoding": encoding };
+      if (tag) headers["if-none-match"] = tag;
+      return fetch(`http://127.0.0.1:${port}/`, { headers, method });
+    };
+    const expected = html.replace('name="moth:api" content=""', 'name="moth:api" content="/api"');
+    assert(expected.includes('name="moth:api" content="/api"'));
+    const plain = await page("gzip;q=0, *;q=1");
+    assert.strictEqual(plain.headers.get("content-encoding"), null);
+    assert.strictEqual(await plain.text(), expected);
+    const packed = await page("br, GZip", '"previous-release"');
+    assert.strictEqual(packed.status, 200);
+    assert.strictEqual(packed.headers.get("content-encoding"), "gzip");
+    assert.strictEqual(packed.headers.get("access-control-allow-origin"), "*");
+    assert.strictEqual(packed.headers.get("cache-control"), "no-cache");
+    assert.strictEqual(packed.headers.get("vary"), "Accept-Encoding");
+    assert(+packed.headers.get("content-length") < Buffer.byteLength(expected) / 2);
+    assert.strictEqual(await packed.text(), expected);
+    const tag = packed.headers.get("etag");
+    assert(tag && tag !== plain.headers.get("etag"));
+    const hit = await page("gzip", '"other", W/' + tag);
+    assert.strictEqual(hit.status, 304);
+    assert.strictEqual(hit.headers.get("etag"), tag);
+    assert.strictEqual(hit.headers.get("vary"), "Accept-Encoding");
+    assert.strictEqual(await hit.text(), "");
+    const head = await page("identity, gzip;q=0.5", tag, "HEAD");
+    assert.strictEqual(head.status, 200);
+    assert.strictEqual(head.headers.get("etag"), plain.headers.get("etag"));
+    assert.strictEqual(await head.text(), "");
+    assert.strictEqual((await page("*;q=0")).status, 406);
+  }
 
   const plates = new Set(vm.runInContext('anthology().map(w => w.id.split("-")[0])', game()));
   assert.equal(plates.size, 10);

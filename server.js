@@ -5,6 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 const crypto = require("crypto");
+const { gzipSync } = require("node:zlib");
 const { Worker } = require("node:worker_threads");
 const { HTML, SIM, WORLD_SIM, SEATS, MAX_STEPS, gameContext, replay, worldReplay } = require("./replay");
 
@@ -343,14 +344,45 @@ function limited(ip) {
   return h.length > 30;
 }
 
+const CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-headers": "content-type",
+};
 function send(res, code, body, type = "application/json") {
   res.writeHead(code, {
+    ...CORS,
     "content-type": type,
     "cache-control": "no-store",
-    "access-control-allow-origin": "*",
-    "access-control-allow-headers": "content-type",
   });
   res.end(typeof body === "string" ? body : JSON.stringify(body));
+}
+
+function gamePage(body) {
+  const etag = '"' + crypto.createHash("sha256").update(body).digest("base64url") + '"';
+  return { body, etag };
+}
+const plainPage = gamePage(Buffer.from(HTML.replace('name="moth:api" content=""', 'name="moth:api" content="/api"')));
+const gzipPage = gamePage(gzipSync(plainPage.body));
+
+function sendPage(req, res) {
+  const quality = new Map();
+  for (const part of (req.headers["accept-encoding"] || "").toLowerCase().split(",")) {
+    const m = /^(gzip|identity|\*)(?:\s*;\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$/.exec(part.trim());
+    if (m) quality.set(m[1], Number(m[2] ?? 1));
+  }
+  const gzip = quality.get("gzip") ?? quality.get("*") ?? 0;
+  const identity = quality.get("identity") ?? (quality.get("*") === 0 ? 0 : 1);
+  const headers = { ...CORS, vary: "Accept-Encoding", "cache-control": "no-cache" };
+  if (!gzip && !identity) return res.writeHead(406, headers).end();
+  const page = gzip && gzip >= (quality.get("identity") ?? 0) ? gzipPage : plainPage;
+  headers.etag = page.etag;
+  const tags = (req.headers["if-none-match"] || "").split(",");
+  if (tags.some(tag => tag.trim() === "*" || tag.trim().replace(/^W\//, "") === page.etag))
+    return res.writeHead(304, headers).end();
+  if (page === gzipPage) headers["content-encoding"] = "gzip";
+  headers["content-length"] = page.body.length;
+  headers["content-type"] = "text/html; charset=utf-8";
+  res.writeHead(200, headers).end(page.body);
 }
 
 // Safari only plays a song it can ask for in parts.
@@ -475,17 +507,7 @@ function submit(req, res, route) {
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   if (req.method === "OPTIONS") return send(res, 204, "");
-  if (req.method === "GET" && url.pathname === "/") {
-    return send(
-      res,
-      200,
-      HTML.replace(
-        'name="moth:api" content=""',
-        'name="moth:api" content="/api"',
-      ),
-      "text/html; charset=utf-8",
-    );
-  }
+  if (url.pathname === "/" && (req.method === "GET" || req.method === "HEAD")) return sendPage(req, res);
   const plate = /^\/plates\/((?:[a-z]+|pages[0-9]{1,2})\.webp)$/.exec(url.pathname);
   if (req.method === "GET" && plate) {
     return fs.readFile(path.join(__dirname, "plates", plate[1]), (error, bytes) => {

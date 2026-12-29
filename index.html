@@ -974,6 +974,7 @@
         return { title, subtitle, verse, code, pair, page };
       }
       function showPage(original) {
+        redraw = true;
         const { work, start } = reading;
         const { title, subtitle, verse, code, pair, page } = pageText(STAGES[start], original);
         const lines = verse.map(line => ({ stage: start, line }));
@@ -1072,7 +1073,7 @@
         if (p >= CROSS && soloCampaign) {
           const lift = clamp01((p - 0.73) / 0.27);
           w.p.y = -(w.hz + 7) * lift * lift;
-          scatterStars((p - 1) * FLIGHT_SECONDS);
+          if (p !== CROSS || before !== CROSS) scatterStars((p - 1) * FLIGHT_SECONDS);
           if (p === 1) {
             w.startStep = w.stepN;
             w.arrival = 0;
@@ -1395,6 +1396,7 @@
         } catch (e) {}
       }
       function toggleMusic() {
+        redraw = true;
         musicOn = !musicOn;
         store("moth.music", musicOn ? "on" : "off");
         music();
@@ -2426,6 +2428,7 @@
       }
 
       function reset(preview = -1) {
+        redraw = true;
         keyPress = null;
         if (!ghosting) buildGhosts();
         if (soloFlight()) beginQuest();
@@ -3938,7 +3941,7 @@
         }
         return { ends, start, letter, count };
       }
-      function drawTelegraph(row, mid, y, width, u, live, pairs, compact = false) {
+      function drawTelegraph(row, mid, y, width, u, live, pairs, compact = false, path = null) {
         const current = row.lit.indexOf("");
         const narrow = current < 0 ? width / 4 : width * .155;
         let x = mid - width / 2, start = 0;
@@ -3959,13 +3962,34 @@
             let dx = x + (span - unit * length) / 2;
             for (let i = start; i < end; i++) {
               const w = unit * row.marks[i];
-              panel(dx, top, w, unit, unit / 2, questColors[row.lit[i]] || color);
+              if (path) path.roundRect(dx, top, w, unit, unit / 2);
+              else panel(dx, top, w, unit, unit / 2, questColors[row.lit[i]] || color);
               dx += w + unit;
             }
           }
           if (!compact) x += span;
           start = end;
         }
+      }
+      // One outline per visible Morse character, independent of colour and position.
+      const codeShapes = new Map();
+      function codeShape(row, cell, u) {
+        const cached = codeShapes.get(row);
+        if (cached && cached.cell === cell && cached.u === u) return cached.path;
+        const path = new Path2D();
+        if (row.ends.length > 1) drawTelegraph(row, 0, 0, cell, u, false, null, true, path);
+        else {
+          const unit = Math.min(3.4 * u, cell / (row.units + 3.5));
+          let x = -unit * row.units / 2;
+          for (const mark of row.marks) {
+            const length = mark * unit, height = Math.min(length, Math.max(2.4 * u, unit));
+            path.roundRect(x, -height / 2, length, height, height / 2);
+            x += length + unit;
+          }
+        }
+        if (codeShapes.size >= 256) codeShapes.clear();
+        codeShapes.set(row, { path, cell, u });
+        return path;
       }
       function drawPhrase(stage, cx, y, width, u, onTrail = false) {
         const active = signalFor(stage);
@@ -4008,7 +4032,12 @@
                 if (row.ends.length > 1) drawTelegraph(row, mid, baseline, advance, u, live, active.pairs);
                 else drawQuestStars(row, mid, baseline, gap * focus, -1, live, active.pairs);
               }
-              if (j >= count && focus < 0.28 && row.ends.length > 1) {
+              if (j > count && typeof Path2D !== "undefined" && Path2D.prototype.roundRect) {
+                g.translate(mid, baseline);
+                g.globalAlpha = 1;
+                g.fillStyle = current && row.ends.length === 1 ? RATI.ink : "#bfcee5";
+                g.fill(codeShape(row, cell, u));
+              } else if (j >= count && focus < 0.28 && row.ends.length > 1) {
                 g.globalAlpha = 1 - smooth(focus / .28);
                 drawTelegraph(row, mid, baseline, cell, u, live, active.pairs, true);
               } else if (j >= count && focus < 0.28) {
@@ -4576,12 +4605,53 @@ float field(vec2 p, float sc){ vec2 q = p / sc, i = floor(q), f = fract(q); floa
   vec2 c = vec2(h21(i + 3.1), h21(i + 7.7));
   float d = length(f - c) * sc, tw = .6 + .4 * sin(uT * (1. + r * 3.) + r * 40.);
   return tw * (r - .7) * 3.3 * smoothstep(1.7, 0., d); }
+vec3 tunnelLight(vec3 col, vec2 gas, float q, float rC){
+    float flow = uFlow.x;
+    float clouds = fbm3(gas * 4. + vec2(q * 2., uT * .16));
+    float wisp = fbm3(gas * 14. + clouds * 3. + q * 5.);
+    float shear = (.58 + .42 * gas.x) * clouds * clouds;
+    float edge = q - 1. + (wisp - .5) * .12;
+    vec3 dust = mix(vec3(.34, .015, .6), vec3(1., .12, .38), clouds);
+    vec3 next = pal(uFlow.w) * .83 + .17;
+    vec3 hot = mix(dust, next, .16 + .48 * uFlow.z);
+    float breath = exp(-abs(edge) * 4.5) * (1. - smoothstep(100., 210., rC - uC.z));
+    col += flow * dust * breath * shear * (1.4 + wisp * 3.);
+    if (q < 1. && uFlow.z > 0.) {
+      float inside = uFlow.z * (1. - smoothstep(.7, 1., q));
+      float threads = pow(wisp, 4.) * (.5 + 4. * shear);
+      vec3 sky = hot * (threads + shear * .28) * smoothstep(.015, .27, q);
+      sky += next * (.19 * exp(-q * 9.) + .72 * exp(-q * 98.));
+      sky += (.65 + .35 * next) * field(gas * q * 480., 17.) * .65;
+      col = mix(col, sky, inside);
+    }
+    return col;
+}
+void finishSky(vec3 col, vec2 px){
+  vec2 q = px / uRes - .5;
+  col *= 1. - .55 * dot(q, q);
+  col = 1. - exp(-col * 1.7);
+  float vr = length(px - uRes * .5), v0 = min(uRes.x, uRes.y) * .35;
+  col = mix(col, vec3(.016, .008, .047), .55 * clamp((vr - v0) / (max(uRes.x, uRes.y) * .75 - v0), 0., 1.));
+  col += (h21(px + uT) - .5) / 255.;
+  gl_FragColor = vec4(col, 1.);
+}
 void main(){
   vec2 px = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
   vec2 w = vec2((px.x - uOX) / uS, (px.y - uCy) / uS);
   vec2 dC = w - uC.xy; float rC = length(dC) + .001;
   // Deep in the hole everything is black.
   if (uFlow.x == 0. && rC < uC.z - 130.) { gl_FragColor = vec4(vec3(.0034, 0., .0102) + (h21(px + uT) - .5) / 255., 1.); return; }
+  float q = rC / uC.z;
+  vec2 gas = vec2(0.);
+  if (uFlow.x > 0.) {
+    float turn = uFlow.y - 1.7 * log(q + .1);
+    gas = mat2(cos(turn), -sin(turn), sin(turn), cos(turn)) * dC / rC;
+    // The opaque interior replaces all light from the stars, sky and rim.
+    if (uFlow.z == 1. && q <= .7 && uDanger == 0.) {
+      finishSky(tunnelLight(vec3(0.), gas, q, rC), px);
+      return;
+    }
+  }
   vec2 b = w; float open = 1.; vec3 add = vec3(0.);
   for (int i = 0; i < 3; i++) {
     vec3 h = uH[i]; if (h.z <= 0.) continue;
@@ -4690,11 +4760,7 @@ void main(){
   // Doppler beaming: the approaching side of the accretion flow glows brighter.
   float orbAng = atan(dC.y, dC.x) - uT * .18;
   float flow = uFlow.x;
-  float q = rC / uC.z;
-  vec2 gas = dir;
   if (flow > 0.) {
-    float turn = uFlow.y - 1.7 * log(q + .1);
-    gas = mat2(cos(turn), -sin(turn), sin(turn), cos(turn)) * dC / rC;
     swirl = mix(swirl, fbm(gas * 8. + vec2(0., (q - 1.) * 3. - uT * .6)), flow);
     rim += flow * (swirl - .5) * 12.;
     orbAng -= flow * 1.35 * sin(uFlow.y * .6);
@@ -4713,39 +4779,17 @@ void main(){
   float warpY = warpD.y - warpR * .3;
   float warpEr = length(vec2(warpD.x * 1.0, warpY * 2.8));
   float warpBand = smoothstep(warpR * .6, warpR * 1.1, warpEr) * smoothstep(warpR * 2.6, warpR * 1.4, warpEr);
-  float warpAng = atan(warpY * 2.8, warpD.x);
-  float warpSw = .5 + .5 * vn(vec2(warpAng * 4. - uT * 1.6, warpEr * .15));
-  // Only visible above the hole center (the far side bent toward the observer).
-  float warpMask = smoothstep(0., -uC.z * .4, warpD.y) * (1. - below);
-  col += mix(vec3(.6, .1, 1.), vec3(1., .35, .7), .5 + .5 * cos(warpAng)) * warpBand * warpSw * warpMask * .35 * doppler;
-  if (flow > 0.) {
-    float clouds = fbm3(gas * 4. + vec2(q * 2., uT * .16));
-    float wisp = fbm3(gas * 14. + clouds * 3. + q * 5.);
-    float shear = (.58 + .42 * gas.x) * clouds * clouds;
-    float edge = q - 1. + (wisp - .5) * .12;
-    vec3 dust = mix(vec3(.34, .015, .6), vec3(1., .12, .38), clouds);
-    vec3 next = pal(uFlow.w) * .83 + .17;
-    vec3 hot = mix(dust, next, .16 + .48 * uFlow.z);
-    float breath = exp(-abs(edge) * 4.5) * (1. - smoothstep(100., 210., rC - uC.z));
-    col += flow * dust * breath * shear * (1.4 + wisp * 3.);
-    if (q < 1. && uFlow.z > 0.) {
-      float inside = uFlow.z * (1. - smoothstep(.7, 1., q));
-      float threads = pow(wisp, 4.) * (.5 + 4. * shear);
-      vec3 sky = hot * (threads + shear * .28) * smoothstep(.015, .27, q);
-      sky += next * (.19 * exp(-q * 9.) + .72 * exp(-q * 98.));
-      sky += (.65 + .35 * next) * field(gas * q * 480., 17.) * .65;
-      col = mix(col, sky, inside);
-    }
+  if (warpD.y < 0. && below < 1. && warpBand > 0.) {
+    float warpAng = atan(warpY * 2.8, warpD.x);
+    float warpSw = .5 + .5 * vn(vec2(warpAng * 4. - uT * 1.6, warpEr * .15));
+    // Only visible above the hole center (the far side bent toward the observer).
+    float warpMask = smoothstep(0., -uC.z * .4, warpD.y) * (1. - below);
+    col += mix(vec3(.6, .1, 1.), vec3(1., .35, .7), .5 + .5 * cos(warpAng)) * warpBand * warpSw * warpMask * .35 * doppler;
   }
+  if (flow > 0.) col = tunnelLight(col, gas, q, rC);
   }
   col += vec3(.5, .03, .28) * uDanger * (1. - below) * .55 * smoothstep(-.2, 1., px.y / uRes.y);
-  vec2 q = px / uRes - .5;
-  col *= 1. - .55 * dot(q, q);
-  col = 1. - exp(-col * 1.7);
-  float vr = length(px - uRes * .5), v0 = min(uRes.x, uRes.y) * .35;
-  col = mix(col, vec3(.016, .008, .047), .55 * clamp((vr - v0) / (max(uRes.x, uRes.y) * .75 - v0), 0., 1.));
-  col += (h21(px + uT) - .5) / 255.;
-  gl_FragColor = vec4(col, 1.);
+  finishSky(col, px);
 }`;
       function initGL() {
         try {
@@ -4875,7 +4919,7 @@ void main(){
         ((i * 7919) % 101) / 101 - 0.5,
         0.7 + 1.1 * (((i * 31) % 17) / 17),
       ]);
-      function drawBest() {
+      function drawBest(onScreen) {
         const top = Math.max(best, w.p.pot.peak);
         if (w.p.state !== "play" || !top) return;
         const R = heightOf(top),
@@ -4888,7 +4932,7 @@ void main(){
           const q = DUST[i],
             x = q[0] * (R + q[2] * 26),
             y = q[1] * (R + q[2] * 26);
-          if (Math.abs(x - camX) > edge || Math.abs(y - camY) > edge) continue;
+          if (!onScreen(x, y, q[3])) continue;
           const tw = RM
             ? 0.6
             : 0.5 + 0.5 * Math.sin(time * (1 + q[2]) + i * 1.7);
@@ -5356,7 +5400,7 @@ void main(){
         return { canvas, sky, width: W, height: H, dpr };
       }
       function horizonFor(sky) {
-        if (!sky || reading || typeof Path2D === "undefined") return;
+        if (!sky || reading || tunnel?.t === CROSS || typeof Path2D === "undefined") return;
         if (scenery?.sky !== sky || scenery.width !== W || scenery.height !== H || scenery.dpr !== dpr)
           scenery = paintHorizon(sky);
         const veil = tunnel ? smooth(Math.abs(tunnel.t - CROSS) * 2.4) : 1;
@@ -5425,6 +5469,7 @@ void main(){
       }
 
       function drawCanopy(u, veil = 1) {
+        if (!veil) return;
         const t = RM ? 0 : time, edge = Math.min(W * 0.26, H * 0.22, 124 * u);
         g.save();
         const haze = g.createRadialGradient(W * 0.5, H * 0.35, 0, W * 0.5, H * 0.35, H * 0.75);
@@ -5543,6 +5588,14 @@ void main(){
         return k * k * (3 - 2 * k);
       }
       function drawTunnel(p = 0) {
+        // At full depth only the shader moves once the ink and illustration have settled.
+        if (p === CROSS && gx && !RM && tunnel.painted && !redraw) {
+          const { gl, u } = gx;
+          gl.uniform1f(u.uT, time % 3600);
+          gl.uniform4f(u.uFlow, 1, horizonFlow().spin, 1, tunnel.hue / 360);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          return;
+        }
         const x = camX, y = camY, scale = S;
         const entering = p < CROSS;
         const dive = diveAt(p);
@@ -5562,6 +5615,11 @@ void main(){
         }
         S = RM ? fit : fit * Math.pow(Math.hypot(W, H) * 0.82 / (w.hz * fit), dive);
         draw();
+        if (p === CROSS && gx && !RM && plate?.img.complete && plate.img.naturalWidth &&
+            tunnel.read > .56 + tunnel.passage.lines.length * .085) {
+          tunnel.painted = true;
+          redraw = false;
+        }
         S = scale;
         camX = x;
         camY = y;
@@ -5775,7 +5833,7 @@ void main(){
               g.stroke();
             }
         }
-        if (!w.gate && !tunnel) drawBest();
+        if (!w.gate && !tunnel) drawBest(onScreen);
         // A mint ring marks each unspent bounce, even without WebGL.
         for (const h of w.holes) {
           if (!glOn) {
@@ -6071,6 +6129,7 @@ void main(){
         drawNovas(onScreen);
         g.lineCap = "round";
         for (const q of parts) {
+          if (!onScreen(q.x, q.y, 2 + .035 * (Math.abs(q.vx) + Math.abs(q.vy)))) continue;
           const k = 1 - q.t / q.life;
           g.globalAlpha = k;
           g.strokeStyle = q.col;
@@ -6997,7 +7056,9 @@ void main(){
         if (plate?.key !== key || (plate.fallback && plate.cover !== cover)) {
           const img = new Image();
           const current = plate = { key, img, cover };
+          img.onload = () => { redraw = true; };
           img.onerror = () => {
+            redraw = true;
             if (!cover || current.fallback) current.failed = true;
             else {
               current.fallback = true;
@@ -7496,9 +7557,9 @@ void main(){
           const signal = signals[w.stage];
           if (Date.now() >= signal.nextSync + 17000) syncLetters(signal);
         }
-        // Between 60 Hz steps the solo sky is unchanged on fast displays.
-        // Always paint new input, resizes, menus, camera turns and network frames.
-        let paint = redraw || !!WORLD || w.p.state !== "play" || w.freeze > 0;
+        // Ready skies also move at 60 Hz once the title has faded in.
+        const ready = w.p.state === "ready" && scrT >= .65 && !pad;
+        let paint = redraw || !!WORLD || (!ready && w.p.state !== "play") || w.freeze > 0;
         if (tunnel) {
           flyThrough(d);
           music();
