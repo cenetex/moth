@@ -2918,7 +2918,6 @@
         } else beep(196, 0.1, "sine", 0.07);
         w.p.signReady = !!inOrder && perfect && !c.done;
         w.p.keyStar = soloCampaign && perfect && fresh && (!c || c.done) ? n : null;
-        if (w.p.keyStar) w.p.keyAt = scrT;
         w.p.keyFlight = false;
         if (before !== null && w.p.keyStar && signals[w.stage].marks === before &&
             signals[w.stage].pairs.has(starKind(n)) && !w.p.charged) {
@@ -4058,59 +4057,25 @@
         const held = ms != null, match = held && sentMark(ms) === mark;
         const progress = !held ? mark - 1 : RM ? sentMark(ms) - 1 : smooth(ms / DASH_MS);
         const power = !held ? .35 : match ? 1 : mark === 2 ? .4 + .5 * progress : .15;
-        return { progress, power, color: match ? RATI.flareLight : RATI.mint };
+        return { width: 8 + 16 * progress, power, color: match ? RATI.flareLight : RATI.mint };
       }
       // Sample once so the destination and the phrase change on the same frame.
       let keyLight;
-      function crescent(radius, stretch) {
-        // The dot’s ends taper into the curve of the target as it opens.
-        const h = 4.5, span = Math.min(34, radius * .74);
-        const x = h + (span - h) * stretch;
-        const rise = radius - Math.sqrt(Math.max(0, radius * radius - x * x));
-        const tip = rise * stretch, round = h * .552 * (1 - stretch);
-        const shoulder = x * (.552 + .05 * stretch), inner = x * (.552 - .08 * stretch);
-        g.beginPath();
-        g.moveTo(-x, tip);
-        g.bezierCurveTo(-x, tip - round, -shoulder, -h, 0, -h);
-        g.bezierCurveTo(shoulder, -h, x, tip - round, x, tip);
-        g.bezierCurveTo(x - stretch * x * .26, tip + round, inner, h, 0, h);
-        g.bezierCurveTo(-inner, h, -x + stretch * x * .26, tip + round, -x, tip);
-        g.closePath();
-      }
       function drawKeyCue(n, mark, rc, rs) {
-        const { progress, power, color } = keyLight;
+        const { width, power, color } = keyLight;
+        // Use the inward rim even when most of the star lies outside a narrow screen.
         const dx = n.x - camX, dy = n.y - camY;
-        const radius = Math.max(18, n.o * (1 + n.pulse * .18) * S);
-        const rim = S - radius / Math.max(1, far(dx, dy));
-        const vx = dx * rc - dy * rs, vy = dx * rs + dy * rc;
-        const x = W / 2 + shX + vx * rim, y = H * .52 + shY + vy * rim;
-        const angle = Math.atan2(vy, vx) - HPI;
-        const span = Math.min(34, radius * .74);
-        const rise = radius - Math.sqrt(radius * radius - span * span);
-        const padX = 8 + Math.abs(Math.cos(angle)) * span + Math.abs(Math.sin(angle)) * rise;
-        const padY = 8 + Math.abs(Math.sin(angle)) * span + Math.abs(Math.cos(angle)) * rise;
-        const enter = keyPress || RM ? 1 : .62 + .38 * eOut(seg(scrT, w.p.keyAt, .16));
+        const rim = S * (1 - n.o * (1 + n.pulse * .18) / Math.max(1, far(dx, dy)));
+        const x = W / 2 + shX + (dx * rc - dy * rs) * rim;
+        const y = H * .52 + shY + (dx * rs + dy * rc) * rim;
         g.save();
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
-        g.translate(Math.max(padX, Math.min(W - padX, x)), Math.max(44 + padY, Math.min(H - padY, y)));
-        g.rotate(angle);
-        g.lineJoin = "round";
-        g.shadowBlur = (5 + 10 * power) * dpr;
+        g.translate(Math.max(18, Math.min(W - 18, x)), Math.max(54, Math.min(H - 12, y)));
         g.shadowColor = color;
-        if (mark === 2 && progress < 1 && keyPress) {
-          crescent(radius, 1);
-          g.fillStyle = ratiA(RATI.void, .83);
-          g.fill();
-          g.strokeStyle = ratiA(color, .72);
-          g.lineWidth = 1;
-          g.stroke();
-        }
-        crescent(radius, progress * enter);
-        g.lineWidth = 2;
-        g.strokeStyle = ratiA(RATI.void, .65);
-        g.stroke();
-        g.fillStyle = color;
-        g.fill();
+        g.shadowBlur = (5 + 10 * power) * dpr;
+        const guide = mark === 2 ? 24 : 8;
+        panel(-guide / 2 - 2, -6, guide + 4, 12, 6, RATI.void, color);
+        panel(-width / 2, -4, width, 8, 4, color);
         g.restore();
       }
       const streakColors = [RATI.mint, "#7be3ff", "#dfafff", RATI.flareLight, "#fff3cd"];
