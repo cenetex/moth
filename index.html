@@ -3419,10 +3419,12 @@
       const SEATS = 8;
       const KINDS = [
         ["plain", "#00dcff"],
-        ["drift", "#ffb43c"],
+        // Drift is orange, apart from the gold of a lit star. Fade is a light lilac, apart from
+        // pulsar blue, so the two stay distinct with red-green colour blindness.
+        ["drift", "#ff9a3c"],
         ["twin", "#ff8ce0"],
         ["pulsar", "#4f7dff"],
-        ["fade", "#a866ff"],
+        ["fade", "#c08cff"],
         ["sign", "#f4f0ff"],
         ["revive", mothCol(0)],
       ];
