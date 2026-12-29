@@ -197,6 +197,90 @@ vm.runInContext(`
 `, campaignContext());
 storage.clear();
 vm.runInContext(`
+  press();
+  for (let i = 0; i < 100 && !w.p.node; i++) step();
+  const s = signals[0], send = (mark, id) => {
+    keyDown(id, 0);
+    keyUp(id, mark === 2 ? 260 : 65);
+  };
+  const marks = [2,2,2,2,2,2,1,1,1,1];
+  for (const [i, mark] of marks.entries()) {
+    assert.equal(inputMark(), mark, "preview follows the typing cursor across letters");
+    send(mark, i % 2 ? "Space" : 7);
+  }
+  assert.equal(keyQueue.length, 9);
+  assert.equal(inputMark(), 0);
+  send(1, 7);
+  assert.equal(keyQueue.length, 9, "extra taps stay out of the next level");
+  assert.equal(w.p.keyStreak, 1);
+  assert.equal(s.marks, "", "typing ahead earns no marks until landing");
+  assert(w.p.buf <= 0, "queued taps do not trigger a free leap");
+  for (let i = 0; i < 900 && !w.gate; i++) step();
+  assert(w.gate && s.index === 4, "a buffered MOTH opens the wormhole");
+  assert.equal(w.p.hops, 16);
+  assert.equal(w.p.keyStreak, 10);
+  assert.equal(w.p.wordStreak, 1);
+  assert(!keyQueue.length && !keyPress);
+`, campaignContext());
+storage.clear();
+vm.runInContext(`
+  press();
+  const catchUp = () => {
+    for (let i = 0; i < 150 && !w.p.node; i++) step();
+    assert(w.p.node);
+  };
+  catchUp();
+  keyDown(3, 0);
+  keyUp(3, 300);
+  keyDown("Enter", 320);
+  catchUp();
+  assert(keyPress && w.p.keyStreak === 1, "a hold survives landing");
+  keyUp("Enter", 660);
+  assert.equal(w.p.keyStreak, 2);
+  for (const duration of [300,60,300]) {
+    keyDown(1, 0);
+    keyUp(1, duration);
+  }
+  for (let i = 0; i < 300 && w.p.keyFlight; i++) step();
+  const s = signals[0];
+  assert.equal(s.index, 1);
+  assert.equal(s.marks.length, 2, "queued error on O keeps the completed M");
+  assert.equal(morseCalls.at(-1).row, s.rows[1]);
+  assert.equal(morseCalls.at(-1).marks.length, 3);
+  assert(!keyQueue.length && !w.p.keyStreak && w.p.canLift, "drop later inputs and keep recovery on a miss");
+`, campaignContext());
+storage.clear();
+vm.runInContext(`
+  press();
+  for (let i = 0; i < 100 && !w.p.node; i++) step();
+  for (let i = 0; i < 3; i++) {
+    keyDown(2, 0);
+    keyUp(2, 270);
+  }
+  keyDown("Space", 0);
+  w.p.boostTo.gone = true;
+  step();
+  assert(!w.p.keyFlight && !keyPress && !keyQueue.length, "a lost target cancels pending Morse");
+  keyUp("Space", 300);
+  assert.equal(w.p.keyStreak, 0);
+`, campaignContext());
+storage.clear();
+vm.runInContext(`
+  press();
+  for (let i = 0; i < 100 && !w.p.node; i++) step();
+  for (let i = 0; i < 2; i++) {
+    keyDown("Space", 0);
+    keyUp("Space", 280);
+  }
+  assert.equal(keyQueue.length, 1);
+  die("lost during a queued dash");
+  assert(!keyQueue.length && !inputMark());
+  w.p.deadT = 1;
+  keyDown("Space", 0);
+  assert(soloCampaign && !keyPress && !w.p.keyFlight, "restart still works after a midflight death");
+`, campaignContext());
+storage.clear();
+vm.runInContext(`
   const tones = [], replies = [];
   ac = {
     currentTime: 5, state: "running",

@@ -1044,7 +1044,7 @@
         if (changed) reset(worlds ? campaignIndex() : -1);
       }
       function leaveSky() {
-        releaseKey();
+        clearKeys();
         soloCampaign = inPublicWorld = false;
         campaignStage = -1;
         daily = results.worlds = true;
@@ -2527,7 +2527,7 @@
 
       function reset(preview = -1) {
         redraw = true;
-        releaseKey();
+        clearKeys();
         if (!ghosting) buildGhosts();
         if (soloFlight()) beginQuest();
         w.startStep = -1;
@@ -2741,13 +2741,36 @@
         beep(620, 0.13, "triangle", 0.08);
       }
       const DASH_MS = 240;
+      const keyQueue = [];
       let keyPress = null;
+      function clearKeys() {
+        keyQueue.length = 0;
+        releaseKey();
+      }
       function nextMark() {
         const m = w.p;
         if (!soloCampaign || w.gate || tunnel || m.state !== "play" || !m.node ||
             m.node !== m.keyStar || m.charged || m.signReady) return 0;
         const s = signals[w.stage], row = s.rows[s.index];
         return row?.needs[row.lit.indexOf("")] || 0;
+      }
+      // The current flight owns one mark, even between the two hits of a dash.
+      function queuedPosition() {
+        const s = signals[w.stage];
+        let skip = keyQueue.length + 1;
+        for (let j = s.index; j < s.rows.length; j++) {
+          const row = s.rows[j];
+          if (j !== s.index && skip >= row.needs.length) {
+            skip -= row.needs.length;
+            continue;
+          }
+          for (let i = 0; i < row.needs.length; i++)
+            if (!row.lit[i] && skip-- === 0) return { letter: j, slot: i, mark: row.needs[i] };
+        }
+        return { letter: s.rows.length, slot: 0, mark: 0 };
+      }
+      function inputMark() {
+        return w.p.keyFlight ? queuedPosition().mark : nextMark();
       }
       function keyTarget(kind) {
         const m = w.p, radial = far(m.x, m.y);
@@ -2770,9 +2793,12 @@
       }
       function keyDown(id, at) {
         if (keyPress) return;
-        const mark = nextMark();
-        if (!mark) return press();
-        keyPress = { id, at, mark, node: w.p.node };
+        const mark = inputMark();
+        if (!mark) {
+          if (!w.p.keyFlight) press();
+          return;
+        }
+        keyPress = { id, at, mark };
         if (!ac || ghosting) return;
         try {
           const { tone, gain } = morseVoice(KEY_HZ), start = ac.currentTime;
@@ -2797,16 +2823,20 @@
       function keyUp(id, at) {
         if (!keyPress || keyPress.id !== id) return;
         const held = releaseKey();
-        if (w.p.node !== held.node || nextMark() !== held.mark) return;
+        if (inputMark() !== held.mark) return;
         const sent = sentMark(at - held.at);
-        if (sent !== held.mark) {
+        if (w.p.keyFlight) keyQueue.push(sent);
+        else playMark(sent);
+      }
+      function playMark(sent) {
+        if (sent !== nextMark()) {
           resetLetter(signals[w.stage]);
           callLetter(.12);
           return press();
         }
         const target = keyTarget();
         if (!target) return press();
-        // A dash may launch twice. Only the player's release advances the streak.
+        // Each played mark advances the streak once, even for a two-hit dash.
         const m = w.p;
         m.keyStreak = (m.keyStreak || 0) + 1;
         if (m.keyStreak % 2 && !RM) {
@@ -2816,6 +2846,7 @@
         launch(target, false, true);
       }
       function breakRhythm() {
+        clearKeys();
         w.p.cleanWord = false;
         w.p.keyStreak = w.p.wordStreak = w.p.wordEnd = 0;
         w.p.keyBurst = null;
@@ -3060,6 +3091,10 @@
             signals[w.stage].pairs.has(starKind(n)) && !w.p.charged) {
           const second = keyTarget(starKind(n));
           if (second) launch(second, false, true);
+        }
+        if (before !== null && !w.p.keyFlight) {
+          if (!nextMark() || signals[w.stage].marks === before) clearKeys();
+          else if (keyQueue.length) playMark(keyQueue.shift());
         }
         if (!soloCampaign && w.stage >= 0 && w.p.active) {
           const earned = w.p.pot.score - was;
@@ -3317,7 +3352,10 @@
           cocoon(w.moths.indexOf(m), !m.active);
           return;
         }
-        if (soloCampaign) releaseKey();
+        if (soloCampaign) {
+          clearKeys();
+          w.p.keyFlight = false;
+        }
         w.p.state = "dead";
         w.p.deadT = 0;
         if (!WORLD || w.p === mine()) {
@@ -3445,7 +3483,7 @@
       addEventListener("pointerup", wake);
       addEventListener("keydown", wake);
       addEventListener("visibilitychange", () => {
-        releaseKey();
+        clearKeys();
         music();
       });
       addEventListener("keydown", (e) => {
@@ -3473,8 +3511,8 @@
       addEventListener("pointerup", e => keyUp(e.pointerId, e.timeStamp));
       addEventListener("keyup", e => keyUp(e.code, e.timeStamp));
       addEventListener("pointercancel", e => { if (keyPress?.id === e.pointerId) releaseKey(); });
-      addEventListener("blur", releaseKey);
-      addEventListener("pagehide", releaseKey);
+      addEventListener("blur", clearKeys);
+      addEventListener("pagehide", clearKeys);
       addEventListener("keydown", (e) => {
         if (e.repeat) return;
         if (tunnel && e.code !== "Space" && e.code !== "Enter") return;
@@ -4083,7 +4121,7 @@
         }
         return { ends, start, letter, count };
       }
-      function drawTelegraph(row, mid, y, width, u, live, pairs, compact = false, path = null) {
+      function drawTelegraph(row, mid, y, width, u, live, pairs, compact = false, path = null, cursor = null) {
         const current = row.lit.indexOf(""), call = live ? calledMark(row) : -1;
         const narrow = current < 0 ? width / 4 : width * .155;
         let x = mid - width / 2, start = 0;
@@ -4094,7 +4132,7 @@
             const part = { needs: row.needs.slice(start, end), lit: row.lit.slice(start, end),
               slots: row.slots.slice(start, end) };
             const gap = Math.min(17 * u, (span - 4 * u) / questSpan(part));
-            drawQuestStars(part, x + span / 2, y, gap, -1, live, pairs, call - start);
+            drawQuestStars(part, x + span / 2, y, gap, -1, live, pairs, call - start, cursor == null ? null : cursor - start);
           } else {
             const marks = row.marks.slice(start, end);
             const length = marks.reduce((a, n) => a + n + 1, -1);
@@ -4105,7 +4143,10 @@
             for (let i = start; i < end; i++) {
               const w = unit * row.marks[i];
               if (path) path.roundRect(dx, top, w, unit, unit / 2);
-              else panel(dx, top, w, unit, unit / 2, i === call ? RATI.flareLight : questColors[row.lit[i]] || color);
+              else {
+                const preview = i === cursor ? keyLight?.color : cursor != null && i < cursor ? RATI.mint : null;
+                panel(dx, top, w, unit, unit / 2, i === call ? RATI.flareLight : questColors[row.lit[i]] || preview || color);
+              }
               dx += w + unit;
             }
           }
@@ -4138,6 +4179,7 @@
         const { ends, start, letter, count: visible } = visibleLines(stage, width, u, onTrail);
         const { words, question } = active;
         const count = onTrail && cleared(stage) ? active.rows.length : active.index;
+        const typing = !onTrail && w.p.keyFlight ? queuedPosition() : null;
         function decoded(i) {
           if (i < 0) return 1;
           if (i >= count) return 0;
@@ -4161,6 +4203,8 @@
             const earned = onTrail && cleared(stage) ? wordRank(active.best, j, words[i].length) : null;
             for (let n = 0; n < words[i].length; n++, j++) {
               const row = active.rows[j], live = j === count;
+              const cursor = typing && j >= count && j <= typing.letter
+                ? (j === typing.letter ? typing.slot : row.needs.length) : null;
               const done = decoded(j);
               const focus = onTrail ? 0 : entered - done;
               const advance = cell + room * focus;
@@ -4172,17 +4216,17 @@
               if (focus > 0) {
                 const gap = Math.min(23 * u, (cell + room - 6 * u) / questSpan(row));
                 g.globalAlpha = smooth(focus / 0.3);
-                if (row.ends.length > 1) drawTelegraph(row, mid, baseline, advance, u, live, active.pairs);
-                else drawQuestStars(row, mid, baseline, gap * focus, -1, live, active.pairs, live ? calledMark(row) : -1);
+                if (row.ends.length > 1) drawTelegraph(row, mid, baseline, advance, u, live, active.pairs, false, null, cursor);
+                else drawQuestStars(row, mid, baseline, gap * focus, -1, live, active.pairs, live ? calledMark(row) : -1, cursor);
               }
-              if (j > count && typeof Path2D !== "undefined" && Path2D.prototype.roundRect) {
+              if (j > count && cursor == null && typeof Path2D !== "undefined" && Path2D.prototype.roundRect) {
                 g.translate(mid, baseline);
                 g.globalAlpha = 1;
                 g.fillStyle = current && row.ends.length === 1 ? RATI.ink : "#bfcee5";
                 g.fill(codeShape(row, cell, u));
               } else if (j >= count && focus < 0.28 && row.ends.length > 1) {
                 g.globalAlpha = 1 - smooth(focus / .28);
-                drawTelegraph(row, mid, baseline, cell, u, live, active.pairs, true);
+                drawTelegraph(row, mid, baseline, cell, u, live, active.pairs, true, null, cursor);
               } else if (j >= count && focus < 0.28) {
                 const unit = Math.min(3.4 * u, cell / (row.units + 3.5));
                 let dx = mid - unit * row.units / 2;
@@ -4191,13 +4235,13 @@
                   const length = row.marks[k] * unit;
                   const height = Math.min(length, Math.max(2.4 * u, unit));
                   const color = live ? (questColors[row.lit[k]] || RATI.mint) : (current ? RATI.ink : "#bfcee5");
-                  if (live && keyLight && k === row.lit.indexOf("")) {
+                  if (keyLight && (cursor == null ? live && k === row.lit.indexOf("") : k === cursor)) {
                     g.save();
                     g.shadowColor = keyLight.color;
                     g.shadowBlur = 10 * u * keyLight.power;
                     panel(dx, baseline - height / 2, length, height, height / 2, keyLight.color);
                     g.restore();
-                  } else panel(dx, baseline - height / 2, length, height, height / 2, color);
+                  } else panel(dx, baseline - height / 2, length, height, height / 2, cursor != null && k < cursor && !row.lit[k] ? RATI.mint : color);
                   dx += length + unit;
                 }
               }
@@ -5701,7 +5745,7 @@ void main(){
         }
         w.gate = { age: 0, pull: 0, bounced: false, passage: passageFor(w.stage) };
         danger = w.push = 0;
-        releaseKey();
+        clearKeys();
         w.p.keyStar = null;
         w.p.keyFlight = false;
         w.p.boostTo = w.sign = null;
@@ -6061,10 +6105,9 @@ void main(){
         }
         g.globalAlpha = 1;
         let gather = 0;
-        const mark = nextMark();
-        const destination = mark ? keyTarget() : w.p.keyFlight ? w.p.boostTo : null;
-        const held = keyPress && keyPress.node === w.p.node;
-        keyLight = destination && (mark ? keyFeedback(mark, held ? performance.now() - keyPress.at : null)
+        const mark = inputMark();
+        const destination = w.p.keyFlight ? w.p.boostTo : mark ? keyTarget() : null;
+        keyLight = destination && (mark ? keyFeedback(mark, keyPress ? performance.now() - keyPress.at : null)
           : { color: RATI.flareLight, power: 1 });
         const signal = soloCampaign && signals[w.stage];
         const wanted = signal ? [signal.rows[signal.index]?.streakKind] :
@@ -7048,7 +7091,7 @@ void main(){
         g.stroke();
         g.restore();
       }
-      function drawQuestStars(row, cx, y, gap, age = -1, live = false, pairs, call = -1) {
+      function drawQuestStars(row, cx, y, gap, age = -1, live = false, pairs, call = -1, cursor = null) {
         const span = questSpan(row);
         const pending = live && pairs?.size ? [...pairs] : null;
         const current = live && pairs ? row.lit.indexOf("") : -1;
@@ -7061,7 +7104,8 @@ void main(){
           const need = row.needs[i];
           const lit = !!row.lit[i];
           const color = questColors[row.lit[i] || (i === active ? streakKind : kind)] || RATI.ink;
-          const light = i === call ? { color: RATI.flareLight, power: 1 } : i === current ? keyLight : null;
+          const light = i === call ? { color: RATI.flareLight, power: 1 } : i === (cursor ?? current) ? keyLight
+            : !lit && cursor != null && i < cursor ? { color: RATI.mint, power: .3 } : null;
           const filled = lit ? need : (i === active ? Math.min(need, streak) : 0);
           const startX = x + gap * 0.5, step = gap * QUEST_STEP;
           for (let j = 0; j < need - 1; j++) {
@@ -7762,7 +7806,7 @@ void main(){
             }
           }
         }
-        if (keyPress && keyPress.node !== w.p.node) releaseKey();
+        if (keyPress && !w.p.keyFlight && !nextMark()) clearKeys();
         music();
         if (paint) {
           if (w.gate) drawTunnel();
