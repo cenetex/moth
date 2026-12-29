@@ -197,11 +197,17 @@ vm.runInContext(`
 `, campaignContext());
 storage.clear();
 vm.runInContext(`
-  const tones = [];
+  const tones = [], replies = [];
   ac = {
     currentTime: 5, state: "running",
     createOscillator() {
-      return { frequency: {}, connect() {}, start(t) { this.at = t; if (this.frequency.value === 690) tones.push(this); }, stop(t) { this.end = t; } };
+      return { frequency: {}, connect() {}, stop(t) { this.end = t; },
+        start(t) {
+          this.at = t;
+          if (this.frequency.value === 520) tones.push(this);
+          if (this.frequency.value === 390) replies.push(this);
+        }
+      };
     },
     createGain() {
       return { connect() {}, gain: { setValueAtTime() {}, linearRampToValueAtTime() {},
@@ -243,9 +249,17 @@ vm.runInContext(`
   assert.equal(first.marks.map(m => m.i).join(), "1", "resume with only the unanswered dash");
   ac.currentTime = first.marks[0].at + .01;
   for (let i = 0; i < 100 && !w.p.node; i++) step();
-  keyDown(1, 0);
+  assert.equal(replies.length, 0, "launching and browsing have no key tone");
+  keyDown("Space", 0);
   assert(keyPress && calledMark(first.row) === 1);
-  keyUp(1, 80);
+  assert.equal(replies[0].at, ac.currentTime, "the answer sounds at key down");
+  keyDown("Space", 15);
+  keyUp("Enter", 40);
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].end, undefined, "another key cannot silence the held note");
+  ac.currentTime += .08;
+  keyUp("Space", 80);
+  assert.equal(ms(replies[0].end - replies[0].at), 88, "a wrong dot sounds for its hold plus the release");
   const retry = morseCalls.at(-1);
   assert.equal(tone.end, first.marks[0].end, "tapping preserves the whole sound");
   assert.equal(retry.row, first.row);
@@ -264,6 +278,27 @@ vm.runInContext(`
   ac.currentTime = retry.until + .01;
   assert.equal(calledMark(retry.row), -1);
   assert.equal(morseCalls.length, 0);
+  press();
+  const catchStar = () => {
+    for (let i = 0; i < 100 && !w.p.node; i++) step();
+    assert.equal(nextMark(), 2);
+  };
+  catchStar();
+  keyDown("Enter", 100);
+  ac.currentTime += .32;
+  assert.equal(replies[1].end, undefined, "the tone sustains past the dash threshold");
+  keyUp("Enter", 420);
+  assert.equal(ms(replies[1].end - replies[1].at), 328);
+  assert.equal(replies.length, 2, "no extra tone on a correct release");
+  catchStar();
+  keyDown("Space", 700);
+  ac.currentTime += .12;
+  leaveSky();
+  assert.equal(ms(replies[2].end - replies[2].at), 128, "leaving releases a held key");
+  assert(!keyPress);
+  selectBoard(false);
+  keyDown("Space", 1000);
+  assert.equal(replies.length, 3, "Classic never sounds the Morse key");
 `, campaignContext());
 storage.clear();
 vm.runInContext(`
