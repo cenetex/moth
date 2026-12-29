@@ -250,7 +250,9 @@ vm.runInContext(`
   assert.equal(tone.end, first.marks[0].end, "tapping preserves the whole sound");
   assert.equal(retry.row, first.row);
   assert.equal(retry.marks.map(m => m.i).join(), "0,1", "repeat both dashes after a wrong dot");
-  assert.equal(signals[0].marks, "1", "retain the first earned dash");
+  assert.equal(signals[0].marks, "", "a wrong second mark restarts M");
+  assert.deepEqual(retry.row.lit, ["",""]);
+  assert.equal(store(signals[0].key), "");
   assert.equal(ms(tones.at(-1).at - tone.end), 300, "separate calls by three units");
   assert.equal(calledMark(first.row), 1, "the first call still lights up");
   for (const m of retry.marks) {
@@ -265,7 +267,10 @@ vm.runInContext(`
 `, campaignContext());
 storage.clear();
 vm.runInContext(`
-  store(signals[0].key, "111111");
+  const s = signals[0];
+  store(s.key, "11111122");
+  store(s.key + ".row", "11111122/2200");
+  store(s.key + ".best", "3214");
   selectStage(0);
   press();
   for (let i = 0; i < 100 && !w.p.node; i++) step();
@@ -274,6 +279,29 @@ vm.runInContext(`
   keyUp(1, 350);
   assert.equal(morseCalls.length, 2, "wrong dash repeats H");
   assert.deepEqual(morseCalls[1].marks.map(m => m.i), [0,1,2,3]);
+  assert.equal(s.marks, "111111", "a miss on H keeps MOT");
+  assert.equal(store(s.key), s.marks);
+  assert(!store(s.key + ".row"));
+  beginSignal(s);
+  assert.equal(s.index, 3);
+  assert(s.rows[3].lit.every(mark => !mark), "the previous dots stay cleared after reload");
+  assert.equal(s.best.join(""), "3214", "a reset keeps personal bests");
+`, campaignContext());
+storage.clear();
+vm.runInContext(`
+  setLang("zh");
+  const s = signals[0], row = s.rows[0];
+  store(s.key, "1".repeat(row.ends[0]));
+  selectStage(0);
+  press();
+  for (let i = 0; i < 100 && !w.p.node; i++) step();
+  assert.equal(nextMark(), 1);
+  s.pairs.add("drift");
+  keyDown(1, 0);
+  keyUp(1, 350);
+  assert.equal(s.marks, "", "a Chinese retry starts at the first digit of the character");
+  assert(!s.pairs.size && row.lit.every(mark => !mark));
+  assert.equal(morseCalls.at(-1).marks.length, row.needs.length);
 `, campaignContext());
 storage.clear();
 vm.runInContext(`
@@ -334,9 +362,11 @@ vm.runInContext(`
   keyUp(7, 260);
   for (let i = 0; i < 100 && !w.p.node; i++) step();
   assert.equal(w.p.keyStreak, 1);
+  assert.equal(signals[0].marks.length, 1);
   keyDown(7, 500);
   keyUp(7, 520);
   assert.equal(w.p.keyStreak, 0, "a wrong mark breaks the streak");
+  assert.equal(signals[0].marks.length, 0);
   assert(!w.p.node && !w.p.keyFlight && !w.p.boostTo && w.p.canLift, "the wrong rhythm keeps the normal leap and recovery");
   leaveSky();
   selectBoard(false);
