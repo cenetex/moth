@@ -1883,19 +1883,23 @@
         // Spread partial lanes over successive rings as the horizon grows.
         const target = (beats ? 10 : 6) + (w.hz - START_HZ) / 52 + w.laneCarry,
           lanes = Math.floor(target),
-          off = beats ? -HPI : rr(0, TAU),
+          off = beats ? -HPI + (w.shell * .381966 % 1) * TAU / lanes : rr(0, TAU),
           z = zoneOf(climb(4)),
           d = Math.min(climb(4), 40) / 40,
           kinds = ["fade", "drift", "twin", "pulsar"];
         w.laneCarry = target - lanes;
         w.front += openingGap ?? beat?.gap ?? 110;
-        const sway = openingGap ? 8 : 38;
+        const sway = openingGap ? 8 : 38,
+          spread = openingGap ? (w.front < 200 ? 68 : 130) : Math.min(200, beat?.gap ?? 0);
         // Reserve the path from the hole to the starting perch.
         for (let k = openingGap ? 1 : 0; k < lanes; k++) {
           const th = beats
               ? off + (k * TAU) / lanes + rr(-sway, sway) / w.front
               : off + ((k + rr(-0.3, 0.3)) * TAU) / lanes,
-            R = w.front + (beats ? rr(-10, 10) : rr(-35, 35)),
+            // Wind each Morse beat into three arms. Keep the first leap in reach.
+            perch = openingGap && (k === 1 || k === lanes - 1),
+            stagger = perch ? 0 : (.5 - ((3 * k / lanes + .5) % 1)) * spread,
+            R = w.front + (beats ? stagger + rr(-10, 10) : rr(-35, 35)),
             x = dcos(th) * R,
             y = dsin(th) * R,
             r = 46 - 18 * d + rr(-3, 3) + (beat?.rest ? 8 : 0),
@@ -1980,12 +1984,25 @@
         jostle(40, 7);
       }
       
-      // A sideways step in the direction of the disc turns through a larger angle
-      // near the rim. Normalize it so the radius still decreases by exactly q.
       const bodyShift = { x: 0, y: 0 }, signShift = { x: 0, y: 0 };
-      function spiral(x, y, q, side, out) {
-        const d = far(x, y) || 1,
-          turn = side / d,
+      const worldsSky = () => !WORLD && w.stage >= 0;
+      const swirl = d => Math.min(2.25, 400 / (d + 90));
+      function skyTurn(pull, dt, t) {
+        if (!worldsSky()) return pull * .24;
+        const turn = Math.min(pull, 60 * dt) * 1.75;
+        return w.arrival == null ? turn : turn * smooth((t - .4) / .45);
+      }
+      function spiral(x, y, q, side, out, star) {
+        const d = far(x, y) || 1;
+        if (worldsSky() && !w.gate) {
+          side *= swirl(d);
+          // Separate neighbours on the way in, keeping twin anchors together.
+          if (star && q > 0 && d < 520) {
+            const id = star.pair >= 0 ? star.pair : star.i;
+            q += Math.min(q, side * .5) * (.5 - id * .618034 % 1) * .42 * clamp01((520 - d) / 200);
+          }
+        }
+        const turn = side / d,
           scale = (d - q) / far(d, side);
         out.x = (x - y * turn) * scale - x;
         out.y = (y + x * turn) * scale - y;
@@ -2040,7 +2057,7 @@
         }
         w.front -= q;
         for (const n of w.nodes) {
-          const delta = whole && n.con === c ? shift : spiral(n.bx, n.by, q, side, bodyShift);
+          const delta = whole && n.con === c ? shift : spiral(n.bx, n.by, q, side, bodyShift, n);
           shiftStar(n, delta.x, delta.y);
         }
         for (const h of w.holes) carry(h, q, side);
@@ -2164,7 +2181,7 @@
         for (let j = 0; j < count; j++) {
           const a = aimStars[j], n = a.star;
           if (a.gone) continue;
-          const shift = whole && n.con === w.sign ? figure : spiral(a.bx, a.by, q, side, offset);
+          const shift = whole && n.con === w.sign ? figure : spiral(a.bx, a.by, q, side, offset, n);
           shiftStar(a, shift.x, shift.y);
           const d = far(a.x, a.y);
           moveStar(a, n, t);
@@ -2226,7 +2243,7 @@
           if (elapsed > FLY) break;
           const pull = fallRate * dt,
             kick = Math.min(push, 300 * dt),
-            q = skyDrop(probe, holding, pull, dt, probe.hz) - kick, side = pull * 0.24;
+            q = skyDrop(probe, holding, pull, dt, probe.hz) - kick, side = skyTurn(pull, dt, w.runT + elapsed);
           push -= kick;
           if (!w.gate) carry(probe, q, side);
           for (let j = 0; j < holes; j++) {
@@ -4444,7 +4461,7 @@
             w.push -= k;
             q -= k;
           }
-          fall(q, pull * 0.24);
+          fall(q, skyTurn(pull, dt, w.runT));
           while (w.front < highest() + 800) addShell();
         }
         let spent;
@@ -5640,15 +5657,26 @@ void main(){
       function drawStarWake(n, color) {
         const d = Math.hypot(n.x, n.y), gap = d - w.hz;
         if (gap <= 0) return;
-        const drain = !!w.gate;
-        const strength = drain ? w.gate.pull * (1 - smooth(gap / 320))
-          : smooth(gap / 60) * (1 - smooth((w.arrival || 0) / .36));
+        let strength, length, pitch;
+        if (w.gate) {
+          strength = w.gate.pull * (1 - smooth(gap / 320));
+          length = 10 + 36 * strength;
+          pitch = spiralPitch(n);
+        } else if (tunnel || w.arrival != null) {
+          strength = smooth(gap / 60) * (1 - smooth((w.arrival || 0) / .36));
+          length = -Math.min(gap, 125 * strength);
+          pitch = .33;
+        } else {
+          if (w.p.state !== "play" || n.seen || n.con || n.type !== "plain") return;
+          const rate = fallSpeed();
+          strength = .6 * (1 - smooth((gap - 80) / 170));
+          length = 6 + 10 * strength;
+          pitch = skyTurn(rate, 1, w.runT) * swirl(d) / rate;
+        }
         if (strength < .02) return;
-        const length = drain ? 10 + 36 * strength : -Math.min(gap, 125 * strength);
-        const pitch = drain ? spiralPitch(n) : .33;
-        const angle = drain ? -pitch * Math.log1p(length / d) : 0;
+        const angle = length > 0 ? -pitch * Math.log1p(length / d) : 0;
         const endX = (d + length) * Math.cos(angle) - d;
-        const endY = drain ? (d + length) * Math.sin(angle) : -pitch * length;
+        const endY = length > 0 ? (d + length) * Math.sin(angle) : -pitch * length;
         g.save();
         g.translate(n.x, n.y);
         g.rotate(Math.atan2(n.y, n.x));
@@ -5659,7 +5687,7 @@ void main(){
         g.strokeStyle = light;
         g.beginPath();
         g.moveTo(0, 0);
-        g.quadraticCurveTo(length * .55, -pitch * length * (drain ? .55 : .22), endX, endY);
+        g.quadraticCurveTo(length * .55, -pitch * length * (length > 0 ? .55 : .22), endX, endY);
         g.globalAlpha = strength * .11;
         g.lineWidth = 7;
         g.stroke();
@@ -5911,7 +5939,8 @@ void main(){
             continue;
           }
           const kind = starKind(n), color = !WORLD && !n.seen ? questColors[kind] : null;
-          if (!RM && soloCampaign && (w.gate || tunnel || w.arrival != null)) drawStarWake(n, color || "#ffb550");
+          if (!RM && soloCampaign && (w.gate || tunnel || w.arrival != null || n.d < w.hz + 250))
+            drawStarWake(n, color || "#ffb550");
           g.strokeStyle = color ? color + "24" : "rgba(90,225,255,.12)";
           g.lineWidth = 1;
           if (!w.gate && !tunnel && w.arrival == null && n.type === "drift") {
