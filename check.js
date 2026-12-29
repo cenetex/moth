@@ -298,7 +298,7 @@ function spacing() {
     advance();
     const live = coords();
   `);
-  assert(run("left.y < 340 && right.x - left.x > 95"), "converging neighbours keep a clear gap");
+  assert(run("(left.d + right.d) / 2 < 340 && far(right.x - left.x, right.y - left.y) > 95"), "converging neighbours keep a clear gap");
   assert(run("left.bx === left.x && right.bx === right.x"), "a nudge carries both anchors");
   run("w = saved; ghosting = true; advance()");
   assert(run("coords() === live"), "copied and replayed star positions match");
@@ -318,7 +318,7 @@ function spacing() {
   `);
   assert(run("w.nodes.includes(intruder) && Math.abs(intruder.y - c.pts[0].y) > intruder.r + 30"),
     "a drifting star moves off the connecting line and survives");
-  assert(run("c.pts[1].x - c.pts[0].x === 200 && c.pts[0].y === c.pts[1].y"), "the figure stays rigid");
+  assert(run("Math.abs(c.pts[1].x - c.pts[0].x - 200) < 1e-10 && c.pts[0].y === c.pts[1].y"), "the figure stays rigid");
   assert(run("twins[0].bx === twins[1].bx && twins[0].by === twins[1].by"), "twins share their centre");
   assert(run("twins.every(t => far(t.x - other.x, t.y - other.y) > t.r + other.r)"), "the pulsar clears both twins");
   run(`
@@ -395,8 +395,10 @@ function mothlight() {
   assert(run("chain(100) === aimPath() && follows()"), "a short leap beats the same chain reaction");
   run(`
     DAY = "2026-12-03"; reset();
-    for (let i = 0; i < 72; i++) step();
+    for (let i = 0; i < 133; i++) step();
   `);
+  assert(run("follows()"), "the last catch before a hairline miss follows its preview");
+  run("reset(); for (let i = 0; i < 134; i++) step()");
   assert(run("!aimPath() && dust.length"), "a hairline miss in the falling sky leaves only dust");
   run("act(); for (let i = 0; i < 45; i++) step()");
   assert(run("!w.p.node"), "the grazing leap misses in the live simulation");
@@ -412,18 +414,21 @@ function spiralAndDensity() {
   const ctx = game();
   const run = (src) => vm.runInContext(src, ctx);
   run(`
-    reset();
+    DAY = "2026-12-03"; selectBoard(false); reset();
     w.nodes = [w.p.node];
     w.front = 3000;
     w.p.state = "play";
-    const inner = mkNode(240, 0, 24), outer = mkNode(600, 0, 24);
-    for (let i = 0; i < 60; i++) step();
+    const inner = mkNode(170, 0, 24), peer = mkNode(0, 170, 24), outer = mkNode(600, 0, 24);
+    for (let i = 0; i < 90; i++) step();
     const drop = 3000 - w.front;
+    const arc = n => Math.atan2(n.y, n.x) + camRot;
   `);
-  assert(run("outer.y > 0 && inner.y / inner.x > outer.y / outer.x"),
-    "both spiral with the disc and the inner star turns faster");
-  assert(run("Math.abs(far(inner.x, inner.y) + drop - 240) < 1e-8 && Math.abs(far(outer.x, outer.y) + drop - 600) < 1e-8"),
-    "the spiral preserves the inward pace of both stars");
+  assert(run("w.stage < 0 && arc(outer) > 0 && arc(inner) > 1 && arc(peer) - HPI > 1"),
+    "both inner Classic stars sweep over a radian on screen in 1.5 seconds");
+  assert(run("Math.abs(outer.d + drop - 600) < 1e-8 && arc(outer) < arc(inner)"),
+    "the outer sky keeps its inward pace and turns more slowly");
+  assert(run("Math.max(inner.d, peer.d) < 130 && Math.abs(inner.d - peer.d) > 6"),
+    "stars at the same distance spiral inward at different rates");
 
   // Empty each ring so spawn clearance cannot hide the lane count.
   run(`
@@ -432,6 +437,8 @@ function spiralAndDensity() {
     const ring = () => { w.nodes = []; addShell(); return w.nodes.length; };
   `);
   assert.strictEqual(run("ring()"), 6, "the opening field keeps six lanes");
+  assert(run("Math.max(...w.nodes.map(n => n.d)) - Math.min(...w.nodes.map(n => n.d)) > 50"),
+    "Classic lanes start at staggered distances");
   run("w.hz += 26");
   assert.strictEqual(run("ring()"), 6);
   run("const mid = copyWorld(w)");

@@ -294,8 +294,23 @@ async function main() {
   // Legacy rooms keep their names, even one inside the new namespace.
   fs.writeFileSync(levels, JSON.stringify({ "sky-001": { level: 999 }, private: { level: 101 },
     "sky-002": { level: 32, seats: [{key:"obsolete", until: now + dayMs}], stats: { plain: 8 } } }));
+  await phraseChecks(await boot());
+  server.close();
+
+  // Pre-spiral records stay on disk. Their taps belong to a different sky.
+  const day = dayOf(now);
+  const archives = [
+    [path.join(dir, day + ".v119.json"), JSON.stringify({ [first]: { score: 900, lights: 42, taps: [0, 30], t: now } })],
+    [path.join(dir, "moths.v119.json"), JSON.stringify({ ["a".repeat(64)]: { name: "Lunar Moth 100", score: 900, t: now } })],
+  ];
+  for (const [file, data] of archives) fs.writeFileSync(file, data);
   const gameCode = await boot();
-  await phraseChecks(gameCode);
+  const oldScore = await fetch(api + "/score", { method: "POST",
+    body: JSON.stringify({ day, id: first, v: 119, taps: [0, 30] }) });
+  assert.equal(oldScore.status, 409);
+  assert.deepEqual(await oldScore.json(), { error: "version", sim: SIM });
+  const fresh = await fetch(api + "/board?day=" + day + "&v=" + SIM).then(r => r.json());
+  assert.deepEqual([fresh.total, fresh.moths.total, fresh.ghosts], [0, 0, []]);
   await post("short", {}, 400);
   await post(first, { v: SIM + 1 }, 409);
   const stale = await post(first, { worldSim: WORLD_SIM + 1 }, 409);
@@ -347,6 +362,7 @@ async function main() {
   const game = await boot();
   const restored = await post(first);
   assert.deepEqual(restored.moths, global);
+  for (const [file, data] of archives) assert.equal(fs.readFileSync(file, "utf8"), data);
   const lookup = await fetch(api + "/board", {
     method: "POST", body: JSON.stringify({ id: first, day: dayOf(now), v: SIM }),
   });

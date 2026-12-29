@@ -415,7 +415,7 @@
       }
       // A new simulation gets a fresh daily best as well as fresh ghosts.
       // Bump SIM whenever the rules change. Old taps no longer fit.
-      const SIM = 119;
+      const SIM = 120;
       const WORLD_SIM = 2;
       const MORSE = {
         0: "-----", 1: ".----", 2: "..---", 3: "...--", 4: "....-", 5: ".....", 6: "-....", 7: "--...", 8: "---..", 9: "----.",
@@ -802,6 +802,9 @@
           signal.pairs.add(kind);
           return;
         }
+        const offset = signal.marks.length;
+        if (!offset || signal.beats[offset - 1].boundary)
+          w.p.cleanWord = w.p.keyFlight || w.p.hops === 1;
         row.lit[group] = kind;
         signal.marks += kindRank[kind];
         if (!row.lit.includes("")) {
@@ -814,6 +817,13 @@
             store(signal.key + ".best", signal.best.join(""));
           }
           syncLetters(signal, improved);
+          if (signal.beats[offset].boundary) {
+            if (w.p.cleanWord && w.p.keyFlight) {
+              w.p.wordStreak++;
+              w.p.wordAt = w.runT;
+              w.p.wordEnd = signal.index;
+            } else w.p.wordStreak = 0;
+          }
           if (signal.index === signal.rows.length) signal.marks = "";
         }
         store(signal.key, signal.marks);
@@ -1065,8 +1075,9 @@
             leaveSky();
           } else {
             selectedStage = campaignStage = next;
+            const { wordStreak } = w.p;
             reset();
-            Object.assign(w.p, { node: null, x: 0, y: 0, state: "play", active: true });
+            Object.assign(w.p, { wordStreak, node: null, x: 0, y: 0, state: "play", active: true });
             camY = -w.hz - 72;
           }
         }
@@ -1890,16 +1901,17 @@
         w.laneCarry = target - lanes;
         w.front += openingGap ?? beat?.gap ?? 110;
         const sway = openingGap ? 8 : 38,
-          spread = openingGap ? (w.front < 200 ? 68 : 130) : Math.min(200, beat?.gap ?? 0);
+          spread = openingGap ? (w.front < 200 ? 68 : 130) : Math.min(200, beat?.gap ?? 110);
         // Reserve the path from the hole to the starting perch.
         for (let k = openingGap ? 1 : 0; k < lanes; k++) {
           const th = beats
               ? off + (k * TAU) / lanes + rr(-sway, sway) / w.front
               : off + ((k + rr(-0.3, 0.3)) * TAU) / lanes,
-            // Wind each Morse beat into three arms. Keep the first leap in reach.
+            // Wind the six Classic lanes into two arms and the denser Morse beats into three.
             perch = openingGap && (k === 1 || k === lanes - 1),
-            stagger = perch ? 0 : (.5 - ((3 * k / lanes + .5) % 1)) * spread,
-            R = w.front + (beats ? stagger + rr(-10, 10) : rr(-35, 35)),
+            arms = beats ? 3 : 2,
+            stagger = perch ? 0 : (.5 - ((arms * k / lanes + .5) % 1)) * spread,
+            R = w.front + (WORLD ? rr(-35, 35) : stagger + rr(-10, 10)),
             x = dcos(th) * R,
             y = dsin(th) * R,
             r = 46 - 18 * d + rr(-3, 3) + (beat?.rest ? 8 : 0),
@@ -1985,16 +1997,15 @@
       }
       
       const bodyShift = { x: 0, y: 0 }, signShift = { x: 0, y: 0 };
-      const worldsSky = () => !WORLD && w.stage >= 0;
       const swirl = d => Math.min(2.25, 400 / (d + 90));
       function skyTurn(pull, dt, t) {
-        if (!worldsSky()) return pull * .24;
+        if (WORLD) return pull * .24;
         const turn = Math.min(pull, 60 * dt) * 1.75;
         return w.arrival == null ? turn : turn * smooth((t - .4) / .45);
       }
       function spiral(x, y, q, side, out, star) {
         const d = far(x, y) || 1;
-        if (worldsSky() && !w.gate) {
+        if (!WORLD && !w.gate) {
           side *= swirl(d);
           // Separate neighbours on the way in, keeping twin anchors together.
           if (star && q > 0 && d < 520) {
@@ -2555,6 +2566,10 @@
           pot: { score: 0, peak: 0, bounceN: 0, free: 0, zoneTop: 0 },
           combo: 0,
           maxCombo: 0,
+          cleanWord: false,
+          wordStreak: 0,
+          wordAt: -1,
+          wordEnd: 0,
           hops: 0,
           buf: 0,
           flyTap: -99,
@@ -2707,11 +2722,17 @@
         beep(690, sent === 2 ? .24 : .08, "sine", .08);
         launch(target, false, true);
       }
+      function breakRhythm() {
+        w.p.cleanWord = false;
+        w.p.keyStreak = w.p.wordStreak = w.p.wordEnd = 0;
+        w.p.keyBurst = null;
+      }
       function launch(target = null, manual = false, keyed = false) {
         const v = speed() * 2.5;
         w.p.signReady = false;
         w.p.keyStar = null;
-        if (!keyed && soloCampaign) w.p.keyStreak = 0;
+        // The first free leap after a crossing sets up the next Morse input.
+        if (!keyed && soloCampaign && !w.gate && w.p.hops) breakRhythm();
         w.p.keyFlight = keyed;
         w.p.boostTo = target;
         if (target) {
@@ -2931,6 +2952,8 @@
               );
             beep(f, 0.28, "sine", 0.16);
             beep(f * 1.5, 0.2, "triangle", 0.04);
+            if (soloCampaign && w.p.wordAt === w.runT && w.p.wordStreak)
+              beep(f * 2, .42, "sine", .065);
           } else beep(262, 0.16, "sine", 0.1);
           if (w.p.pot.score > best) {
             newBest = true;
@@ -2938,6 +2961,7 @@
         } else beep(196, 0.1, "sine", 0.07);
         w.p.signReady = !!inOrder && perfect && !c.done;
         w.p.keyStar = soloCampaign && perfect && fresh && (!c || c.done) ? n : null;
+        if (before !== null && !w.p.keyStar) breakRhythm();
         w.p.keyFlight = false;
         if (before !== null && w.p.keyStar && signals[w.stage].marks === before &&
             signals[w.stage].pairs.has(starKind(n)) && !w.p.charged) {
@@ -3126,6 +3150,7 @@
       }
       // A black hole throws the moth back, along (ux, uy) from its centre.
       function rebound(ux, uy, v) {
+        if (w.p.keyFlight) breakRhythm();
         w.p.keyFlight = false;
         w.p.keyStar = null;
         const k = w.p.vx * ux + w.p.vy * uy;
@@ -3947,7 +3972,10 @@
         const count = Math.min(ends.length, onTrail && H >= 600 * u ? 4 : 2);
         let start = 0, letter = 0;
         if (ends.length > count) {
-          const at = onTrail && cleared(stage) ? 0 : active.index;
+          // Keep the word that just lit up beside the next cue until its first mark lands.
+          const hold = !onTrail && w.p.wordEnd && w.p.wordEnd === active.index &&
+            active.beats[active.marks.length - 1]?.boundary;
+          const at = onTrail && cleared(stage) ? 0 : active.index - (hold ? 1 : 0);
           let next = 0;
           while (start < ends.length - count) {
             for (let i = start ? ends[start - 1] : 0; i < ends[start]; i++) next += active.words[i].length;
@@ -4032,6 +4060,7 @@
           let x = cx - (cells * cell + extra) / 2;
           for (let i = from; i < to; i++) {
             const current = j <= count && count < j + words[i].length;
+            const litWord = !onTrail && !RM && w.runT - w.p.wordAt < .78 && j + words[i].length === w.p.wordEnd;
             const earned = onTrail && cleared(stage) ? wordRank(active.best, j, words[i].length) : null;
             for (let n = 0; n < words[i].length; n++, j++) {
               const row = active.rows[j], live = j === count;
@@ -4080,9 +4109,11 @@
               if (reveal > 0) {
                 const size = Math.min(16 * u, cell * 0.81) * (0.45 + 0.55 * eOut(reveal));
                 if (reveal < 1) g.globalAlpha = reveal;
+                const sweep = litWord ? Math.sin(Math.PI * clamp01((w.runT - w.p.wordAt -
+                  .28 * (n + 1) / words[i].length) / .5)) : 0;
                 g.shadowColor = color;
-                g.shadowBlur = (2 + 7 * (1 - reveal)) * u;
-                text(row.letter, mid, baseline + size * 0.36, size, color, 800);
+                g.shadowBlur = (2 + 7 * (1 - reveal) + 10 * sweep) * u;
+                text(row.letter, mid, baseline + (size * .36 - 2 * sweep * u), size, color, 800);
                 if (punctuate && j === active.rows.length - 1)
                   text("?", mid + cell * 0.74, baseline + size * 0.36, size, color, 800);
               }
@@ -4154,6 +4185,25 @@
         }
         g.restore();
       }
+      function drawWordStreak(x, u) {
+        const count = w.p.wordStreak;
+        if (!count) return;
+        const tier = Math.min((count - 1) >> 1, streakColors.length - 1);
+        const color = streakColors[tier], age = w.runT - w.p.wordAt;
+        const pulse = RM || age >= .48 ? 0 : Math.sin(Math.PI * age / .48);
+        g.save();
+        g.translate(x, 26 * u);
+        g.scale(u, u);
+        g.shadowColor = color;
+        g.shadowBlur = 4 + pulse * 7;
+        const size = (count < 100 ? 17 : 13) + pulse * 2;
+        text(String(count), 0, size * .37, size, RATI.ink, 800);
+        for (let i = 0; i <= tier; i++) {
+          const a = (i - tier / 2) * .56, r = 15 + pulse * 3;
+          questStar(r * Math.sin(a), -r * Math.cos(a), i === tier ? 3.4 + pulse : 2, color, true, .85);
+        }
+        g.restore();
+      }
       function drawJourney(u) {
         const back = journeyBack(u), width = W - 2 * back;
         const half = (visibleLines(w.stage, width, u).count - 1) * phraseStep / 2;
@@ -4165,6 +4215,7 @@
         text("‹", 24 * u, 31 * u, 24 * u, RATI.ink, 700);
         menu.hits.push([0, 0, back, back, leaveSky, "Leave"]);
         drawPhrase(w.stage, W / 2, y, width, u);
+        drawWordStreak(W - back / 2, u);
         g.restore();
       }
       function drawWorld(u) {
@@ -4250,6 +4301,7 @@
               : !target.con || !w.p.from.seen || !need(target.con).includes(target.k);
             if (invalid || target.seen || w.p.fly > FLY) {
               w.p.boostTo = null;
+              if (w.p.keyFlight) breakRhythm();
               w.p.keyFlight = false;
             } else steerBoost(far(w.p.vx, w.p.vy));
           }
@@ -5939,7 +5991,7 @@ void main(){
             continue;
           }
           const kind = starKind(n), color = !WORLD && !n.seen ? questColors[kind] : null;
-          if (!RM && soloCampaign && (w.gate || tunnel || w.arrival != null || n.d < w.hz + 250))
+          if (!RM && !WORLD && (w.gate || tunnel || w.arrival != null || n.d < w.hz + 250))
             drawStarWake(n, color || "#ffb550");
           g.strokeStyle = color ? color + "24" : "rgba(90,225,255,.12)";
           g.lineWidth = 1;
