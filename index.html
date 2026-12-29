@@ -768,6 +768,15 @@
           row.revealed = row.lit.includes("") ? null : -1;
           if (row.revealed != null) signal.index++;
         }
+        const row = rows[signal.index];
+        if (row && signal.marks) {
+          // Older saves fill dots first. A keyed dash may precede a dot in the same letter.
+          const [base, positions] = (store(key + ".row") || "").split("/");
+          const lit = row.lit.filter(Boolean).length;
+          if (base === signal.marks && positions?.length === row.lit.length && /^[0-6]+$/.test(positions) &&
+            lit && positions.replaceAll("0", "").split("").sort().join("") === signal.marks.slice(-lit).split("").sort().join(""))
+            row.lit = Array.from(positions, rank => rank === "0" ? "" : KINDS[rank - 1][0]);
+        }
         if (!reading) syncLetters(signal);
       }
       function recordSignal(n, cr) {
@@ -780,7 +789,7 @@
           return;
         }
         if (c && (!c.done || !c.clean)) return;
-        const group = nextGroup(row, kind);
+        const group = w.p.keyFlight ? row.lit.indexOf("") : nextGroup(row, kind);
         if (row.needs[group] === 2 && !signal.pairs.delete(kind)) {
           signal.pairs.add(kind);
           return;
@@ -800,6 +809,8 @@
           if (signal.index === signal.rows.length) signal.marks = "";
         }
         store(signal.key, signal.marks);
+        if (row.lit.includes(""))
+          store(signal.key + ".row", signal.marks + "/" + row.lit.map(k => kindRank[k] || 0).join(""));
       }
       function recordLight(n, cr) {
         const k = starKind(n);
@@ -982,6 +993,7 @@
         if (changed) reset(worlds ? campaignIndex() : -1);
       }
       function leaveSky() {
+        keyPress = null;
         soloCampaign = inPublicWorld = false;
         campaignStage = -1;
         daily = results.worlds = true;
@@ -2381,6 +2393,7 @@
       }
 
       function reset(preview = -1) {
+        keyPress = null;
         if (!ghosting) buildGhosts();
         if (soloFlight()) beginQuest();
         w.startStep = -1;
@@ -2589,13 +2602,66 @@
         burst(m.x, m.y, 12, RATI.mint, 145);
         beep(620, 0.13, "triangle", 0.08);
       }
-      function launch(target = null, manual = false) {
+      const DASH_MS = 240;
+      let keyPress = null;
+      function nextMark() {
+        const m = w.p;
+        if (!soloCampaign || w.gate || tunnel || m.state !== "play" || !m.node ||
+            m.node !== m.keyStar || m.charged || m.signReady) return 0;
+        const s = signals[w.stage], row = s.rows[s.index];
+        return row?.needs[row.lit.indexOf("")] || 0;
+      }
+      function keyTarget(kind) {
+        const m = w.p, radial = far(m.x, m.y);
+        let target = null, best = Infinity;
+        for (const n of w.nodes) {
+          if (n === m.node || n.gone || n.eaten || n.seen || n.con || n.rev || n.burn ||
+            (kind && starKind(n) !== kind)) continue;
+          const dx = n.x - m.x, dy = n.y - m.y, d = far(dx, dy);
+          if (d < n.r || d > 395) continue;
+          const outward = far(n.x, n.y) - radial;
+          const clear = (x, y, r) => {
+            const t = clamp01(((x - m.x) * dx + (y - m.y) * dy) / (d * d));
+            return !within(m.x + t * dx - x, m.y + t * dy - y, r + 10);
+          };
+          if (!clear(0, 0, w.hz) || w.holes.some(h => !clear(h.x, h.y, h.r))) continue;
+          const cost = d - .65 * outward + (n.power === "comet" ? 160 : 0);
+          if (cost < best) { target = n; best = cost; }
+        }
+        return target;
+      }
+      function keyDown(id, at) {
+        if (keyPress) return;
+        const mark = nextMark();
+        if (!mark) return press();
+        keyPress = { id, at, mark, node: w.p.node };
+      }
+      function keyUp(id, at) {
+        if (!keyPress || keyPress.id !== id) return;
+        const held = keyPress;
+        keyPress = null;
+        if (w.p.node !== held.node || nextMark() !== held.mark) return;
+        const sent = at - held.at >= DASH_MS ? 2 : 1;
+        const target = sent === held.mark && keyTarget();
+        if (!target) return press();
+        beep(690, sent === 2 ? .24 : .08, "sine", .08);
+        launch(target, false, true);
+      }
+      function launch(target = null, manual = false, keyed = false) {
         const v = speed() * 2.5;
         w.p.signReady = false;
+        w.p.keyStar = null;
+        w.p.keyFlight = keyed;
         w.p.boostTo = target;
         if (target) {
-          steerBoost(v);
-          spring();
+          if (keyed) {
+            steerBoost(Math.max(440, v * 1.35));
+            w.p.sprung = true;
+            burst(w.p.x, w.p.y, 10, RATI.mint, 170);
+          } else {
+            steerBoost(v);
+            spring();
+          }
         } else {
           tangent(w.p, w.p, v);
         }
@@ -2719,6 +2785,8 @@
         n.pulse = deep ? 2 : 1;
         const c = n.con;
         const inOrder = c && !n.seen && need(c).includes(n.k);
+        const fresh = !n.seen && !n.paid;
+        const before = w.p.keyFlight ? signals[w.stage].marks : null;
         w.p.boostTo = null;
         if (c && !n.seen && !inOrder) {
           // Out of order: the sign goes dark, and begins again from this star.
@@ -2808,6 +2876,13 @@
           }
         } else beep(196, 0.1, "sine", 0.07);
         w.p.signReady = !!inOrder && perfect && !c.done;
+        w.p.keyStar = soloCampaign && perfect && fresh && (!c || c.done) ? n : null;
+        w.p.keyFlight = false;
+        if (before !== null && w.p.keyStar && signals[w.stage].marks === before &&
+            signals[w.stage].pairs.has(starKind(n)) && !w.p.charged) {
+          const second = keyTarget(starKind(n));
+          if (second) launch(second, false, true);
+        }
         if (!soloCampaign && w.stage >= 0 && w.p.active) {
           const earned = w.p.pot.score - was;
           if (earned > 0 || (n.rev && w.moths[n.rev - 1]?.state === "cocoon")) w.p.contributed = true;
@@ -2990,6 +3065,8 @@
       }
       // A black hole throws the moth back, along (ux, uy) from its centre.
       function rebound(ux, uy, v) {
+        w.p.keyFlight = false;
+        w.p.keyStar = null;
         const k = w.p.vx * ux + w.p.vy * uy;
         if (k < 0) {
           w.p.vx -= 2 * k * ux;
@@ -3061,6 +3138,7 @@
           cocoon(w.moths.indexOf(m), !m.active);
           return;
         }
+        if (soloCampaign) keyPress = null;
         w.p.state = "dead";
         w.p.deadT = 0;
         if (!WORLD || w.p === mine()) {
@@ -3187,7 +3265,10 @@
       }
       addEventListener("pointerup", wake);
       addEventListener("keydown", wake);
-      addEventListener("visibilitychange", () => music());
+      addEventListener("visibilitychange", () => {
+        keyPress = null;
+        music();
+      });
       addEventListener("keydown", (e) => {
         if (e.code === "KeyM" && !e.repeat) toggleMusic();
       });
@@ -3205,8 +3286,12 @@
           const i = Math.max(0, Math.ceil((W - e.clientX) / langWidth) - 1);
           return setLang(languages.at(-1 - i));
         }
-        press();
+        keyDown(e.pointerId, e.timeStamp);
       });
+      addEventListener("pointerup", e => keyUp(e.pointerId, e.timeStamp));
+      addEventListener("keyup", e => keyUp(e.code, e.timeStamp));
+      addEventListener("pointercancel", e => { if (keyPress?.id === e.pointerId) keyPress = null; });
+      addEventListener("blur", () => { keyPress = null; });
       addEventListener("keydown", (e) => {
         if (e.repeat) return;
         if (tunnel && e.code !== "Space" && e.code !== "Enter") return;
@@ -3235,7 +3320,7 @@
         if (e.code === "Escape" && WORLD) return inPublicWorld ? leaveSky() : enterWorld("");
         if (e.code === "Space" || e.code === "Enter") {
           e.preventDefault();
-          press();
+          keyDown(e.code, e.timeStamp);
         }
       });
 
@@ -3899,6 +3984,21 @@
         for (let i = 0; i < ends.length; i++)
           line(i ? ends[i - 1] : 0, ends[i], y + (i - (ends.length - 1) / 2) * phraseStep * u);
       }
+      function drawKeyCue(mark) {
+        const n = w.p.node, width = mark === 2 ? 24 : 8;
+        const held = keyPress?.node === n;
+        const long = held && performance.now() - keyPress.at >= DASH_MS;
+        const color = held ? (long === (mark === 2) ? RATI.gold : RATI.ink) : RATI.mint;
+        g.save();
+        g.translate(n.x, n.y);
+        g.rotate(-camRot);
+        g.translate(0, -n.r - 18);
+        g.shadowColor = RATI.void;
+        g.shadowBlur = 6;
+        panel(-width / 2, -4, width, 8, 4, color);
+        if (held) panel(long ? -12 : -4, 7, long ? 24 : 8, 5, 2.5, RATI.gold);
+        g.restore();
+      }
       function drawJourney(u) {
         const back = journeyBack(u), width = W - 2 * back;
         const half = (phraseLines(w.stage, width, u).length - 1) * phraseStep / 2;
@@ -3991,9 +4091,12 @@
           const target = w.p.boostTo;
           if (target) {
             // Another moth may have changed the order, or the sign may have broken up.
-            if (!target.con || !w.p.from.seen || target.seen || !need(target.con).includes(target.k) || w.p.fly > FLY)
+            const invalid = w.p.keyFlight ? target.eaten || target.gone || target.con || target.burn
+              : !target.con || !w.p.from.seen || !need(target.con).includes(target.k);
+            if (invalid || target.seen || w.p.fly > FLY) {
               w.p.boostTo = null;
-            else steerBoost(far(w.p.vx, w.p.vy));
+              w.p.keyFlight = false;
+            } else steerBoost(far(w.p.vx, w.p.vy));
           }
           if (!w.gate) for (const h of w.holes) {
             const hx = h.x - w.p.x,
@@ -5278,6 +5381,9 @@ void main(){
         }
         w.gate = { age: 0, pull: 0, bounced: false };
         danger = w.push = 0;
+        keyPress = null;
+        w.p.keyStar = null;
+        w.p.keyFlight = false;
         w.p.boostTo = w.sign = null;
         for (const n of w.nodes) n.con = null;
       }
@@ -5810,6 +5916,8 @@ void main(){
         const target = w.p.state !== "dead" && signTarget();
         if (w.p.state !== "dead" && w.p.state !== "cocoon") {
           if (!tunnel && !target && w.p.node && (WORLD || soloCampaign || w.p.state === "play")) drawAim();
+          const mark = nextMark();
+          if (mark) drawKeyCue(mark);
           const hot = w.p.comet
             ? POWER.comet[1]
             : w.p.combo >= 5
@@ -6582,7 +6690,7 @@ void main(){
       function drawQuestStars(row, cx, y, gap, age = -1, live = false, pairs) {
         const span = questSpan(row);
         const pending = live && pairs?.size ? [...pairs] : null;
-        const current = pending ? nextGroup(row, "any") : -1;
+        const current = pending ? (nextMark() || w.p.keyFlight ? row.lit.indexOf("") : nextGroup(row, "any")) : -1;
         const active = pending ? (row.needs[current] === 2 ? current : -1)
           : live && row.streak ? nextGroup(row, row.streakKind) : -1;
         const streak = pending ? 1 : row.streak;

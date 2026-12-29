@@ -122,6 +122,59 @@ function campaignContext() {
   return ctx;
 }
 vm.runInContext(`
+  press();
+  const tickToCatch = () => {
+    for (let i = 0; i < 100 && !w.p.node && !w.gate; i++) step();
+    assert(w.p.node || w.gate);
+  };
+  tickToCatch();
+  assert.equal(nextMark(), 2);
+  const keyed = [];
+  for (const mark of "--" + "---" + "-" + "....") {
+    const expected = mark === "-" ? 2 : 1;
+    assert.equal(nextMark(), expected);
+    const node = w.p.node;
+    keyDown("Space", 1000);
+    keyUp("Enter", 1020);
+    assert.equal(w.p.node, node, "another release cannot key the mark");
+    for (let i = 0; i < (expected === 2 ? 18 : 5); i++) step();
+    keyUp("Space", expected === 2 ? 1300 : 1080);
+    assert(w.p.keyFlight && w.p.boostTo);
+    tickToCatch();
+    keyed.push(w.p.hops);
+  }
+  assert(w.gate && !nextMark());
+  assert.equal(signals[0].index, 4);
+  assert.equal(keyed.join(), "2,4,6,8,10,12,13,14,15,16", "every dash earns two centre hits, every dot one");
+  assert.equal(campaignCleared(), 1);
+`, campaignContext());
+storage.clear();
+vm.runInContext(`
+  press();
+  for (let i = 0; i < 100 && !w.p.node; i++) step();
+  keyDown(7, 20);
+  keyUp(7, 40);
+  assert(!w.p.node && !w.p.keyFlight && !w.p.boostTo && w.p.canLift, "the wrong rhythm keeps the normal leap and recovery");
+  leaveSky();
+  selectBoard(false);
+  keyDown("Enter", 10);
+  assert.equal(w.p.state, "play");
+  assert(!keyPress && !w.p.keyFlight, "classic launches on press");
+`, campaignContext());
+storage.clear();
+vm.runInContext(`
+  unlockStages(3);
+  selectStage(2);
+  press();
+  const s = signals[2], hit = () => recordSignal({ type:"plain", r:20 }, 0);
+  w.p.keyFlight = true;
+  for (let i = 0; i < 6; i++) hit();
+  assert.deepEqual(s.rows[1].lit, ["plain","plain","",""], "a keyed L follows dot dash dot dot");
+  beginSignal(s);
+  assert.deepEqual(s.rows[1].lit, ["plain","plain","",""], "resume in Morse order");
+`, campaignContext());
+storage.clear();
+vm.runInContext(`
   const grades = [6,2,4,1,2];
   assert.equal(wordRank(grades, 0, 1), 6);
   assert.equal(wordRank(grades, 1, 4), 1, "LAMP takes its weakest personal letter");
