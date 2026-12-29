@@ -122,6 +122,10 @@ function campaignContext() {
   return ctx;
 }
 vm.runInContext(`
+  const grades = [6,2,4,1,2];
+  assert.equal(wordRank(grades, 0, 1), 6);
+  assert.equal(wordRank(grades, 1, 4), 1, "LAMP takes its weakest personal letter");
+  assert.equal(wordRank([2,0,2], 0, 3), 0, "missing records stay neutral");
   assert.equal(anthologyStart, 10);
   assert.equal(STAGES[anthologyStart].id, "swarth:1");
   assert.equal(versesStart, 590);
@@ -520,6 +524,38 @@ vm.runInContext(`
   assert(!reading && !soloCampaign);
   assert.equal(campaignIndex(), anthologyStart, "return to the stage selected before reading");
 `, library);
+vm.runInContext(`
+  draw = () => {};
+  selectStage(0); press();
+  w.nodes = [];
+  const shell = Array.from({ length: 12 }, (_, i) => {
+    const a = TAU * i / 12;
+    return mkNode(360 * Math.cos(a), 360 * Math.sin(a), 30);
+  });
+  openWormhole();
+  const seed = w.ra;
+  const turns = shell.map(() => 0), arrivals = new Set();
+  for (let step = 1; step <= 90; step++) {
+    const before = shell.map(n => [n.x, n.y]);
+    drainSky(STEP);
+    shell.forEach((n, i) => {
+      const [x, y] = before[i];
+      if (far(x, y) <= w.hz) return;
+      assert(far(n.x, n.y) < far(x, y), "the spiral always closes in");
+      const angle = Math.atan2(x * n.y - y * n.x, x * n.x + y * n.y);
+      assert(angle > 0, "every star turns with the disc");
+      turns[i] += angle;
+      if (far(n.x, n.y) <= w.hz) arrivals.add(step);
+    });
+    if (step === 30) {
+      const radii = shell.map(n => far(n.x, n.y));
+      assert(Math.max(...radii) - Math.min(...radii) > 70, "equal-radius stars separate into streams");
+    }
+  }
+  assert(turns.every(a => a > Math.PI), "stars sweep at least half a turn into the hole");
+  assert(arrivals.size >= 8, "the shell reaches the rim in staggered beats");
+  assert.equal(w.ra, seed);
+`, campaignContext());
 vm.runInContext(`
   draw = () => {};
   selectStage(0); press();

@@ -619,6 +619,26 @@
           if (Number.isInteger(rank) && rank > into[i] && rank <= 6) into[i] = rank;
         }
       }
+      function wordRank(best, start, length) {
+        let rank = 6;
+        for (let j = start; j < start + length; j++) rank = Math.min(rank, best[j]);
+        return rank;
+      }
+      async function readRecords(lines) {
+        const list = lines.map(row => signalFor(row.stage));
+        for (const s of list) mergeLetters(s.best, store(s.key + ".best"));
+        if (!API) return;
+        try {
+          const res = await fetch(API + "/letters", {
+            method: "POST", headers: { "content-type": "text/plain" },
+            body: JSON.stringify({ stages: list.map(s => s.id) }), signal: AbortSignal.timeout?.(8000),
+          });
+          if (!res.ok) return;
+          const { records } = await res.json();
+          list.forEach((s, i) => mergeLetters(s.global, records[i]));
+          redraw = true;
+        } catch {}
+      }
       async function syncLetters(signal, improved = false) {
         if (!API) return;
         const wait = (signal.nextSync || 0) - Date.now();
@@ -857,6 +877,7 @@
           const title = next === openingLength - 1 ? "Moth Worlds" : null;
           reading = { resume: reading?.resume ?? campaignIndex(), start, lines, title,
             since: reading?.start === start ? reading.since : time };
+          readRecords(lines);
           const label = lines.map(r => r.line);
           if (title) label.unshift(title, t(CHAPTER));
           cv.setAttribute?.("aria-label", label.join("\n"));
@@ -3711,6 +3732,80 @@
         netConnect();
       }
 
+      // A phrase shares flight poses only. Peers never enter the local simulation or replay.
+      let phraseRoom = null;
+      const mothHeading = m => m.node ? m.ang + m.dir * HPI : Math.atan2(m.vy, m.vx);
+      function leavePhrase() {
+        const ws = phraseRoom?.ws;
+        phraseRoom = null;
+        ws?.close();
+      }
+      function sendPose(room, now) {
+        const m = w.p;
+        if (room.ws.readyState !== 1 || now < room.next || room.ws.bufferedAmount > 2048) return;
+        room.next = now + 100;
+        const p = mothPose(m).fore / 1.25;
+        room.ws.send(JSON.stringify({ t: "move", x: m.x, y: m.y, a: mothHeading(m), p }));
+      }
+      function phraseRoster(room, data) {
+        if ((data.t !== "phrase" && data.t !== "peers") || !Array.isArray(data.peers)) return;
+        if (data.t === "phrase") room.seat = data.seat;
+        const peers = new Map();
+        for (const { seat, x, y, a, p = .7 } of data.peers) {
+          if (!Number.isInteger(seat) || seat < 0 || seat >= SEATS || seat === room.seat ||
+            ![x, y, a, p].every(Number.isFinite) || p < 0 || p > 1) continue;
+          const peer = room.peers.get(seat) || { x, y, a, p, born: time };
+          peer.to = { x, y, a, p };
+          peers.set(seat, peer);
+        }
+        room.peers = peers;
+        room.wait = 1000;
+        room.seen = time;
+      }
+      function syncPhrase(now, dt) {
+        const id = soloCampaign && !WORLD && !tunnel && !w.gate && !document.hidden &&
+          w.p.state === "play" && STAGES[w.stage]?.id;
+        if (phraseRoom && phraseRoom.id !== id) leavePhrase();
+        if (!id || !API || typeof WebSocket === "undefined") return;
+        const room = phraseRoom ??= { id, peers: new Map(), wait: 1000, retry: 0, next: 0 };
+        if (room.ws) {
+          sendPose(room, now);
+          if (room.peers.size && time - room.seen > 4) room.peers.clear();
+          const k = 1 - Math.exp(-dt * 17);
+          for (const m of room.peers.values()) {
+            const dest = m.to, da = dest.a - m.a;
+            m.x += (dest.x - m.x) * k;
+            m.y += (dest.y - m.y) * k;
+            m.a += Math.atan2(Math.sin(da), Math.cos(da)) * k;
+            m.p += (dest.p - m.p) * k;
+          }
+          return;
+        }
+        if (now < room.retry) return;
+        const retry = code => {
+          room.ws = null;
+          room.peers.clear();
+          room.retry = code === 4000 ? Infinity : performance.now() + room.wait;
+          room.wait = Math.min(room.wait * 2, 30000);
+        };
+        try {
+          const u = new URL(API + "/phrase", location.href);
+          u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
+          u.searchParams.set("stage", id);
+          const ws = room.ws = new WebSocket(u);
+          ws.onopen = () => {
+            if (phraseRoom?.ws === ws) sendPose(room, performance.now());
+          };
+          ws.onmessage = e => {
+            if (phraseRoom?.ws !== ws) return;
+            try { phraseRoster(room, JSON.parse(e.data)); } catch {}
+          };
+          ws.onclose = e => { if (phraseRoom?.ws === ws) retry(e.code); };
+        } catch { retry(); }
+      }
+      addEventListener("pagehide", leavePhrase);
+      addEventListener("visibilitychange", () => { if (document.hidden) leavePhrase(); });
+
       function openWorldSocket() {
         let tab = "";
         try {
@@ -3900,6 +3995,7 @@
           let x = cx - (cells * cell + extra) / 2;
           for (let i = from; i < to; i++) {
             const current = j <= count && count < j + words[i].length;
+            const earned = onTrail && cleared(stage) ? wordRank(active.best, j, words[i].length) : null;
             for (let n = 0; n < words[i].length; n++, j++) {
               const row = active.rows[j], live = j === count;
               const done = decoded(j);
@@ -3927,8 +4023,8 @@
                   dx += length + unit;
                 }
               }
-              const best = active.best[j], high = active.global[j];
-              const color = best ? KINDS[best - 1][1] : RATI.ink;
+              const best = active.best[j], high = active.global[j], rank = earned ?? best;
+              const color = rank ? KINDS[rank - 1][1] : RATI.ink;
               if (reveal > 0) {
                 const size = Math.min(16 * u, cell * 0.81) * (0.45 + 0.55 * eOut(reveal));
                 if (reveal < 1) g.globalAlpha = reveal;
@@ -5330,16 +5426,19 @@ void main(){
         return w.gate && within(n.x, n.y, w.hz + 8 + 107 * w.gate.pull);
       }
 
+      const spiralPitch = n => 2.2 + .48 * dsin((n.i ?? 0) * 1.73);
+
       // Pull only the stars and smaller holes. A flying moth keeps its own momentum.
       function drainSky(dt) {
         const gate = w.gate, m = w.p;
         gate.age += dt;
         gate.pull = gate.bounced ? 1 : smooth(gate.age * 2);
-        const pull = gate.bounced ? 2 : gate.pull;
         const sink = n => {
           const d = far(n.x, n.y);
+          const phase = ((n.i ?? 0) * .618034) % 1;
+          const pull = gate.bounced ? 2 + phase : (.8 + .52 * phase) * smooth(gate.age / (.63 - .3 * phase));
           const drop = Math.min(d, (160 + 2.6 * Math.max(0, d - w.hz)) * pull * dt);
-          carry(n, drop, RM ? 0 : drop * 0.36);
+          carry(n, drop, RM ? 0 : drop * spiralPitch(n));
         };
         for (const n of w.nodes) sink(n);
         for (const h of w.holes) sink(h);
@@ -5414,19 +5513,22 @@ void main(){
         const strength = drain ? w.gate.pull * (1 - smooth(gap / 320))
           : smooth(gap / 60) * (1 - smooth((w.arrival || 0) / .36));
         if (strength < .02) return;
-        const length = drain ? 18 + 80 * strength : -Math.min(gap, 125 * strength);
-        const bend = (drain ? -.42 : -.33) * length;
+        const length = drain ? 10 + 36 * strength : -Math.min(gap, 125 * strength);
+        const pitch = drain ? spiralPitch(n) : .33;
+        const angle = drain ? -pitch * Math.log1p(length / d) : 0;
+        const endX = (d + length) * Math.cos(angle) - d;
+        const endY = drain ? (d + length) * Math.sin(angle) : -pitch * length;
         g.save();
         g.translate(n.x, n.y);
         g.rotate(Math.atan2(n.y, n.x));
         g.globalCompositeOperation = "lighter";
-        const light = g.createLinearGradient(0, 0, length, bend);
+        const light = g.createLinearGradient(0, 0, endX, endY);
         light.addColorStop(0, color);
         light.addColorStop(1, color + "00");
         g.strokeStyle = light;
         g.beginPath();
         g.moveTo(0, 0);
-        g.quadraticCurveTo(length * .55, bend * .22, length, bend);
+        g.quadraticCurveTo(length * .55, -pitch * length * (drain ? .55 : .22), endX, endY);
         g.globalAlpha = strength * .11;
         g.lineWidth = 7;
         g.stroke();
@@ -5999,6 +6101,7 @@ void main(){
         // Keep the silhouette and the timing cue clear of flares and score pops.
         for (const m of w.moths)
           if (m !== w.p && m.state !== "dead") drawPlayer(m);
+        if (phraseRoom && soloCampaign && !w.gate && !tunnel) drawPhrasePeers();
         if (tunnel) drawCrossing(tunnel.t);
         if (!tunnel && target) drawBoostAim(target);
         if (!tunnel && w.p.state !== "dead") drawPlayer(w.p, gather);
@@ -6151,29 +6254,76 @@ void main(){
 
       // A more saturated halo keeps the light colourful around a white core.
       const HALOS = ["#83d8ff", "#1dbfff", "#9a43ff", "#ff911a", "#ffdf22", "#ff46bf"];
+      function drawCocoon(x, y, angle, col) {
+        g.save();
+        g.translate(x, y);
+        g.rotate(angle);
+        g.strokeStyle = col;
+        g.shadowColor = col;
+        g.shadowBlur = 9 * S;
+        g.lineWidth = 1.6;
+        for (let i = -1; i <= 1; i++) {
+          g.beginPath();
+          g.ellipse(0, 0, 14, 6, i * 0.32, 0, TAU);
+          g.stroke();
+        }
+        g.fillStyle = "#fff";
+        g.beginPath();
+        g.ellipse(0, 0, 6, 3, 0, 0, TAU);
+        g.fill();
+        g.restore();
+      }
+
+      function drawPhrasePeers() {
+        for (const [seat, m] of phraseRoom.peers) {
+          const col = mothCol(seat), age = time - m.born;
+          const open = smooth((age - (RM ? 0 : .58)) / .32);
+          g.save();
+          g.globalAlpha = .84 * smooth(age / .14) * (1 - smooth((time - phraseRoom.seen - 3.5) * 2));
+          if (open < 1) {
+            const t = clamp01(age / .9), start = -HPI - camRot + (seat % 3 - 1) * .34;
+            const arc = u => start + u * TAU;
+            g.save();
+            g.globalAlpha *= 1 - open;
+            g.lineWidth = 1.2;
+            g.beginPath();
+            let x, y, tailX, tailY;
+            for (let i = 12; i >= 0; i--) {
+              const u = Math.max(0, t - i * .012), r = RM ? 0 : 118 * (1 - u) ** 2;
+              x = m.x + r * Math.cos(arc(u));
+              y = m.y + r * Math.sin(arc(u));
+              tailX ??= x;
+              tailY ??= y;
+              g.lineTo(x, y);
+            }
+            if (!RM) {
+              const silk = g.createLinearGradient(tailX, tailY, x, y);
+              silk.addColorStop(0, "transparent");
+              silk.addColorStop(1, col);
+              g.strokeStyle = silk;
+              g.stroke();
+            }
+            drawCocoon(x, y, RM ? m.a : arc(t) + HPI, col);
+            g.restore();
+          }
+          if (open > 0) {
+            const pose = wingBeat(time * 17 + seat);
+            if (!RM) pose.fore = m.p * 1.25;
+            pose.fore *= open;
+            pose.hind *= open;
+            g.globalAlpha *= open;
+            drawMoth(m.x, m.y, m.a, pose, col, 1.12, col, 8 * S);
+          }
+          g.restore();
+        }
+      }
+
       function drawPlayer(m, gather = 0) {
         if (m.state === "cocoon") {
           const col = m === mine() ? "#9ffff0" : mothCol(w.moths.indexOf(m));
-          g.save();
-          g.translate(m.x, m.y);
-          g.rotate(Math.atan2(m.y, m.x));
-          g.strokeStyle = col;
-          g.shadowColor = col;
-          g.shadowBlur = 9 * S;
-          g.lineWidth = 1.6;
-          for (let i = -1; i <= 1; i++) {
-            g.beginPath();
-            g.ellipse(0, 0, 14, 6, i * 0.32, 0, TAU);
-            g.stroke();
-          }
-          g.fillStyle = "#fff";
-          g.beginPath();
-          g.ellipse(0, 0, 6, 3, 0, 0, TAU);
-          g.fill();
-          g.restore();
-          return;
+          return drawCocoon(m.x, m.y, Math.atan2(m.y, m.x), col);
         }
-        const head = m.node ? m.ang + m.dir * HPI : Math.atan2(m.vy, m.vx),
+        const head = mothHeading(m),
           tier = tierAt(m.pot.score, m.pot.bounceN),
           local = m === mine(),
           col = local ? TIERS[tier] : mothCol(w.moths.indexOf(m)),
@@ -6864,6 +7014,40 @@ void main(){
           y += size * .3;
         }
       }
+      function drawVerseRecord(row, cx, y, size, width, selected, serif = false) {
+        const s = signalFor(row.stage);
+        const face = serif ? "px Georgia, 'Times New Roman', serif" : "px " + FONT;
+        g.save();
+        g.font = (selected ? "700 " : "500 ") + size + face;
+        g.textAlign = "center";
+        if (!s.best.some(Boolean) && !s.global.some(Boolean)) {
+          g.fillStyle = selected ? RATI.flareLight : RATI.ink;
+          g.fillText(row.line, cx, y, width);
+          return g.restore();
+        }
+        const spans = Array.from(row.line, ch => Math.max(size * .47, g.measureText(ch).width + size * .1));
+        const total = spans.reduce((a, b) => a + b, 0);
+        const scale = Math.min(1, width / total);
+        g.translate(cx, y);
+        g.scale(scale, scale);
+        let x = -total / 2, j = 0, part = 0, rank = 0;
+        for (let i = 0; i < spans.length; i++) {
+          const ch = row.line[i], mid = x + spans[i] / 2;
+          x += spans[i];
+          if (ch === " ") continue;
+          if (!i || row.line[i - 1] === " ") rank = wordRank(s.best, j, s.words[part++].length);
+          const color = rank ? KINDS[rank - 1][1] : RATI.ink;
+          g.shadowColor = color;
+          g.shadowBlur = selected ? size * .32 : 0;
+          g.fillStyle = color;
+          g.fillText(ch, mid, 0);
+          if (ch === "?") continue;
+          const high = s.global[j], mine = s.best[j++];
+          questStar(mid, size * .45, size * .22, high ? KINDS[high - 1][1] : "#585574",
+            high > 0 && mine === high, Math.max(.75, size * .05));
+        }
+        g.restore();
+      }
       function drawPrologue(cx, bottom, edge, stage) {
         const art = illustration();
         const spread = W >= H && !plate.failed;
@@ -6887,11 +7071,8 @@ void main(){
         spaced("0.1em");
         text(t(CHAPTER), cx, y + 2.35 * step, Math.max(10, step * .49), RATI.flare, 600);
         spaced("0px");
-        g.font = Math.min(step * .82, width / 15) + serif;
-        reading.lines.forEach((row, i) => {
-          g.fillStyle = row.stage === stage ? RATI.flareLight : RATI.ink;
-          g.fillText(row.line, cx, y + (3.9 + i) * step, width);
-        });
+        reading.lines.forEach((row, i) =>
+          drawVerseRecord(row, cx, y + (3.6 + i) * step, step * .54, width, row.stage === stage, true));
       }
       function drawStanza(cx, bottom, u, stage) {
         const { lines, since } = reading;
@@ -6922,18 +7103,9 @@ void main(){
         const first = middle - (lines.length - 1) * leading / 2;
         const markY = Math.max(17, first - Math.min(62 * u, leading * 1.9));
         drawMoth(cx, markY, -HPI, wingBeat(time * 3, 0.86, 0.12), "#fff4d2", Math.min(2 * u, leading / 17), RATI.flare);
-        spaced("0.08em");
-        g.font = "700 " + size + "px " + FONT;
-        const width = Math.max(...lines.map(r => g.measureText(r.line).width));
-        const font = size * Math.min(1, (W - 2 * edge) / width);
         g.globalAlpha = eOut(seg(time, since, 0.2));
-        lines.forEach((row, i) => {
-          const on = stage === row.stage, y = first + i * leading;
-          g.shadowColor = RATI.flare;
-          g.shadowBlur = on ? 7 * u : 0;
-          text(row.line, cx, y + font * 0.36, font, on ? RATI.flareLight : RATI.ink, on ? 700 : 500);
-        });
-        spaced("0px");
+        lines.forEach((row, i) =>
+          drawVerseRecord(row, cx, first + i * leading + size * .12, size, W - 2 * edge, row.stage === stage));
         g.restore();
       }
       function drawStage(cx, u) {
@@ -7115,6 +7287,7 @@ void main(){
         last = t;
         scrT += d;
         if (staleTitle()) startDaily();
+        if (soloCampaign || phraseRoom) syncPhrase(t, d);
         if (API && soloCampaign && !tunnel && !w.gate) {
           const signal = signals[w.stage];
           if (Date.now() >= signal.nextSync + 17000) syncLetters(signal);

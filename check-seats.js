@@ -65,11 +65,11 @@ function message(ws, type) {
   });
 }
 
-async function letters(stage, best, status = 200, client = "192.0.2.1") {
+async function letters(stage, best, status = 200, client = "192.0.2.1", stages) {
   const r = await fetch(api + "/letters", {
     method: "POST",
     headers: { "content-type": "application/json", "fly-client-ip": client },
-    body: JSON.stringify({ stage, best }),
+    body: JSON.stringify({ stage, best, stages }),
   });
   const data = await r.json();
   assert.equal(r.status, status, JSON.stringify(data));
@@ -94,6 +94,9 @@ async function letterChecks() {
   const merged = { best: [2, 6, 1, 1, 0] };
   assert.deepEqual(await letters("a-lamp", [1, 6, 0, 1, 0], 200, "192.0.2.2"), merged);
   fs.mkdirSync(tmp);
+  const read = (ids, status) => letters(undefined, undefined, status, "192.0.2.4", ids);
+  assert.deepEqual(await read(["moth", "a-lamp"]), { records: [[], merged.best] });
+  for (const ids of [null, [], ["unknown"], Array(11).fill("moth")]) await read(ids, 400);
   assert.deepEqual(await letters("a-lamp", merged.best), merged, "ties do not write");
   assert.deepEqual(await letters("a-lamp", first), merged, "stale reports cannot lower records");
   fs.rmdirSync(tmp);
@@ -191,11 +194,61 @@ async function campaignChecks(game) {
   assert.equal((await board.json()).campaignCleared, 5, "the solo campaign can import existing clears");
 }
 
+async function phraseChecks(game) {
+  const connect = stage => new WebSocket(api.replace("http:", "ws:") + "/phrase?" + new URLSearchParams({ stage }));
+  for (const stage of ["", "__proto__", "night-1"]) {
+    const closed = await event(connect(stage), "close");
+    assert.deepEqual([closed.code, closed.reason], [4000, "invalid stage"]);
+  }
+  const a = connect("a-lamp");
+  assert.deepEqual(await message(a, "phrase"), { t: "phrase", seat: 0, peers: [] });
+  const b = connect("a-lamp");
+  assert.deepEqual(await message(b, "phrase"), { t: "phrase", seat: 1, peers: [] });
+  const moved = message(b, "peers");
+  const pose = { x: -23.5, y: 80, a: 0.25, p: -0.5 };
+  const send = (ws, data) => ws.send(JSON.stringify({ t: "move", ...data }));
+  send(a, { ...pose, seat: 1, id: first, stage: "moon", score: 1000 });
+  assert.deepEqual((await moved).peers, [{ seat: 0, ...pose }]);
+  for (const bad of [{ x: 1e20 }, { y: "1" }, { a: null }, { p: 2 }, { t: "clear" }])
+    send(a, { ...pose, ...bad });
+  const otherStage = connect("moon");
+  assert.deepEqual(await message(otherStage, "phrase"), { t: "phrase", seat: 0, peers: [] });
+  const seen = message(a, "peers");
+  send(b, { x: 1, y: -2, a: 3 });
+  const second = { seat: 1, x: 1, y: -2, a: 3, p: 0 };
+  assert.deepEqual((await seen).peers, [second]);
+  const late = connect("a-lamp");
+  assert.deepEqual(await message(late, "phrase"), { t: "phrase", seat: 2, peers: [{ seat: 0, ...pose }, second] });
+  assert.equal(game.rooms.size, 0);
+  const gone = message(b, "peers");
+  a.close();
+  assert.deepEqual((await gone).peers, []);
+  const returned = message(b, "peers");
+  send(late, pose);
+  assert.deepEqual((await returned).peers, [{ seat: 2, ...pose }]);
+  now += 9000;
+  const active = message(late, "peers");
+  send(b, pose);
+  await active;
+  const vanished = message(b, "peers");
+  const idle = event(late, "close");
+  const otherIdle = event(otherStage, "close");
+  now += 1001;
+  assert.equal((await idle).reason, "idle");
+  assert.equal((await otherIdle).reason, "idle");
+  assert.deepEqual((await vanished).peers, [], "idle moths disappear for live peers");
+  assert.equal(b.readyState, WebSocket.OPEN);
+  b.close();
+  await event(b, "close");
+  assert.deepEqual(fs.readdirSync(dir), ["worlds.json"], "phrase presence writes no progress or records");
+}
+
 async function main() {
   // Legacy rooms keep their names, even one inside the new namespace.
   fs.writeFileSync(levels, JSON.stringify({ "sky-001": { level: 999 }, private: { level: 101 },
     "sky-002": { level: 32, seats: [{key:"obsolete", until: now + dayMs}], stats: { plain: 8 } } }));
   const gameCode = await boot();
+  await phraseChecks(gameCode);
   await post("short", {}, 400);
   await post(first, { v: SIM + 1 }, 409);
   const stale = await post(first, { worldSim: WORLD_SIM + 1 }, 409);
@@ -350,7 +403,7 @@ async function main() {
   now += 60001;
   for (let i = 0; i < 30; i++) await post(first);
   await post(first, {}, 429);
-  console.log("ok: letter records, campaign clears, drop-in Worlds, individual scores, top ten, persistence, joins, idle exits and replays");
+  console.log("ok: phrase presence, letter records, campaign clears, drop-in Worlds, individual scores, top ten, persistence, joins, idle exits and replays");
 }
 
 setTimeout(() => { throw new Error("seat test timed out"); }, 30000);

@@ -131,7 +131,12 @@ for (const stage of stages) {
 }
 const lettersFile = path.join(DATA, "letters.v1.json");
 let letters = fs.existsSync(lettersFile) ? JSON.parse(fs.readFileSync(lettersFile, "utf8")) : {};
-function communityLetters(res, { stage, best }) {
+function communityLetters(res, { stage, best, stages }) {
+  if (stages !== undefined) {
+    if (!Array.isArray(stages) || !stages.length || stages.length > 10 || stages.some(id => !letterStages.has(id)))
+      return send(res, 400, { error: "invalid stages" });
+    return send(res, 200, { records: stages.map(id => letters[id] || []) });
+  }
   const rules = letterStages.get(stage);
   if (!rules) return send(res, 400, { error: "invalid stage" });
   const valid = a => Array.isArray(a) && a.length === rules.length && a.every(n => rules.ranks.has(n));
@@ -830,6 +835,60 @@ function joinSky(room, name, id, ip, sock, head, stage) {
   sendStandings(peer);
   if (head && head.length) peer.data(head);
 }
+const phrases = new Map();
+function phrasePeers(room, self) {
+  const peers = [];
+  for (const p of room.seats.values()) if (p !== self && p.pose) peers.push(p.pose);
+  return peers;
+}
+function phraseChanged(room, self) {
+  for (const p of room.seats.values()) if (p !== self) p.pending = true;
+}
+function updatePhrase(room) {
+  const now = Date.now();
+  for (const p of room.seats.values()) {
+    if (now - p.seen >= 10000) p.finish("idle");
+    else if (p.sock.writableLength > 65536) p.kill();
+  }
+  for (const p of room.seats.values()) {
+    if (p.pending) p.send({ t: "peers", peers: phrasePeers(room, p) });
+    p.pending = false;
+  }
+}
+function joinPhrase(stage, ip, sock, head, refuse) {
+  if (!letterStages.has(stage)) return refuse(4000, "invalid stage");
+  let room = phrases.get(stage);
+  if (!room) {
+    room = { seats: new Map() };
+    phrases.set(stage, room);
+    room.timer = setInterval(() => updatePhrase(room), 100);
+  }
+  if (room.seats.size >= SEATS) return refuse(4029, "phrase full");
+  let seat = 0;
+  while (room.seats.has(seat)) seat++;
+  const peer = new Peer(sock);
+  peer.seen = Date.now();
+  room.seats.set(seat, peer);
+  perIp.set(ip, (perIp.get(ip) || 0) + 1);
+  peer.onMsg = ({ t, x, y, a, p = 0 }) => {
+    if (t !== "move" || ![x, y, a, p].every(n => Number.isFinite(n) && Math.abs(n) <= 1e6) || Math.abs(p) > 1) return;
+    peer.seen = Date.now();
+    peer.pose = { seat, x, y, a, p };
+    phraseChanged(room, peer);
+  };
+  peer.onEnd = () => {
+    if (perIp.get(ip) === 1) perIp.delete(ip);
+    else perIp.set(ip, perIp.get(ip) - 1);
+    room.seats.delete(seat);
+    if (peer.pose) phraseChanged(room, peer);
+    if (!room.seats.size) {
+      clearInterval(room.timer);
+      phrases.delete(stage);
+    }
+  };
+  peer.send({ t: "phrase", seat, peers: phrasePeers(room, peer) });
+  if (head.length) peer.data(head);
+}
 function joinWorld(req, sock, head) {
   const url = new URL(req.url, "http://x"),
     name = url.searchParams.get("name") || "",
@@ -837,7 +896,8 @@ function joinWorld(req, sock, head) {
     key = req.headers["sec-websocket-key"],
     ip = req.headers["fly-client-ip"] || req.socket.remoteAddress || "";
   const tab = url.searchParams.get("tab") || "";
-  if (url.pathname !== "/api/world" || typeof key !== "string" || !/websocket/i.test(req.headers.upgrade || "")) {
+  const phrase = url.pathname === "/api/phrase";
+  if ((!phrase && url.pathname !== "/api/world") || typeof key !== "string" || !/websocket/i.test(req.headers.upgrade || "")) {
     sock.end("HTTP/1.1 400 Bad Request\r\n\r\n");
     return;
   }
@@ -855,9 +915,10 @@ function joinWorld(req, sock, head) {
     p.writeUInt16BE(code, 0);
     sock.end(Buffer.concat([Buffer.from([0x88, p.length]), p]));
   };
+  if ((perIp.get(ip) || 0) >= MAX_PER_IP) return refuse(4029, "slow down");
+  if (phrase) return joinPhrase(url.searchParams.get("stage"), ip, sock, head, refuse);
   if (+url.searchParams.get("v") !== SIM) return refuse(4009, "new version");
   if (!/^[a-z0-9-]{1,24}$/.test(name) || !/^[A-Za-z0-9_-]{6,40}$/.test(tab)) return refuse(4000, "bad name");
-  if ((perIp.get(ip) || 0) >= MAX_PER_IP) return refuse(4029, "slow down");
   if (!rooms.has(name) && rooms.size >= MAX_ROOMS) return refuse(4013, "too many worlds");
   let room = rooms.get(name);
   if (isPublicWorld(name)) {
