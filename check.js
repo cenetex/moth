@@ -1533,7 +1533,7 @@ const post = (port, body) =>
         revealed("");
       }
       for (const [j, pattern] of Array.from(letters, code).entries()) {
-        const needs = Array.from(pattern, g => g === "." ? 1 : 2).sort((a, b) => a - b);
+        const needs = Array.from(pattern, g => g === "." ? 1 : 2);
         for (const [k, need] of needs.entries()) {
           const type = k % 2 ? "drift" : "plain";
           for (let h = 1; h <= need; h++) {

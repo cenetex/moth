@@ -771,7 +771,7 @@
         }
         const row = rows[signal.index];
         if (row && signal.marks) {
-          // Older saves fill dots first. A keyed dash may precede a dot in the same letter.
+          // Legacy saves filled dots first. New saves record the exact slots, including any gaps carried forward.
           const [base, positions] = (store(key + ".row") || "").split("/");
           const lit = row.lit.filter(Boolean).length;
           if (base === signal.marks && positions?.length === row.lit.length && /^[0-6]+$/.test(positions) &&
@@ -790,7 +790,7 @@
           return;
         }
         if (c && (!c.done || !c.clean)) return;
-        const group = w.p.keyFlight ? row.lit.indexOf("") : nextGroup(row, kind);
+        const group = row.lit.indexOf("");
         if (row.needs[group] === 2 && !signal.pairs.delete(kind)) {
           signal.pairs.add(kind);
           return;
@@ -6736,8 +6736,7 @@ void main(){
       function drawQuestStars(row, cx, y, gap, age = -1, live = false, pairs) {
         const span = questSpan(row);
         const pending = live && pairs?.size ? [...pairs] : null;
-        const keyed = live && pairs && keyLight ? row.lit.indexOf("") : -1;
-        const current = pending ? (nextMark() || w.p.keyFlight ? row.lit.indexOf("") : nextGroup(row, "any")) : -1;
+        const current = live && pairs ? row.lit.indexOf("") : -1;
         const active = pending ? (row.needs[current] === 2 ? current : -1)
           : live && row.streak ? nextGroup(row, row.streakKind) : -1;
         const streak = pending ? 1 : row.streak;
@@ -6747,7 +6746,7 @@ void main(){
           const need = row.needs[i];
           const lit = !!row.lit[i];
           const color = questColors[row.lit[i] || (i === active ? streakKind : kind)] || RATI.ink;
-          const light = i === keyed ? keyLight : null;
+          const light = i === current ? keyLight : null;
           const filled = lit ? need : (i === active ? Math.min(need, streak) : 0);
           const startX = x + gap * 0.5, step = gap * QUEST_STEP;
           for (let j = 0; j < need - 1; j++) {
