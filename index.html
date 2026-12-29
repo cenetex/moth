@@ -7012,46 +7012,77 @@ void main(){
         const width = img.naturalWidth / 2, height = img.naturalHeight / 5;
         return [img, index % 2 * width, Math.floor(index % 10 / 2) * height, width, height];
       }
-      function wrapVerse(line, code, font, limit) {
+      const verseFace = code => code === "zh" || code === "ja"
+        ? '"Songti SC", "Noto Serif CJK SC", serif'
+        : 'Baskerville, "Iowan Old Style", "Times New Roman", serif';
+      function wrapVerse(line, code, font, limit, indent = 0) {
         g.font = font;
+        const width = s => g.measureText(s).width;
+        if (width(line) <= limit) return [line];
         const cjk = code === "zh" || code === "ja";
-        const wordsForBreak = s => s.match(/[「『“‘《（]*(?:…+|[0-9]+|.)[，。！？；：、」』”’》）]*/gu);
-        const words = cjk ? wordsForBreak(line) : line.split(" ");
+        const words = cjk ? line.match(/[「『“‘《（]*(?:…+|[0-9]+|.)[，。！？；：、」』”’》）]*/gu) : line.split(" ");
         const gap = cjk ? "" : " ";
-        const rows = [words.shift()];
-        for (const word of words) {
-          const candidate = rows.at(-1) + gap + word;
-          if (g.measureText(candidate).width <= limit) rows[rows.length - 1] = candidate;
-          else rows.push(word);
-        }
-        if (rows.length === 2) {
-          if (cjk) {
-            for (const match of line.matchAll(/[，。！？；：、]/gu)) {
-              const left = line.slice(0, match.index + 1), right = line.slice(left.length);
-              if (right && g.measureText(left).width <= limit && g.measureText(right).width <= limit)
-                return [left, right];
+        const pause = /[.,!?…:;，。！？；：、][”’»」』]?$/u;
+        const weak = /^(a|an|the|my|your|his|her|our|their|of|from|to|and|but|el|la|los|las|de|del|un|una|y|в|к|и|с|на|из|о|у)$/iu;
+        const rows = [];
+        let start = 0;
+        while (start < words.length) {
+          const room = limit - (start ? indent : 0);
+          let end = start + 1;
+          while (end < words.length && width(words.slice(start, end + 1).join(gap)) <= room) end++;
+          let split = end, best = Infinity;
+          if (end < words.length) {
+            for (let i = end; i > start; i--) {
+              const tail = width(words.slice(i).join(gap));
+              if (tail > limit - indent) break;
+              const head = width(words.slice(start, i).join(gap));
+              const score = Math.abs(head - tail - indent) / limit
+                + (weak.test(words[i - 1]) ? .6 : 0) - (pause.test(words[i - 1]) ? .36 : 0);
+              if (score < best) { best = score; split = i; }
             }
           }
-          const first = cjk ? wordsForBreak(rows[0]) : rows[0].split(" ");
-          while (first.length > 1) {
-            const second = first.pop() + gap + rows[1];
-            if (g.measureText(second).width >= g.measureText(rows[0]).width) break;
-            rows[0] = first.join(gap);
-            rows[1] = second;
-          }
+          rows.push(words.slice(start, split).join(gap));
+          start = split;
         }
         return rows;
       }
       function fitVerse(lines, code, width, space, size) {
-        let rows, font, height;
-        do {
-          font = size + (code === "zh" ? 'px "Songti SC", "Noto Serif CJK SC", serif' : "px Georgia, 'Times New Roman', serif");
-          rows = lines.map(line => wrapVerse(line, code, font, width));
-          height = rows.reduce((n, row) => n + row.length * size * 1.34 + size * .3, 0);
-          if (height <= space) break;
-          size--;
-        } while (size > 0);
-        return { rows, font, size, height };
+        const face = verseFace(code);
+        const min = Math.min(size, Math.max(16, Math.ceil(size * .66)));
+        let best;
+        for (; size >= 1; size--) {
+          const font = size + "px " + face;
+          const indent = Math.min(size, width * .1);
+          const rows = lines.map(line => wrapVerse(line, code, font, width, indent));
+          const extra = rows.reduce((n, row) => n + row.length - 1, 0);
+          const leading = size * 1.52, continuation = size * 1.19;
+          const height = size * 1.2 + (lines.length - 1) * leading + extra * continuation;
+          if (height > space && size > 1) continue;
+          if (!best || extra < best.extra)
+            best = { rows, font, size, height, leading, continuation, indent, extra };
+          if (!extra || size <= min) break;
+        }
+        g.font = best.font;
+        best.width = Math.min(width, Math.max(...best.rows.flatMap(row =>
+          row.map((line, i) => g.measureText(line).width + (i ? best.indent : 0)))));
+        return best;
+      }
+      function paintVerse(layout, cx, top, age) {
+        const { rows, font, size, width, leading, continuation, indent } = layout;
+        const opacity = g.globalAlpha, rtl = g.direction === "rtl";
+        g.font = font;
+        g.textAlign = rtl ? "right" : "left";
+        const x = cx + (rtl ? 1 : -1) * width / 2;
+        let y = top + size * .92;
+        for (const [i, row] of rows.entries()) {
+          if (age != null && !RM) g.globalAlpha = opacity * smooth((age - .14 - i * .085) / .28);
+          for (const [j, line] of row.entries()) {
+            const inset = j ? indent : 0;
+            if (j) y += continuation;
+            g.fillText(line, x + (rtl ? -inset : inset), y, width - inset);
+          }
+          y += leading;
+        }
       }
       function passageFor(stage) {
         const entry = STAGES[stage], { work } = entry;
@@ -7071,7 +7102,7 @@ void main(){
         const missing = plate?.failed;
         const spread = !missing && W > H * 1.08;
         const u = Math.min(1.65, W / 360, H / 410);
-        const width = Math.min(W * (spread ? .48 : .89), 670 * u);
+        const width = Math.min(W * (spread ? .48 : .91), 670 * u);
         const cx = spread ? W * .72 : W / 2;
         const available = spread || missing ? H * .85 : H * .47;
         const key = W + "/" + H + "/" + missing;
@@ -7080,22 +7111,14 @@ void main(){
         g.globalAlpha = opacity * light;
         shadeQuest(W / 2, H / 2, W * .91, H * .95);
         if (passage.key !== key) {
-          let size = Math.round((work ? 22 : 32) * u);
-          let layout = fitVerse(lines, code, width, available, size);
-          const breaks = fit => fit.rows.reduce((n, row) => n + row.length - 1, 0);
-          const min = Math.ceil(size * .84);
-          while (breaks(layout) && --size >= min) {
-            const smaller = fitVerse(lines, code, width, available, size);
-            if (breaks(smaller) < breaks(layout)) layout = smaller;
-          }
-          passage.layout = layout;
+          passage.layout = fitVerse(lines, code, width, available, Math.round((work ? 22 : 32) * u));
           passage.key = key;
         }
-        const { rows, font, size, height } = passage.layout;
+        const { size, height } = passage.layout;
         const space = height + (title ? 28 * u : 0);
         const ratio = art ? art[3] / art[4] : work ? 640 / 280 : 1161 / 1320;
         const h = missing ? 0 : Math.min((spread ? W * .4 : width) / ratio, H * (spread ? .82 : .45));
-        const gap = missing ? 0 : 24 * u;
+        const gap = missing ? 0 : size * .94;
         const top = (H - h - gap - space) / 2;
         if (art) {
           const x = spread ? W * .25 : cx;
@@ -7108,18 +7131,14 @@ void main(){
         let y = spread ? (H - space) / 2 : top + h + gap;
         g.textAlign = "center";
         g.shadowColor = RATI.void;
-        g.shadowBlur = 6 * u;
+        g.shadowBlur = 3 * u;
         if (title) {
           text(title, cx, y + 14 * u, 14 * u, RATI.gold);
           y += 28 * u;
         }
-        g.font = font;
+        g.globalAlpha = opacity;
         g.fillStyle = work ? RATI.ink : RATI.flareLight;
-        for (const [i, row] of rows.entries()) {
-          g.globalAlpha = opacity * (RM ? 1 : smooth((age - .14 - i * .085) / .28));
-          for (const line of row) g.fillText(line, cx, y += size * 1.34, width);
-          y += size * .3;
-        }
+        paintVerse(passage.layout, cx, y, age);
         g.restore();
       }
       function drawTranslation(cx, bottom, edge, u) {
@@ -7147,16 +7166,19 @@ void main(){
           g.restore();
         }
         cx += gutter / 2;
-        const titleSize = Math.max(13, 16 * u);
+        const titleSize = Math.max(16, 20 * u);
         const swap = () => showPage(!original);
         text(pair[0], W - switchWidth * .77, edge / 2 + 4, 12 * u, original ? RATI.ink : RATI.gold);
         text("·", W - switchWidth * .54, edge / 2 + 4, 12 * u, RATI.ink);
         text(pair[1], W - switchWidth * .31, edge / 2 + 4, 12 * u, original ? RATI.gold : RATI.ink);
         menu.hits.push([W - switchWidth, 0, W, edge, swap, "Language"]);
-        g.font = "700 " + titleSize + "px " + FONT;
         const room = header < edge + titleSize ? width - 2 * (switchWidth - edge) : width;
-        text(title, cx, header, titleSize * Math.min(1, room / g.measureText(title).width), RATI.gold, 700);
-        text(work.author, cx, header + 19 * u, 13 * u, RATI.ink, 500);
+        g.font = "600 " + titleSize + "px " + verseFace(lang);
+        g.fillStyle = RATI.gold;
+        g.fillText(title, cx, header, room);
+        g.font = "italic " + Math.max(13, 15 * u) + "px " + verseFace(lang);
+        g.fillStyle = RATI.ink;
+        g.fillText(work.author, cx, header + 19 * u, width);
         const footer = bottom - 8 * u;
         text(String(index + 1), cx, footer, 12 * u, RATI.flare, 500);
         const top = header + 30 * u;
@@ -7167,11 +7189,11 @@ void main(){
           const heading = subtitle ? wrapVerse(subtitle, code, headFont, caption ? gutter : width) : [];
           const extra = !caption && heading.length ? heading.length * 17 * u + 10 * u : 0;
           const verse = fitVerse(lines.map(r => r.line), code, width, space - extra, Math.round(21 * u));
-          reading.layout = { heading, headFont, ...verse, height: verse.height + extra };
+          reading.layout = { heading, headFont, verse, height: verse.height + extra };
           reading.layoutKey = layoutKey;
         }
-        const { heading, headFont, rows, font, size, height } = reading.layout;
-        let y = top + (space - height) / 2;
+        const { heading, headFont, verse, height } = reading.layout;
+        let y = top + (space - height) * (spread ? .5 : .32);
         g.globalAlpha = RM ? 1 : eOut(seg(time, since, .18));
         g.textAlign = "center";
         g.direction = rtl ? "rtl" : "ltr";
@@ -7185,11 +7207,7 @@ void main(){
           if (heading.length) y += 10 * u;
         }
         g.fillStyle = RATI.ink;
-        g.font = font;
-        for (const row of rows) {
-          for (const line of row) g.fillText(line, cx, y += size * 1.34, width);
-          y += size * .3;
-        }
+        paintVerse(verse, cx, y);
       }
       function drawVerseRecord(row, cx, y, size, width, selected, serif = false) {
         const s = signalFor(row.stage);
