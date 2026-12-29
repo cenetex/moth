@@ -6,7 +6,7 @@ A moth, a black hole, and one button. Leap between falling stars, light the twel
 
 **[Play on Fly](https://moth-lanterns.fly.dev/) · [Play on itch.io](https://ratimics.itch.io/moth) · [Play on Blazium](https://ratimics.blazium.games/moth) · [Play on Bitrir](https://games.bitrir.com/en/game/moth)**
 
-Fly and itch.io share scores and Friends rooms. For multiplayer and verified scores, use either of those while [Blazium issue #73](https://github.com/cenetex/moth/issues/73) is open. Blazium saves solo bests on your device when browser storage is available. Reloading retries today’s unverified best. Bitrir hosts a community adaptation of Moth.
+Fly and itch.io share scores and live levels. For multiplayer and verified scores, use either of those while [Blazium issue #73](https://github.com/cenetex/moth/issues/73) is open. Blazium saves solo bests on your device when browser storage is available. Reloading retries today’s unverified best. Bitrir hosts a community adaptation of Moth.
 
 ## How to play
 
@@ -15,7 +15,7 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 - Land dead centre to build a combo. Stars near the black hole are worth double or triple points.
 - Follow the gold arrow after a centred landing on a new constellation star. Tap at each star to chain boosts. Finishing a sign raises your multiplier until you pay for a bounce.
 - Bounce out of the hole for 1, 3, 5, … points. Tap just before or after impact for a boost. New zones bank up to two free bounces, shown by rings around the hole.
-- Each small black hole offers one free bounce shared by everyone. Its mint ring goes dark when used.
+- Each small black hole offers you one free bounce. Its mint ring goes dark when used.
 - Watch an ember’s fuse. When it runs out or the big hole swallows the ember, the blast throws off riders and can ignite nearby embers.
 - Music starts in zone 2 or on arrival in Jungle. New songs queue behind the current track, even across wormholes and retries. Press **M** to toggle it.
 - Moth supports English and Spanish, detected from your browser language (or `?lang=en` / `?lang=es`). Off the sky, tap **EN · ES** in the top-right corner to switch.
@@ -24,13 +24,14 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 
 ## Choose a flight
 
-**Worlds** is selected when you open Moth. Tap to leap straight into your solo campaign.
+**Worlds** opens first. Tap to continue the poetry campaign, or select **Moth** for numbered levels. The left and right arrow keys switch modes.
 
-| Mode | How to start | How scores work |
+In both modes, moths on the same level appear automatically when you play online. Each arrives in a spiralling cocoon. You keep your own stars, score and progress. If the room is full or you lose connection, keep flying. The game retries in the background.
+
+| Mode | Goal | Progress |
 | --- | --- | --- |
-| Worlds | Tap to continue. Tap a gold star to read the lines you’ve unlocked in its stanza. | Direct hits reveal a line of poetry in Morse. Finish the line to open the wormhole. |
-| Solo | Select **Solo** for classic Moth. | Everyone flies the same daily sky. Ghosts reset daily. The global board keeps your best verified flight across days under the same rules. |
-| Friends | Select **Friends** to join or create a room, or open a [room link](https://moth-lanterns.fly.dev/?world=lanterns). | The room shares a score, bounce costs and free bounces. Each moth keeps its own combo and sign multiplier. These rounds are unranked. |
+| Moth | Complete the numbered star pattern with direct hits. | Everyone flies the same daily sky. Ghosts reset daily. The global board keeps your best verified flight across days under the same rules. |
+| Worlds | Reveal the poem in Morse to open the wormhole. | Tap a completed star to read an unlocked page or stanza. |
 
 ### Worlds
 
@@ -68,12 +69,6 @@ Each of the ten works has its own [illustration](plates/), generated for Moth. T
 
 </details>
 
-### Friends rooms
-
-The camera follows the lowest moth still flying. Land on an occupied star to knock the other moth off. A knocked-off moth has 34 steps (just over half a second) to tap for a boost. If the group cannot pay for a bounce, catch the star marked with a cross in the fallen moth’s colour to revive it.
-
-Open **Friends** inside a room to switch rooms. Live rooms appear first, then the rest by level. Coloured dots count the stars eaten by the hole. Select your room’s row to lock it and share the four-digit PIN or a link like `?world=lanterns&pin=1234`. Only the player who set the PIN can unlock it. The lock clears when they leave. Press **Escape** to return to solo play.
-
 ## Run locally
 
 Use [Node.js](https://nodejs.org/) 24. The game and server use built-in modules, so you can start immediately.
@@ -82,13 +77,13 @@ Use [Node.js](https://nodejs.org/) 24. The game and server use built-in modules,
 npm start
 ```
 
-Open <http://localhost:8080/>. To try multiplayer, use two separate browser profiles so each moth has its own player ID. Choose **Friends** and join the same room.
+Open <http://localhost:8080/>. To try multiplayer, use two separate browser profiles so each moth has its own player ID. Launch both moths on the same number or the same line of poetry.
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
 | `PORT` | `8080` | HTTP and WebSocket port |
-| `MOTH_DATA` | `data/` | Daily replays, solo records, previous campaign checkpoints, historical World standings and Friends room history |
-| `MOTH_COUNT_MS` | `3000` | Friends round countdown in milliseconds |
+| `MOTH_DATA` | `data/` | Daily replays, solo records, previous campaign checkpoints, historical World standings and legacy room history |
+| `MOTH_COUNT_MS` | `3000` | Legacy round countdown in milliseconds |
 
 Fly mounts the persistent `moth_data` volume at `/data`. Use a separate directory for local experiments. The automated checks use temporary data.
 
@@ -103,16 +98,16 @@ lua5.4 blazium/check-routes.lua
 lua5.4 blazium/check-lobby.lua
 ```
 
-- [check.js](check.js) covers physics, replays, cocoon revivals, menus, Friends rooms, scores and the packaged Blazium page.
+- [check.js](check.js) covers physics, replays, cocoon revivals, menus, live levels, scores and the packaged Blazium page.
 - [check-campaign.js](check-campaign.js) checks all 1,590 stages, apex recovery and classic replay results.
 - [check-seats.js](check-seats.js) tests public World entry, version mismatches, idle departures, shared clears, save recovery and persistence.
 - [blazium/check-live.js](blazium/check-live.js) tests the browser adapter with a simulated SDK and lobby service. The Lua checks exercise the hosted callbacks offline. Test live admission separately.
 
 ## How it works
 
-[index.html](index.html) contains the simulation, drawing, controls and sound. [server.js](server.js) serves the game, handles connections and stores scores. [replay.js](replay.js) runs the same game code in a worker thread to verify solo, hosted World and Friends scores from taps. The solo campaign runs locally. The server still supports older public Worlds clients.
+[index.html](index.html) contains the simulation, drawing, controls and sound. [server.js](server.js) serves the game, handles connections and stores scores. [replay.js](replay.js) runs the same game code in a worker thread to verify scores from taps. Live moths exchange positions and wing poses separately from your flight. The server still supports earlier room clients.
 
-The server reads both simulation versions from `index.html`. Change `SIM` for solo or Friends rule changes that invalidate old replays. This starts a fresh solo board. Change `WORLD_SIM` for public World rule changes. Keep both versions unchanged for visual or documentation edits.
+The server reads both simulation versions from `index.html`. Change `SIM` for classic or legacy room rule changes that invalidate old replays. This starts a fresh solo board. Change `WORLD_SIM` for public World rule changes. Keep both versions unchanged for visual or documentation edits.
 
 ## Release
 

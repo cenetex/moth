@@ -57,9 +57,14 @@ function game(search = "", api = "", extra = {}, board = "", page = html) {
   return ctx;
 }
 
-// A configured page with no real connections, for world simulation and menu checks.
-function worldGame(search = "", extra = {}) {
-  return game(search, "/api", { fetch: () => new Promise(() => {}), WebSocket: undefined, ...extra });
+// Exercise older clients against the round protocol without reviving room links on the title.
+function legacyRoom(name, api, extra = {}, pin = "") {
+  const ctx = game("", api, extra);
+  if (name) vm.runInContext(`enterWorld(${JSON.stringify(name)}, ${JSON.stringify(pin)})`, ctx);
+  return ctx;
+}
+function worldGame(name = "", extra = {}) {
+  return legacyRoom(name, "/api", { fetch: () => new Promise(() => {}), WebSocket: undefined, ...extra });
 }
 
 function dailySaves() {
@@ -156,8 +161,8 @@ function questStars(reduced) {
     const paint = t => { clearRow(); scrT = t; drawQuest(1); };
     paint(0);
   `);
-  assert(run('!labels.length && shapes.length === 1 && shapes[0].points === 8 && shapes[0].color === questColors.plain && !shapes[0].lit && Math.abs(shapes[0].x - W / 2) < 1'),
-    "the first goal shows one hollow blue star centered at the top");
+  assert(run('labels.join() === "1" && shapes.length === 1 && shapes[0].points === 8 && shapes[0].color === questColors.plain && !shapes[0].lit && Math.abs(shapes[0].x - W / 2 - 10) < 1'),
+    "the first goal shows a 1 and one hollow blue star");
   run(`
     quest.done = 9;
     quest.last = { slots: ["plain"], needs: [1], lit: ["plain"], time: 1 };
@@ -168,14 +173,14 @@ function questStars(reduced) {
     quest.streakKind = "plain";
     paint(1.1);
   `);
-  assert(run('!labels.length && shapes.length === 1 && shapes[0].points === 8 && shapes[0].lit && shapes[0].color === questColors.plain'),
+  assert(run('labels.join() === "9" && shapes.length === 1 && shapes[0].points === 8 && shapes[0].lit && shapes[0].color === questColors.plain'),
     "completed stars stay filled without a banner");
   run("paint(2.5)");
   assert(run(`
     (() => {
       const lines = shapes.filter(s => s.points === 2);
       const stars = shapes.filter(s => s.points === 8);
-      return !labels.length && stars.length === 5 && lines.length === 3 &&
+      return labels.join() === "10" && stars.length === 5 && lines.length === 3 &&
         lines.filter(l => l.lit && l.color === questColors.plain).length === 1 &&
         lines.filter(l => !l.lit && l.color === questColors.plain).length === 2 &&
         stars[0].color === questColors.fade && stars[0].lit &&
@@ -188,7 +193,7 @@ function questStars(reduced) {
     (() => {
       const lines = shapes.filter(s => s.points === 2);
       const stars = shapes.filter(s => s.points === 8);
-      return labels.includes("TAP TO LEAP") && stars.length === 5 && lines.length === 3 &&
+      return labels.includes("TAP TO LEAP") && labels.includes("10") && stars.length === 5 && lines.length === 3 &&
         lines.every(l => !l.lit) && stars[0].lit && stars.slice(1).every(s => !s.lit);
     })()
   `), "the title keeps the linked stars without in-flight streak fill");
@@ -244,7 +249,7 @@ function ember() {
 
 // Leave an unlit ember at the horizon and two more a single blast apart.
 function emberChain(replay) {
-  const ctx = worldGame("?world=chain");
+  const ctx = worldGame("chain");
   const run = (src) => vm.runInContext(src, ctx);
   run(`
     net.n = 2; net.r = 1; reset();
@@ -486,7 +491,7 @@ function flightAnimation() {
     still === JSON.stringify(mothPose(w.p)) && !recoil && !parts.length && !bgX && !bgY
   `, calm), "reduced motion keeps wings and scenery still and skips impact effects");
 
-  const room = worldGame("?world=impact");
+  const room = worldGame("impact");
   assert(vm.runInContext(`
     net.n = 2; net.r = 1; net.me = 1; reset();
     const [other, rider] = w.moths;
@@ -499,7 +504,7 @@ function flightAnimation() {
 }
 
 function smallHoles() {
-  const ctx = worldGame("?world=holes");
+  const ctx = worldGame("holes");
   const run = (src) => vm.runInContext(src, ctx);
   run(`
     net.n = 2; net.r = 1; reset();
@@ -825,7 +830,7 @@ function bump(wait) {
     w = keep;
     return [r, go()];
   })`,
-    worldGame("?world=test"),
+    worldGame("test"),
   )(day, wait);
 }
 
@@ -861,7 +866,7 @@ function sharedPot() {
     out.copy = k.moths[0].pot === k.moths[1].pot && k.moths[0].pot !== p;
     return JSON.stringify(out);
   })()`,
-    worldGame("?world=pot"),
+    worldGame("pot"),
   );
 }
 
@@ -900,7 +905,7 @@ function worldRound(late, taps) {
     for (const [ts, i] of due) { addIn(ts, i); rewind(ts); }
     return { made, lows, hash: worldHash(), scores: w.moths.map(m => m.pot.score), steps: w.stepN, revN: w.revN };
   })`,
-    worldGame("?world=check"),
+    worldGame("check"),
   )(late, taps);
 }
 
@@ -1039,7 +1044,7 @@ const post = (port, body) =>
   {
     const c = game("?world=ignored", "", { Blazium: {}, fetch: () => assert.fail("solo fetch") });
     const run = (src) => vm.runInContext(src, c);
-    assert.strictEqual(run('daily && !WORLD && !menuOn()'), true);
+    assert.strictEqual(run('daily && !WORLD && !net.ws'), true);
     run('selectBoard(false); w.p.pot.score = w.p.pot.peak = 12; die("test"); reset(); w.p.pot.score = w.p.pot.peak = 5; die("test")');
     assert.strictEqual(run('board.top.map(r => r.score).join()'), "12,5");
     assert.strictEqual(run('rivals.length'), 2);
@@ -1152,7 +1157,7 @@ const post = (port, body) =>
     const c = game("?world=ignored", "", { fetch, Blazium: {} }, host);
     const run = (src) => vm.runInContext(src, c);
     await new Promise(setImmediate);
-    assert.strictEqual(run("daily && !WORLD && !menuOn() && !board.local"), true);
+    assert.strictEqual(run("daily && !WORLD && !net.ws && !board.local"), true);
     assert.strictEqual(calls[0][0], host + "/board");
     assert.deepStrictEqual(JSON.parse(calls[0][1].body), { day, v: SIM, id: run("pid") });
     run('w.p.taps = [0]; w.p.pot.score = w.p.pot.peak = 12; die("test")');
@@ -1326,8 +1331,8 @@ const post = (port, body) =>
     render();
     assert(run("results.worlds && campaignIndex() === 0"));
     assert(ink.includes("WORLDS") && !ink.join(" ").includes("NIGHT SKY"));
-    assert(!ink.includes("FRIENDS"), "the multiplayer selector requires a room service");
-    choose("Solo");
+    assert(!ink.includes("FRIENDS") && !ink.includes("SOLO"));
+    choose("Moth");
     assert(run("!results.worlds"));
     render();
     choose("Worlds");
@@ -1361,51 +1366,15 @@ const post = (port, body) =>
     assert.equal(run("worldHash()"), state, "late arrival preserves shared star and sign references");
   }
 
-  // Choosing Solo preserves classic play when Friends rooms are available.
+  // A saved room URL opens the campaign like any other link.
   {
-    const c = worldGame();
-    const run = (src) => vm.runInContext(src, c);
-    assert(run("daily && !WORLD && !menuOn()"));
+    const c = game("?world=home&pin=1234", "/api", { fetch: () => new Promise(() => {}), WebSocket: undefined });
+    const run = src => vm.runInContext(src, c);
+    assert(run('daily && results.worlds && !WORLD && !net.ws && !net.pin'));
     assert(run('selectBoard(false); press(); w.p.state === "play" && daily && !WORLD && !soloCampaign'));
-    assert.match(run("newWorldName()"), /^[a-z]+-[1-9][0-9]$/);
-    run('enterWorld("Lan Terns!")');
-    assert.strictEqual(run("WORLD + ',' + daily + ',' + net.phase"), "lanterns,false,open");
-    assert(run("menuOn()"), "Friends stays available in an unranked room");
-    const sky = "JSON.stringify([w.ra, w.nodes.map((n) => [n.x, n.y, n.r])])";
-    assert.strictEqual(run(sky), vm.runInContext(sky, worldGame("?world=lanterns")), "entering a world gives the same sky as opening it");
-    run('enterWorld("")');
-    assert.strictEqual(run("WORLD + ',' + daily + ',' + net.phase"), ",true,");
-    assert.strictEqual(run("menuOn()"), false, "leaving a room restores the global title");
   }
 
-  // The list: a first tap on a world opens its row, a second flies in it; a locked one asks for its PIN.
-  {
-    const pen = new Proxy(function () {}, {
-      get: (t, k) => (k === "measureText" ? (s) => ({ width: String(s).length * 7 }) : pen),
-      apply: () => pen,
-      set: () => true,
-    });
-    const canvas = { getContext: (k) => (/webgl/.test(k) ? null : pen), addEventListener() {}, focus() {} };
-    const c = worldGame("?world=home", { document: { getElementById: () => canvas, querySelector: () => ({ content: "/api" }) } });
-    const run = (src) => vm.runInContext(src, c);
-    const rows = () => run('menu.rows = [{ name: "aa", here: 1, level: 3 }, { name: "bb", here: 0, level: 0, locked: true }]; menu.at = performance.now() + 1e9');
-    rows();
-    const tapRow = (name) => run(`menu.hits = []; drawMenu(1); (([x, y]) => menuAt(x + 5, y + 5))(menu.hits.find((h) => h[5] === ${JSON.stringify(name)}))`);
-    assert.strictEqual(run("menuSel()"), "home", "the linked room opens first");
-    tapRow("aa");
-    assert.strictEqual(run("menuSel() + ',' + WORLD"), "aa,home", "a first tap opens the row");
-    tapRow("aa");
-    assert.strictEqual(run("WORLD"), "aa", "a second tap flies in it");
-    assert.strictEqual(run("menuSel()"), "aa", "your own world is open");
-    rows();
-    tapRow("bb");
-    tapRow("bb");
-    assert.strictEqual(run("WORLD + ',' + (pad && pad.name)"), "aa,bb", "a locked world asks for its PIN");
-    run('enterWorld("")');
-    assert(run('!menuOn() && !menu.hits.length && !pad'), "room controls cannot intercept the next global tap");
-  }
-
-  // Localization: browser/query detection, live toggle, canvas labels, ASCII room names, and Spanish song fallback.
+  // Localization, mode selection and shared flight.
   {
     const mkCanvas = (ink, colors) => {
       const attrs = {};
@@ -1439,10 +1408,11 @@ const post = (port, body) =>
       menu.hits = []; drawTitle(W / 2, 1);
       (([x,y,r,b]) => menuAt((x+r)/2,(y+b)/2))(menu.hits.find(h => h[5] === "${mode}"));
     `, room);
-    pickMode("Friends");
-    assert(vm.runInContext("menu.friends && menuOn() && !WORLD && !inPublicWorld", room));
+    assert.equal(vm.runInContext("modes.join()", room), "Moth,Worlds");
+    pickMode("Moth");
+    assert(vm.runInContext("!results.worlds && !WORLD && !inPublicWorld", room));
     pickMode("Worlds");
-    assert(vm.runInContext("results.worlds && !menu.friends && !menuOn()", room));
+    assert(vm.runInContext("results.worlds && !WORLD", room));
 
     {
       const sockets = [];
@@ -1508,7 +1478,18 @@ const post = (port, body) =>
       assert.equal(run("phraseRoom"), null);
       assert.equal(sockets[2].readyState, 3);
       run("selectBoard(false);press();syncPhrase(100200,.016)");
-      assert.equal(sockets.length, 3);
+      assert.equal(sockets[3].url.searchParams.get("stage"), "level:1");
+      sockets[3].open();
+      sockets[3].msg("phrase", [one]);
+      assert(run("phraseRoom.peers.size === 1 && w.moths.length === 1"));
+      run('recordLight({ type: "plain", r: 10 }, 0);syncPhrase(100300,.016)');
+      assert.equal(sockets[3].readyState, 3);
+      assert.equal(sockets[4].url.searchParams.get("stage"), "level:2");
+      sockets[4].open();
+      assert(run("!phraseRoom.peers.size && w.p.state === 'play'"));
+      run('die("test");syncPhrase(100400,.016)');
+      assert.equal(sockets[4].readyState, 3);
+      assert.equal(run("phraseRoom"), null);
     }
     const labels = [], hud = mkCanvas(labels);
     const hudGame = () => game("", "", { document: { getElementById: () => hud.canvas, querySelector: () => null } });
@@ -1729,8 +1710,6 @@ const post = (port, body) =>
     assert.strictEqual(esDoc.documentElement.lang, "es");
     assert(esAttrs["aria-label"].includes("Pulsa espacio"));
     assert.strictEqual(runEs('signName({ name: "Taurus" }) + "," + signName({ name: "Scorpius" })'), "Tauro,Escorpio");
-    assert.match(runEs("newWorldName()"), /^[a-z]+-[1-9][0-9]$/, "world names stay ASCII in Spanish");
-
     runEs("selectBoard(false); scrT = 2; drawTitle(W / 2, 1)");
     assert(inkEs.includes("TOCA PARA SALTAR"));
     await new Promise(setImmediate);
@@ -1865,8 +1844,8 @@ const post = (port, body) =>
   // Two screens in one world over the server: a round starts, both see the same taps, both end the same.
   {
     const api = `http://127.0.0.1:${port}/api`;
-    const a = game("?world=pair", api),
-      b = game("?world=pair", api);
+    const a = legacyRoom("pair", api),
+      b = legacyRoom("pair", api);
     const run = (c, src) => vm.runInContext(src, c);
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const until = async (f, ms, what) => {
@@ -1918,7 +1897,7 @@ const post = (port, body) =>
     const locked = await fetch(`http://127.0.0.1:${port}/api/worlds`).then((r) => r.json());
     assert.strictEqual(locked.worlds[0].locked, true, "the world list shows the lock");
     assert(!/"pin"/.test(JSON.stringify(locked)), "the world list never gives the PIN");
-    const c = game("?world=pair", api, { fetch });
+    const c = legacyRoom("pair", api, { fetch });
     await until(() => run(c, "pad && pad.name") === "pair", 3000, "no PIN, so the pad opens");
     assert.strictEqual(run(c, "net.msg"), "locked", "the page says the world is locked");
     for (const d of String((+pin + 1) % 10000).padStart(4, "0")) run(c, `padKey("${d}")`);
@@ -1926,7 +1905,7 @@ const post = (port, body) =>
     assert.strictEqual(rooms.get("pair").peers.size, 2, "a refused moth is not let in");
     run(c, 'padKey("x")');
     assert.strictEqual(run(c, "WORLD"), "", "giving up on the PIN goes back to the daily sky");
-    const d = game("?world=pair&pin=" + pin, api);
+    const d = legacyRoom("pair", api, {}, pin);
     await until(() => run(d, "net.here") === 3 && run(d, "net.locked"), 3000, "the right PIN lets you in");
     run(b, 'netSend({ t: "unlock" })');
     run(a, 'netSend({ t: "ping", c: 0 })');
@@ -1954,15 +1933,15 @@ const post = (port, body) =>
       });
     assert.strictEqual(await refused("name=old&tab=abcdefgh&v=" + (SIM + 1)), "4009 new version", "another version is refused");
     assert.strictEqual(await refused("name=Bad!&tab=abcdefgh&v=" + SIM), "4000 bad name", "a bad name is refused with its reason");
-    const old = game("?world=old", api, { WebSocket: function (u) { return new WebSocket(String(u).replace(/&v=\d+/, "&v=1")); } });
+    const old = legacyRoom("old", api, { WebSocket: function (u) { return new WebSocket(String(u).replace(/&v=\d+/, "&v=1")); } });
     await until(() => run(old, "net.msg") === "NEW VERSION · RELOAD", 3000, "an old page is told to reload");
     await wait(50);
     assert.strictEqual(run(old, "net.ws === null && !netRetry"), true, "an old page stops trying");
     assert(!rooms.has("old"), "a refused page makes no world");
 
     // A socket that drops comes back into an open world: no round runs, and no lock is left over.
-    const a = game("?world=fall", api),
-      b = game("?world=fall", api);
+    const a = legacyRoom("fall", api),
+      b = legacyRoom("fall", api);
     await until(() => run(a, "net.here") === 2 && run(b, "net.here") === 2, 3000, "both here");
     run(a, 'net.phase = "run"; net.locked = true; netConnect()');
     await until(() => run(a, "net.phase") === "open" && run(a, "!net.locked && net.ws.readyState === 1"), 3000, "back in an open world");
@@ -1971,10 +1950,8 @@ const post = (port, body) =>
     // A moth that comes in late watches. Its done is not counted, and one done of two is not enough.
     run(a, "netPress()");
     await until(() => rooms.get("fall").state === "run", 3000, "the round runs");
-    const c = game("?world=fall", api);
+    const c = legacyRoom("fall", api);
     await until(() => run(c, "net.phase") === "watch", 3000, "a late moth watches");
-    assert.strictEqual(run(c, "menuOn()"), true, "a watcher may leave by the list");
-    assert.strictEqual(run(a, "menuOn()"), false, "no list over a moth still flying");
     run(c, 'netSend({ t: "done", r: net.r, h: "x" })');
     run(a, 'netSend({ t: "done", r: net.r, h: "x" })');
     await wait(100);

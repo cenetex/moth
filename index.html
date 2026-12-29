@@ -125,17 +125,7 @@
         (document.querySelector('meta[name="moth:api"]') || {}).content || ""
       ).replace(/\/$/, "");
       const BOARD = API || (document.querySelector('meta[name="moth:board"]') || {}).content || "";
-      // Direct links open unranked Friends rooms.
-      let WORLD = (() => {
-        if (!API) return "";
-        const m = typeof location !== "undefined" && /[?&]world=([^&#]*)/.exec(location.search);
-        if (!m) return "";
-        let n = m[1];
-        try {
-          n = decodeURIComponent(n);
-        } catch (e) {}
-        return n.toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 24);
-      })();
+      let WORLD = "";
       // Being in a world: how many moths, which one is yours (-1 to watch), the round and its taps.
       const net = {
         n: 1,
@@ -160,8 +150,7 @@
         names: [],
         // The world's level: the best score a round in it has ever made.
         lv: 0,
-        // A locked world's PIN: from ?pin=, the pad, or the server when you lock it.
-        pin: (typeof location !== "undefined" && (/[?&]pin=(\d{4})(?:[&#]|$)/.exec(location.search) || [])[1]) || "",
+        pin: "",
         locked: false,
         lockMine: false,
       };
@@ -284,15 +273,8 @@
         "Returning to Worlds": "Volviendo a Mundos",
         "The hole will wake you": "El agujero te despertará",
         "Leave World": "Salir del Mundo",
-        "Solo World": "Mundo en solitario",
         "Unranked · {n} here": "Sin clasificar · {n} aquí",
         "{n} here": "{n} aquí",
-        FRIENDS: "AMIGOS",
-        "LESS ˄": "MENOS ˄",
-        "{n} live": "{n} en vivo",
-        "+ {n} more": "+ {n} más",
-        "NEW ROOM": "NUEVA SALA",
-        "nothing eaten yet": "nada devorado aún",
         plain: "normal",
         drift: "deriva",
         twin: "gemela",
@@ -394,7 +376,6 @@
       // A new simulation gets a fresh daily best as well as fresh ghosts.
       // Bump SIM whenever the rules change. Old taps no longer fit.
       const SIM = 119;
-      // Public Worlds have their own rules. Solo ghosts and Friends keep their original simulation.
       const WORLD_SIM = 2;
       const MORSE = {
         A: ".-", B: "-...", C: "-.-.", D: "-..", E: ".", F: "..-.", G: "--.", H: "....",
@@ -928,8 +909,6 @@
         closePoem();
         const changed = results.worlds !== worlds;
         results.worlds = worlds;
-        menu.friends = menu.big = false;
-        menu.view = menu.drag = null;
         menu.hits = [];
         if (changed) reset(worlds ? campaignIndex() : -1);
       }
@@ -3079,7 +3058,6 @@
           return;
         }
         if (w.p.state === "cocoon") return;
-        if (menu.friends) return;
         if (!WORLD && results.worlds && w.p.state === "ready" && !soloCampaign) return launchCampaign();
         if (w.p.state === "dead" && !WORLD) return playResults();
         if (staleTitle()) startDaily();
@@ -3152,28 +3130,6 @@
         if (e.code === "KeyM" && !e.repeat) toggleMusic();
       });
       addEventListener("contextmenu", (e) => e.preventDefault());
-      // The expanded list scrolls by dragging or with the wheel; a tap that did not move picks.
-      addEventListener("pointermove", (e) => {
-        const d = menu.drag;
-        if (!d) return;
-        if (Math.abs(e.clientY - d.y) > 6) d.moved = true;
-        if (d.moved) menu.scroll = Math.max(0, Math.min(menu.max, d.s - (e.clientY - d.y)));
-      });
-      addEventListener("pointerup", (e) => {
-        const d = menu.drag;
-        menu.drag = null;
-        if (d && !d.moved) menuAt(e.clientX, e.clientY);
-      });
-      cv.addEventListener(
-        "wheel",
-        (e) => {
-          const v = menu.view;
-          if (!v || !menuOn()) return;
-          e.preventDefault();
-          menu.scroll = Math.max(0, Math.min(menu.max, menu.scroll + e.deltaY));
-        },
-        { passive: false },
-      );
       cv.addEventListener("pointerdown", (e) => {
         if (e.button) return;
         e.preventDefault();
@@ -3181,9 +3137,6 @@
           cv.focus({ preventScroll: true });
         } catch (x) {}
         if (pad) return padAt(e.clientX, e.clientY);
-        const v = menu.view;
-        if (v && menuOn() && e.clientX >= v[0] && e.clientX < v[2] && e.clientY >= v[1] && e.clientY < v[3])
-          return void (menu.drag = { y: e.clientY, s: menu.scroll, moved: false });
         if (menuAt(e.clientX, e.clientY) || reading) return;
         if (!inPublicWorld && inCorner(e)) return toggleMusic();
         if (!inPublicWorld && inLang(e)) return toggleLang();
@@ -3205,14 +3158,12 @@
           return adjacentPage(e.code === "ArrowLeft" ? -1 : 1)?.();
         }
         if (e.code === "Escape" && soloCampaign) return leaveSky();
-        if (e.code === "Escape" && menu.friends) return selectBoard(results.worlds);
-        if (menu.friends && (e.code === "Space" || e.code === "Enter")) return enterWorld(newWorldName());
         const title = !WORLD && !soloCampaign && (w.p.state === "dead" || w.p.state === "ready");
         if (title && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
           e.preventDefault();
-          return selectBoard(e.code === "ArrowLeft");
+          return selectBoard(e.code === "ArrowRight");
         }
-        if (title && !menu.friends && results.worlds && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
+        if (title && results.worlds && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
           e.preventDefault();
           return selectStage(campaignIndex() + (e.code === "ArrowUp" ? -1 : 1), true);
         }
@@ -3443,17 +3394,7 @@
           net.agree = o.agree;
         }
       }
-      function newWorldName() {
-        const r = new Uint8Array(2);
-        try {
-          crypto.getRandomValues(r);
-        } catch (e) {
-          r[0] = Math.random() * 256;
-          r[1] = Math.random() * 256;
-        }
-        return ZODIAC[r[0] % ZODIAC.length].name.toLowerCase() + "-" + (10 + (r[1] % 90));
-      }
-      const menu = { friends: false, backToWorlds: true, rows: null, at: -1e9, hits: [], sel: undefined, big: false, scroll: 0, max: 0, view: null, drag: null };
+      const menu = { hits: [] };
       const SEATS = 8;
       const KINDS = [
         ["plain", "#00dcff"],
@@ -3464,223 +3405,6 @@
         ["sign", "#f4f0ff"],
         ["revive", mothCol(0)],
       ];
-      // In a round the list shows only while you watch or your moth is down, so you can leave.
-      const menuOn = () => {
-        if (inPublicWorld || pad) return false;
-        if (!WORLD) return menu.friends;
-        if (net.phase !== "open") return (!mine() || mine().state === "dead") && (w.p.state !== "dead" || w.p.deadT > 0.45);
-        return w.p.state === "ready" || (w.p.state === "dead" && w.p.deadT > 0.45);
-      };
-      function menuLoad() {
-        menu.at = performance.now();
-        if (!API) return (menu.rows = []);
-        fetch(API + "/worlds")
-          .then((r) => r.json())
-          .then((b) => (menu.rows = Array.isArray(b.worlds) ? b.worlds.filter((x) => x && typeof x.name === "string") : []))
-          .catch(() => (menu.rows = menu.rows || []));
-      }
-      // The open row: the one picked, else the world you are in.
-      const menuSel = () => (menu.sel !== undefined ? menu.sel : WORLD || null);
-      // A tap on a world: the first picks it, the second flies in it (or asks for its PIN).
-      function menuPick(name, locked) {
-        if (menuSel() !== name) return void (menu.sel = name);
-        if (name !== WORLD) locked ? openPad(name) : enterWorld(name);
-      }
-      function lockIcon(x, y, s, col) {
-        g.strokeStyle = g.fillStyle = col;
-        g.lineWidth = s * 0.22;
-        g.beginPath();
-        g.arc(x, y - s * 0.35, s * 0.32, Math.PI, 0);
-        g.stroke();
-        g.fillRect(x - s * 0.5, y - s * 0.35, s, s * 0.75);
-      }
-      // Small coloured dots, each with how many of that kind of star the hole has eaten, and the
-      // kind's name when there is room.
-      function drawStats(st, x, y, x1, u) {
-        const all = KINDS.filter(([k]) => +(st || {})[k] > 0);
-        if (!all.length) return text(t("nothing eaten yet"), x, y, 10 * u, "rgba(255,255,255,.35)", 600, "left");
-        g.font = `600 ${10 * u}px ${FONT}`;
-        const label = (k, named) => String(+st[k]) + (named ? " " + t(k) : "");
-        const wide = (named) => all.reduce((s, [k]) => s + 9 * u + g.measureText(label(k, named)).width + 10 * u, 0);
-        const named = wide(true) <= x1 - x;
-        for (const [k, col] of all) {
-          const txt = label(k, named),
-            wd = 9 * u + g.measureText(txt).width;
-          if (x + wd > x1) return;
-          g.fillStyle = col;
-          g.beginPath();
-          g.arc(x + 3 * u, y - 3.5 * u, 3 * u, 0, TAU);
-          g.fill();
-          text(txt, x + 9 * u, y, 10 * u, "rgba(255,255,255,.62)", 600, "left");
-          g.font = `600 ${10 * u}px ${FONT}`;
-          x += wd + 10 * u;
-        }
-      }
-      function drawMenu(u) {
-        if (performance.now() - menu.at > 5000) menuLoad();
-        u = Math.min(u, 1.1);
-        const mw = Math.min(W - 24, 330 * u),
-          x0 = (W - mw) / 2,
-          x1 = x0 + mw,
-          pd = 12 * u,
-          tx = x0 + pd + 18 * u,
-          rh = 30 * u,
-          oh = 22 * u,
-          head = 26 * u,
-          foot = 42 * u,
-          bottom = H * 0.95 - 28 * u;
-        let top = menu.friends ? H * 0.36 : menu.big ? Math.max(8, H * 0.08) : H * 0.6;
-        if (w.p.state === "dead" && !menu.big && !menu.friends) top = Math.max(top, H * 0.22 + 110 * u + w.moths.length * 22 * u);
-        // On a short screen there are fewer rows, but the buttons stay so a player can always leave.
-        const all = menu.rows || [],
-          seen = all.find((x) => x.name === WORLD) || {},
-          here = WORLD ? { ...seen, name: WORLD, here: net.here, level: Math.max(net.lv || 0, seen.level || 0), locked: net.locked } : null,
-          others = all.filter((x) => x.name !== WORLD),
-          sel = menuSel(),
-          opens = all.some((x) => x.name === sel) || here ? oh : 0;
-        // Always room for one row and its open line, so a tapped world can be joined.
-        top = Math.max(8, Math.min(top, bottom - head - foot - (all.length || here ? rh + opens + (others.length > 1 ? rh : 0) : 0)));
-        let slots = Math.max(0, Math.floor((bottom - top - head - foot - opens) / rh));
-        const pin = here && (slots > 0 || menu.big);
-        if (pin) slots--;
-        let rows = others,
-          more = 0;
-        if (!menu.big && others.length > slots) {
-          rows = others.slice(0, Math.max(0, slots - 1));
-          more = others.length - rows.length;
-        }
-        const list = (pin ? [here] : []).concat(rows),
-          open = list.some((x) => x.name === sel);
-        // Expanded, the rows scroll in a window between the header and the buttons.
-        const body = list.length * rh + (open ? oh : 0) + (more ? rh : 0),
-          win = menu.big ? Math.max(rh, Math.min(body, bottom - top - head - foot)) : body,
-          h = head + win + foot;
-        menu.max = Math.max(0, body - win);
-        menu.scroll = Math.max(0, Math.min(menu.scroll, menu.max));
-        menu.view = menu.big ? [x0, top + head, x1, top + head + win] : null;
-        panel(x0, top, mw, h, 12 * u, ratiA(RATI.surface, 0.92), RATI.line);
-        spaced("0.18em");
-        text(t("FRIENDS"), x0 + pd, top + 17 * u, 10 * u, RATI.flareLight, 800, "left");
-        spaced("0px");
-        const live = all.filter((x) => x.name !== WORLD && x.here > 0).length + (here && here.here > 0 ? 1 : 0);
-        text(menu.rows ? (menu.big ? t("LESS ˄") : live ? t("{n} live", { n: live }) : "") : "…", x1 - pd, top + 17 * u, 10 * u, menu.big ? "rgba(255,255,255,.7)" : "rgba(255,255,255,.45)", menu.big ? 700 : 600, "right");
-        if (menu.big) menu.hits.push([x0, top, x1, top + head, () => ((menu.big = false), (menu.scroll = 0))]);
-        let y = top + head - (menu.big ? menu.scroll : 0);
-        const y0 = top + head,
-          y1 = top + head + win,
-          hit = (a, b, c, d, go, name) => {
-            if (d <= y0 || b >= y1) return;
-            menu.hits.push([a, Math.max(b, y0), c, Math.min(d, y1), go, name]);
-          };
-        g.save();
-        g.beginPath();
-        g.rect(x0, y0, mw, win);
-        g.clip();
-        const rule = () => {
-          g.fillStyle = "rgba(255,255,255,.06)";
-          g.fillRect(x0 + pd, y, mw - 2 * pd, 1);
-        };
-        for (const x of list) {
-          const mineRow = x === here,
-            on = x.name === sel,
-            lv = x.level || 0,
-            col = worldCol(lv),
-            name = lv > 0 ? col : "rgba(255,255,255,.85)",
-            n = Math.min(SEATS, x.here || 0),
-            mid = y + rh / 2;
-          rule();
-          if (on) {
-            g.fillStyle = ratiA(RATI.flare, 0.07);
-            g.fillRect(x0 + 1, y + 1, mw - 2, rh + oh - 1);
-          }
-          // The orb: the world's colour, glowing while moths are in it, ringed if you are there.
-          g.save();
-          if (n > 0) {
-            g.shadowColor = col;
-            g.shadowBlur = 10 * u;
-          }
-          g.fillStyle = col;
-          g.beginPath();
-          g.arc(x0 + pd + 5 * u, mid, 4 * u, 0, TAU);
-          g.fill();
-          g.restore();
-          if (mineRow) {
-            g.strokeStyle = RATI.flare;
-            g.lineWidth = 1.2 * u;
-            g.beginPath();
-            g.arc(x0 + pd + 5 * u, mid, 7.5 * u, 0, TAU);
-            g.stroke();
-          }
-          text(x.name.toUpperCase(), tx, mid + 4.5 * u, 13 * u, name, mineRow ? 800 : 700, "left");
-          if (x.locked) lockIcon(x1 - pd - 5 * u, mid + 3 * u, 10 * u, "rgba(255,255,255,.6)");
-          else {
-            const full = n >= SEATS;
-            for (let i = 0; i < SEATS; i++) {
-              g.fillStyle = i < n ? (full ? RATI.danger : RATI.flare) : "rgba(255,255,255,.14)";
-              g.beginPath();
-              g.arc(x1 - pd - 2.5 * u - (SEATS - 1 - i) * 7 * u, mid, 2.4 * u, 0, TAU);
-              g.fill();
-            }
-          }
-          const pick = () => menuPick(x.name, !mineRow && x.locked);
-          hit(x0, y, x1, y + rh, pick, x.name);
-          y += rh;
-          if (!on) continue;
-          // The open line: what this world's hole has eaten, and what a tap does.
-          const right = mineRow
-            ? net.lockMine
-              ? t("PIN {pin}  ·  UNLOCK", { pin: net.pin })
-              : net.locked
-                ? t("LOCKED")
-                : net.ws
-                  ? t("LOCK")
-                  : ""
-            : x.locked
-              ? t("PIN ›")
-              : n >= SEATS
-                ? t("FULL")
-                : t("JOIN ›");
-          g.font = `800 ${11 * u}px ${FONT}`;
-          const rw = right ? g.measureText(right).width + 12 * u : 0;
-          drawStats(x.stats, tx, y + 14 * u, x1 - pd - rw, u);
-          if (right) text(right, x1 - pd, y + 14 * u, 11 * u, n >= SEATS && !mineRow ? RATI.danger : RATI.flare, 800, "right");
-          if (mineRow) {
-            const can = net.ws && (!net.locked || net.lockMine);
-            hit(x0, y, x1 - pd - rw, y + oh, null);
-            hit(x1 - pd - rw, y, x1, y + oh, can ? () => netSend({ t: net.locked ? "unlock" : "lock" }) : null);
-          } else hit(x0, y, x1, y + oh, pick);
-          y += oh;
-        }
-        if (more) {
-          rule();
-          text(t("+ {n} more", { n: more }), tx, y + rh / 2 + 4 * u, 11 * u, "rgba(255,255,255,.5)", 700, "left");
-          hit(x0, y, x1, y + rh, () => ((menu.big = true), (menu.scroll = 0)));
-          y += rh;
-        }
-        g.restore();
-        // A thin bar shows where the list is scrolled to.
-        if (menu.max > 0) {
-          const bh2 = (win * win) / (win + menu.max);
-          g.fillStyle = "rgba(255,255,255,.18)";
-          g.fillRect(x1 - 4 * u, y0 + (menu.scroll / menu.max) * (win - bh2), 2 * u, bh2);
-        }
-        y = y1;
-        // The button: a new world.
-        const by = y + 7 * u,
-          bh = foot - 14 * u,
-          bw = WORLD ? (mw - 3 * pd) / 2 : mw - 2 * pd;
-        const button = (bx, label, col, go) => {
-          panel(bx, by, bw, bh, 8 * u, "rgba(255,255,255,.05)", "rgba(255,255,255,.1)");
-          spaced("0.12em");
-          text(label, bx + bw / 2, by + bh / 2 + 4 * u, 11 * u, col, 800);
-          spaced("0px");
-          menu.hits.push([bx, by, bx + bw, by + bh, go]);
-        };
-        if (WORLD) button(x0 + pd, "‹ MOTH", RATI.ink, () => enterWorld(""));
-        button(x1 - pd - bw, t("NEW ROOM"), RATI.flare, () => enterWorld(newWorldName()));
-        menu.hits.push([x0, top, x1, top + h, null]);
-      }
-      // A tap on the list: true if the list took it.
       function menuAt(x, y) {
         const hit = menu.hits.find((h) => x >= h[0] && x < h[2] && y >= h[1] && y < h[3]);
         if (!hit) return false;
@@ -3745,16 +3469,9 @@
       function enterWorld(name, pin = "") {
         inPublicWorld = soloCampaign = false;
         campaignStage = -1;
-        if (menu.friends) menu.backToWorlds = results.worlds;
-        menu.friends = false;
-        results.worlds = !name && menu.backToWorlds;
+        results.worlds = !name;
         pad = null;
         menu.hits = [];
-        menu.view = menu.drag = null;
-        menu.big = false;
-        menu.scroll = 0;
-        menu.sel = undefined;
-        menu.at = -1e9;
         name = String(name).toLowerCase().replace(/[^a-z0-9-]/g, "").slice(0, 24);
         netDrop();
         netWait = 2000;
@@ -3770,7 +3487,7 @@
         netConnect();
       }
 
-      // A phrase shares flight poses only. Peers never enter the local simulation or replay.
+      // A level shares flight poses only. Peers never enter the local simulation or replay.
       let phraseRoom = null;
       const mothHeading = m => m.node ? m.ang + m.dir * HPI : Math.atan2(m.vy, m.vx);
       function leavePhrase() {
@@ -3801,8 +3518,8 @@
         room.seen = time;
       }
       function syncPhrase(now, dt) {
-        const id = soloCampaign && !WORLD && !tunnel && !w.gate && !document.hidden &&
-          w.p.state === "play" && STAGES[w.stage]?.id;
+        const id = !WORLD && !tunnel && !w.gate && !document.hidden && w.p.state === "play" &&
+          (soloCampaign ? STAGES[w.stage]?.id : soloFlight() && "level:" + (quest.done + 1));
         if (phraseRoom && phraseRoom.id !== id) leavePhrase();
         if (!id || !API || typeof WebSocket === "undefined") return;
         const room = phraseRoom ??= { id, peers: new Map(), wait: 1000, retry: 0, next: 0 };
@@ -6144,7 +5861,7 @@ void main(){
         // Keep the silhouette and the timing cue clear of flares and score pops.
         for (const m of w.moths)
           if (m !== w.p && m.state !== "dead") drawPlayer(m);
-        if (phraseRoom && soloCampaign && !w.gate && !tunnel) drawPhrasePeers();
+        if (phraseRoom && w.p.state === "play" && !w.gate && !tunnel) drawPhrasePeers();
         if (tunnel) drawCrossing(tunnel.t);
         if (!tunnel && target) drawBoostAim(target);
         if (!tunnel && w.p.state !== "dead") drawPlayer(w.p, gather);
@@ -6227,7 +5944,6 @@ void main(){
         }
         if (WORLD && (!inPublicWorld || w.p.state !== "dead")) drawWorld(u);
         if (soloCampaign) drawJourney(u);
-        if (menuOn()) drawMenu(u);
         if (pad) drawPad(u);
       }
 
@@ -6674,7 +6390,7 @@ void main(){
         shade.addColorStop(1, "rgba(5,4,18,.88)");
         g.fillStyle = shade;
         g.fillRect(0, 0, W, H);
-        if (results.worlds || menu.friends) return;
+        if (results.worlds) return;
         for (let i = 0; i < signFigures.length; i++) {
           if (!(quest.signs & (1 << i))) continue;
           const angle = TAU * i / signFigures.length - HPI;
@@ -6802,14 +6518,17 @@ void main(){
           x += (questGroupSpan(need) + QUEST_SEP) * gap;
         });
       }
-      function drawQuest(u) {
-        const age = quest.last ? scrT - quest.last.time : -1;
-        const row = age >= 0 && age < 0.7 ? quest.last : quest;
-        const span = questSpan(row);
-        const gap = Math.min(23 * u, (W - 40 * u) / span);
-        const half = gap * span / 2;
-        shadeQuest(W / 2, 30 * u, half + 30 * u, 35 * u);
-        drawQuestStars(row, W / 2, 30 * u, gap, age, row === quest);
+      function drawQuest(u, title = false) {
+        const age = !title && quest.last ? scrT - quest.last.time : -1;
+        const row = age >= 0 && age < .7 ? quest.last : quest;
+        const number = String(quest.done + (row === quest ? 1 : 0));
+        const label = (number.length * 10 + 10) * u, span = questSpan(row);
+        const size = title ? Math.min(34 * u, H * .068) : 23 * u;
+        const gap = Math.min(size, (W - 40 * u - label) / span);
+        const half = (gap * span + label) / 2, y = title ? H * .838 : 30 * u;
+        shadeQuest(W / 2, y, half + size, size * 1.4);
+        text(number, W / 2 - half, y + 5 * u, 15 * u, RATI.flare, 800, "left");
+        drawQuestStars(row, (W + label) / 2, y, gap, age, !title && row === quest);
       }
       function drawHud(cx, u) {
         if (soloFlight()) drawQuest(u);
@@ -6831,9 +6550,11 @@ void main(){
           ),
         );
       }
-      const modes = API ? ["Worlds", "Solo", "Friends"] : ["Worlds", "Solo"];
+      const modes = ["Moth", "Worlds"];
       function drawModes(cx, y, width, h, u) {
-        const active = menu.friends ? "Friends" : results.worlds ? "Worlds" : "Solo";
+        const active = results.worlds ? "Worlds" : "Moth";
+        g.fillStyle = ratiA(RATI.muted, .58);
+        g.fillRect(cx - .5 * u, y - 7 * u, u, 14 * u);
         const cell = width / modes.length;
         spaced("0.10em");
         modes.forEach((mode, i) => {
@@ -6844,16 +6565,13 @@ void main(){
             g.fillStyle = col;
             g.fillRect(x + cell * 0.23, y + 11 * u, cell * 0.54, 2 * u);
           }
-          menu.hits.push([x, y - h / 2, x + cell, y + h / 2, () => {
-            if (mode === "Friends") menu.friends = true;
-            else selectBoard(mode === "Worlds");
-          }, mode]);
+          menu.hits.push([x, y - h / 2, x + cell, y + h / 2, () => selectBoard(mode === "Worlds"), mode]);
         });
         spaced("0px");
       }
       function drawRankings(cx) {
         const compact = H < 400, u = Math.min(W / 362, Math.max(0.87, Math.min(H / 490, 1.5)));
-        if (results.worlds || menu.friends) {
+        if (results.worlds) {
           g.fillStyle = "rgba(5,2,16,.72)";
           g.fillRect(0, 0, W, H);
           return drawTitle(cx, u);
@@ -7220,15 +6938,8 @@ void main(){
           spaced("0px");
           drawModes(cx, H * 0.25, Math.min(W - 24, 332 * full), Math.max(40, 44 * full), full);
         }
-        if (menu.friends) return g.restore();
         if (results.worlds && !WORLD) drawStage(cx, full);
-        else if (!WORLD) {
-          const span = questSpan(quest);
-          const gap = Math.min(34 * full, H * 0.068, (W - 40) / span);
-          const y = H * 0.838;
-          shadeQuest(cx, y, gap * (span / 2 + 1), gap * 1.4);
-          drawQuestStars(quest, cx, y, gap);
-        }
+        else if (!WORLD) drawQuest(full, true);
         g.restore();
         drawLeap(cx, full);
       }
@@ -7330,7 +7041,7 @@ void main(){
         last = t;
         scrT += d;
         if (staleTitle()) startDaily();
-        if (soloCampaign || phraseRoom) syncPhrase(t, d);
+        if (API || phraseRoom) syncPhrase(t, d);
         if (API && soloCampaign && !tunnel && !w.gate) {
           const signal = signals[w.stage];
           if (Date.now() >= signal.nextSync + 17000) syncLetters(signal);
@@ -7370,13 +7081,7 @@ void main(){
         }
         requestAnimationFrame(frame);
       }
-      if (daily) startDaily();
-      else {
-        loadBest();
-        reset();
-        netConnect();
-      }
-      if (WORLD) window.mothNet = net;
+      startDaily();
       try {
         cv.focus({ preventScroll: true });
       } catch (e) {}
