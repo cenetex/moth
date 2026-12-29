@@ -7214,11 +7214,26 @@ void main(){
         g.save();
         g.globalAlpha = eOut(seg(scrT, 0, 0.5));
         const inline = compact && !WORLD;
-        drawMoth(inline ? cx - 60 * full : cx, H * (WORLD ? 0.165 : inline ? 0.115 : 0.09) + (RM ? 0 : Math.sin(time * 1.6) * 3 * u),
+        // The wordmark: gold caps with a soft glow, beside the moth on short screens, under it otherwise.
+        const size = (inline ? 26 : 30) * full, half = 10.5 * 3.2 * u;
+        spaced("0.28em");
+        g.font = `800 ${size}px ${FONT}`;
+        const wide = g.measureText("MOTH").width, gap = 12 * full;
+        spaced("0px");
+        const mothX = inline ? cx - (2 * half + gap + wide) / 2 + half : cx, mothY = H * (WORLD ? 0.165 : inline ? 0.115 : 0.09);
+        drawMoth(mothX, mothY + (RM ? 0 : Math.sin(time * 1.6) * 3 * u),
           -HPI, wingBeat(time * 4, 0.84, 0.16), "#fff3cf", (WORLD ? 4.5 : 3.2) * u, "#ffb02e");
         if (!WORLD) {
+          const y = inline ? mothY + size * 0.36 : Math.min(H * 0.25 - 22 * full, Math.max(H * 0.195, mothY + half + 3 * u + size * 0.73 + 6 * full));
+          const fill = g.createLinearGradient(0, y - size * 0.73, 0, y);
+          fill.addColorStop(0, RATI.flareLight);
+          fill.addColorStop(1, "#ffb02e");
           spaced("0.28em");
-          text("MOTH", inline ? cx + 22 * full : cx, inline ? H * 0.115 + 7 * full : H * 0.195, 20 * full, RATI.ink, 800);
+          g.save();
+          g.shadowColor = ratiA(RATI.flare, 0.55);
+          g.shadowBlur = 12 * full;
+          text("MOTH", inline ? mothX + half + gap + wide / 2 : cx, y, size, fill, 800);
+          g.restore();
           spaced("0px");
           drawModes(cx, H * 0.25, Math.min(W - 24, 332 * full), Math.max(40, 44 * full), full);
         }
