@@ -753,4 +753,51 @@ vm.runInContext(`
   assert.equal(campaignKey, "moth.worlds.lamp.v2.cleared");
   assert.equal(signalFor(0).key, "moth.worlds.lamp.v2.groups.moth.MOTH");
 `, campaignContext());
+storage.clear();
+vm.runInContext(`
+  const labels = { en: "Moths", es: "Polillas", zh: "飞蛾", ru: "Мотыльки" };
+  for (const code of languages) {
+    setLang(code);
+    unlockStages(anthologyStart + 1);
+    selectStage(anthologyStart, true);
+    assert.equal(reading.title, labels[code]);
+    assert.equal(reading.code, code);
+    assert(!adjacentPage(1));
+    showPage(true);
+    assert.equal(reading.code, "fr");
+    assert(!adjacentPage(1), "the original cannot bypass a language's unlocks");
+    returnToTrail();
+    unlockStages(versesStart);
+    let total = 0;
+    for (let i = anthologyStart; i < versesStart; i++) {
+      const stage = STAGES[i];
+      const [english, source] = stage.work.pages[stage.page];
+      const primary = pageText(stage, false), alternate = pageText(stage, true);
+      const nativeRussian = code === "ru" && stage.work.lang === "RU";
+      assert.equal(primary.code, code);
+      assert.equal(primary.verse.length, english.length);
+      assert.equal(primary.pair.length, 2);
+      assert.notEqual(...primary.pair);
+      assert.deepEqual(alternate.verse, nativeRussian ? english : source);
+      if (nativeRussian) assert.deepEqual(primary.verse, source);
+      if (code !== "en") assert.notDeepEqual(primary.verse, english);
+      assert(primary.title && (!stage.work.section || primary.subtitle));
+      assert(primary.verse.every(line => line.trim() && !line.includes("|")));
+      total += primary.verse.length;
+    }
+    assert.equal(total, 2212);
+    selectStage(anthologyStart + 27, true);
+    const first = reading.lines.map(r => r.line);
+    showPage(true);
+    adjacentPage(1)();
+    assert.equal(reading.code, "zh");
+    showPage(false);
+    adjacentPage(-1)();
+    assert.deepEqual(reading.lines.map(r => r.line), first);
+    selectStage(versesStart - 1, true);
+    assert(!adjacentPage(1));
+    assert.equal(reading.code, code);
+    returnToTrail();
+  }
+`, campaignContext());
 console.log("Campaign and classic replay checks passed.");
