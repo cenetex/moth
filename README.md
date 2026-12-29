@@ -18,7 +18,8 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 - Each small black hole offers you one free bounce. Its mint ring goes dark when used.
 - Watch an ember’s fuse. When it runs out or the big hole swallows the ember, the blast throws off riders and can ignite nearby embers.
 - Music starts in zone 2 or on arrival in Jungle. New songs queue behind the current track, even across wormholes and retries. Press **M** to toggle it.
-- Moth supports English and Spanish, detected from your browser language (or `?lang=en` / `?lang=es`). Off the sky, tap **EN · ES** in the top-right corner to switch.
+- Tap **EN · ES · 中 · RU** in the top right before a flight. The browser language sets your first choice. Each translation has its own Worlds trail, unfinished marks and letter records. Numbered Moth progress stays the same when you change languages.
+- Players share the same sky on each level across languages. Spanish keeps its accents on screen and gives Ñ and Ü their own signals. Russian uses Cyrillic Morse with Е/Ё and Ь/Ъ sharing signals. Chinese uses four short Morse numbers per character from [Unicode’s mainland telegraph table](https://www.unicode.org/reports/tr38/#kMainlandTelegraph). The illustrated anthology keeps its complete English and original texts.
 
 ![A flight in Moth](docs/play.jpg)
 

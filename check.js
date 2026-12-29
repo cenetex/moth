@@ -1733,7 +1733,7 @@ const post = (port, body) =>
     assert(inkEs.includes("Vuelo no verificado"));
     assert.strictEqual(runEs("boardMsg"), "Flight not verified", "canonical error state stays intact");
 
-    runEs("toggleLang()");
+    runEs('setLang("en")');
     assert.strictEqual(runEs("lang"), "en");
     assert.strictEqual(esDoc.documentElement.lang, "en");
     assert.strictEqual(esGame.localStorage.getItem("moth.lang"), "en");
