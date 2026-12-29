@@ -143,12 +143,17 @@ vm.runInContext(`
     assert.equal(keyFeedback(mark, ms).color, RATI.flareLight);
     assert.equal(keyFeedback(3 - mark, ms).color, RATI.mint);
   }
-  const keyed = [];
+  const keyed = [], calls = [];
   for (const mark of "--" + "---" + "-" + "....") {
+    if (morseCall) {
+      assert.equal(morseCall.row, signals[0].rows[signals[0].index]);
+      calls.push(morseCall.marks.map(m => Math.round(1000 * (m.end - m.at))).join());
+    }
     const expected = mark === "-" ? 2 : 1;
     assert.equal(nextMark(), expected);
     const node = w.p.node;
     keyDown("Space", 1000);
+    assert(!morseCall, "the first answer takes over immediately");
     keyUp("Enter", 1020);
     assert.equal(w.p.node, node, "another release cannot key the mark");
     for (let i = 0; i < (expected === 2 ? 18 : 5); i++) step();
@@ -161,7 +166,8 @@ vm.runInContext(`
     assert.equal(w.p.keyStreak, streak, "automatic hops do not count as inputs");
     keyed.push(w.p.hops);
   }
-  assert(w.gate && !nextMark());
+  assert.deepEqual(calls, ["300,300", "300,300,300", "300", "100,100,100,100"]);
+  assert(w.gate && !nextMark() && !morseCall);
   assert.equal(signals[0].index, 4);
   assert.equal(keyed.join(), "2,4,6,8,10,12,13,14,15,16", "every dash earns two centre hits, every dot one");
   assert.equal(campaignCleared(), 1);
@@ -172,6 +178,7 @@ vm.runInContext(`
   flyThrough(16);
   assert.equal(w.stage, 1);
   assert.equal(w.p.wordStreak, 1, "a wormhole carries the count into MOON");
+  assert.equal(morseCall.row, signals[1].rows[0], "the new opening letter calls on emergence");
   tickToCatch();
   press();
   assert.equal(w.p.wordStreak, 1, "the setup leap is free");
@@ -179,6 +186,63 @@ vm.runInContext(`
   w.p.deadT = 1;
   press();
   assert.equal(w.p.wordStreak, 0, "a retry starts a fresh run");
+  assert(morseCall);
+  leaveSky();
+  assert(!morseCall);
+  selectBoard(false);
+  press();
+  assert(!morseCall, "Classic has no letter calls");
+`, campaignContext());
+storage.clear();
+vm.runInContext(`
+  const tones = [];
+  ac = {
+    currentTime: 5, state: "running",
+    createOscillator() {
+      return { frequency: {}, connect() {}, start(t) { this.at = t; tones.push(this); }, stop(t) { this.end = t; } };
+    },
+    createGain() {
+      return { connect() {}, gain: { setValueAtTime() {}, linearRampToValueAtTime() {},
+        exponentialRampToValueAtTime() {}, cancelScheduledValues() {} } };
+    }
+  };
+  const ms = t => Math.round(t * 1000);
+  for (const [code, expected] of [["es", ".--."], ["ru", "--"], ["zh", "--... ...-- --... -.."]]) {
+    setLang(code);
+    assert(!morseCall, "browsing stages is silent");
+    press();
+    const { row, marks, voice } = morseCall;
+    const tone = voice.tone;
+    assert.equal(tones.at(-1), tone);
+    assert.equal(tone.at, marks[0].at);
+    assert.equal(tone.end, marks.at(-1).end);
+    let pattern = "";
+    for (const [i, m] of marks.entries()) {
+      if (i) {
+        const gap = ms(m.at - marks[i - 1].end);
+        assert(gap === 100 || gap === 300);
+        if (gap === 300) pattern += " ";
+      }
+      ac.currentTime = m.at - .01;
+      assert.equal(calledMark(row), -1);
+      ac.currentTime = m.at + .01;
+      assert.equal(calledMark(row), i);
+      pattern += ms(m.end - m.at) === 100 ? "." : "-";
+    }
+    assert.equal(pattern, expected);
+    leaveSky();
+    assert.equal(ms(tone.end - ac.currentTime), 6, "the scheduled call fades on exit");
+  }
+  setLang("en");
+  store(signals[0].key, "1");
+  selectStage(0);
+  press();
+  assert.equal(morseCall.marks.map(m => m.i).join(), "1", "resume with only the unanswered dash");
+  const tone = morseCall.voice.tone;
+  for (let i = 0; i < 100 && !w.p.node; i++) step();
+  keyDown(1, 0);
+  assert(keyPress && !morseCall);
+  assert.equal(ms(tone.end - ac.currentTime), 6, "answering cancels the rest of the sound");
 `, campaignContext());
 storage.clear();
 vm.runInContext(`
