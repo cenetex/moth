@@ -65,11 +65,11 @@ function message(ws, type) {
   });
 }
 
-async function letters(stage, best, status = 200, client = "192.0.2.1") {
+async function letters(stage, best, status = 200, client = "192.0.2.1", stages) {
   const r = await fetch(api + "/letters", {
     method: "POST",
     headers: { "content-type": "application/json", "fly-client-ip": client },
-    body: JSON.stringify({ stage, best }),
+    body: JSON.stringify({ stage, best, stages }),
   });
   const data = await r.json();
   assert.equal(r.status, status, JSON.stringify(data));
@@ -94,6 +94,9 @@ async function letterChecks() {
   const merged = { best: [2, 6, 1, 1, 0] };
   assert.deepEqual(await letters("a-lamp", [1, 6, 0, 1, 0], 200, "192.0.2.2"), merged);
   fs.mkdirSync(tmp);
+  const read = (ids, status) => letters(undefined, undefined, status, "192.0.2.4", ids);
+  assert.deepEqual(await read(["moth", "a-lamp"]), { records: [[], merged.best] });
+  for (const ids of [null, [], ["unknown"], Array(11).fill("moth")]) await read(ids, 400);
   assert.deepEqual(await letters("a-lamp", merged.best), merged, "ties do not write");
   assert.deepEqual(await letters("a-lamp", first), merged, "stale reports cannot lower records");
   fs.rmdirSync(tmp);

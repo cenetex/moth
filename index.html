@@ -619,6 +619,26 @@
           if (Number.isInteger(rank) && rank > into[i] && rank <= 6) into[i] = rank;
         }
       }
+      function wordRank(best, start, length) {
+        let rank = 6;
+        for (let j = start; j < start + length; j++) rank = Math.min(rank, best[j]);
+        return rank;
+      }
+      async function readRecords(lines) {
+        const list = lines.map(row => signalFor(row.stage));
+        for (const s of list) mergeLetters(s.best, store(s.key + ".best"));
+        if (!API) return;
+        try {
+          const res = await fetch(API + "/letters", {
+            method: "POST", headers: { "content-type": "text/plain" },
+            body: JSON.stringify({ stages: list.map(s => s.id) }), signal: AbortSignal.timeout?.(8000),
+          });
+          if (!res.ok) return;
+          const { records } = await res.json();
+          list.forEach((s, i) => mergeLetters(s.global, records[i]));
+          redraw = true;
+        } catch {}
+      }
       async function syncLetters(signal, improved = false) {
         if (!API) return;
         const wait = (signal.nextSync || 0) - Date.now();
@@ -857,6 +877,7 @@
           const title = next === openingLength - 1 ? "Moth Worlds" : null;
           reading = { resume: reading?.resume ?? campaignIndex(), start, lines, title,
             since: reading?.start === start ? reading.since : time };
+          readRecords(lines);
           const label = lines.map(r => r.line);
           if (title) label.unshift(title, t(CHAPTER));
           cv.setAttribute?.("aria-label", label.join("\n"));
@@ -3900,6 +3921,7 @@
           let x = cx - (cells * cell + extra) / 2;
           for (let i = from; i < to; i++) {
             const current = j <= count && count < j + words[i].length;
+            const earned = onTrail && cleared(stage) ? wordRank(active.best, j, words[i].length) : null;
             for (let n = 0; n < words[i].length; n++, j++) {
               const row = active.rows[j], live = j === count;
               const done = decoded(j);
@@ -3927,8 +3949,8 @@
                   dx += length + unit;
                 }
               }
-              const best = active.best[j], high = active.global[j];
-              const color = best ? KINDS[best - 1][1] : RATI.ink;
+              const best = active.best[j], high = active.global[j], rank = earned ?? best;
+              const color = rank ? KINDS[rank - 1][1] : RATI.ink;
               if (reveal > 0) {
                 const size = Math.min(16 * u, cell * 0.81) * (0.45 + 0.55 * eOut(reveal));
                 if (reveal < 1) g.globalAlpha = reveal;
@@ -6870,6 +6892,35 @@ void main(){
           y += size * .3;
         }
       }
+      function drawVerseRecord(row, cx, y, size, width, selected, serif = false) {
+        const s = signalFor(row.stage);
+        const face = serif ? "px Georgia, 'Times New Roman', serif" : "px " + FONT;
+        g.save();
+        g.font = (selected ? "700 " : "500 ") + size + face;
+        g.textAlign = "center";
+        const spans = Array.from(row.line, ch => Math.max(size * .47, g.measureText(ch).width + size * .1));
+        const total = spans.reduce((a, b) => a + b, 0);
+        const scale = Math.min(1, width / total);
+        g.translate(cx, y);
+        g.scale(scale, scale);
+        let x = -total / 2, j = 0, part = 0, rank = 0;
+        for (let i = 0; i < spans.length; i++) {
+          const ch = row.line[i], mid = x + spans[i] / 2;
+          x += spans[i];
+          if (ch === " ") continue;
+          if (!i || row.line[i - 1] === " ") rank = wordRank(s.best, j, s.words[part++].length);
+          const color = rank ? KINDS[rank - 1][1] : RATI.ink;
+          g.shadowColor = color;
+          g.shadowBlur = selected ? size * .32 : 0;
+          g.fillStyle = color;
+          g.fillText(ch, mid, 0);
+          if (ch === "?") continue;
+          const high = s.global[j], mine = s.best[j++];
+          questStar(mid, size * .45, size * .19, high ? KINDS[high - 1][1] : "#585574",
+            high > 0 && mine === high, Math.max(.75, size * .05));
+        }
+        g.restore();
+      }
       function drawPrologue(cx, bottom, edge, stage) {
         const art = illustration();
         const spread = W >= H && !plate.failed;
@@ -6893,11 +6944,8 @@ void main(){
         spaced("0.1em");
         text(t(CHAPTER), cx, y + 2.35 * step, Math.max(10, step * .49), RATI.flare, 600);
         spaced("0px");
-        g.font = Math.min(step * .82, width / 15) + serif;
-        reading.lines.forEach((row, i) => {
-          g.fillStyle = row.stage === stage ? RATI.flareLight : RATI.ink;
-          g.fillText(row.line, cx, y + (3.9 + i) * step, width);
-        });
+        reading.lines.forEach((row, i) =>
+          drawVerseRecord(row, cx, y + (3.6 + i) * step, step * .54, width, row.stage === stage, true));
       }
       function drawStanza(cx, bottom, u, stage) {
         const { lines, since } = reading;
@@ -6928,18 +6976,9 @@ void main(){
         const first = middle - (lines.length - 1) * leading / 2;
         const markY = Math.max(17, first - Math.min(62 * u, leading * 1.9));
         drawMoth(cx, markY, -HPI, wingBeat(time * 3, 0.86, 0.12), "#fff4d2", Math.min(2 * u, leading / 17), RATI.flare);
-        spaced("0.08em");
-        g.font = "700 " + size + "px " + FONT;
-        const width = Math.max(...lines.map(r => g.measureText(r.line).width));
-        const font = size * Math.min(1, (W - 2 * edge) / width);
         g.globalAlpha = eOut(seg(time, since, 0.2));
-        lines.forEach((row, i) => {
-          const on = stage === row.stage, y = first + i * leading;
-          g.shadowColor = RATI.flare;
-          g.shadowBlur = on ? 7 * u : 0;
-          text(row.line, cx, y + font * 0.36, font, on ? RATI.flareLight : RATI.ink, on ? 700 : 500);
-        });
-        spaced("0px");
+        lines.forEach((row, i) =>
+          drawVerseRecord(row, cx, first + i * leading + size * .12, size, W - 2 * edge, row.stage === stage));
         g.restore();
       }
       function drawStage(cx, u) {

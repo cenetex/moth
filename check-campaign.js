@@ -122,6 +122,10 @@ function campaignContext() {
   return ctx;
 }
 vm.runInContext(`
+  const grades = [6,2,4,1,2];
+  assert.equal(wordRank(grades, 0, 1), 6);
+  assert.equal(wordRank(grades, 1, 4), 1, "LAMP takes its weakest personal letter");
+  assert.equal(wordRank([2,0,2], 0, 3), 0, "missing records stay neutral");
   assert.equal(anthologyStart, 10);
   assert.equal(STAGES[anthologyStart].id, "swarth:1");
   assert.equal(versesStart, 590);

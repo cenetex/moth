@@ -131,7 +131,12 @@ for (const stage of stages) {
 }
 const lettersFile = path.join(DATA, "letters.v1.json");
 let letters = fs.existsSync(lettersFile) ? JSON.parse(fs.readFileSync(lettersFile, "utf8")) : {};
-function communityLetters(res, { stage, best }) {
+function communityLetters(res, { stage, best, stages }) {
+  if (stages !== undefined) {
+    if (!Array.isArray(stages) || !stages.length || stages.length > 10 || stages.some(id => !letterStages.has(id)))
+      return send(res, 400, { error: "invalid stages" });
+    return send(res, 200, { records: stages.map(id => letters[id] || []) });
+  }
   const rules = letterStages.get(stage);
   if (!rules) return send(res, 400, { error: "invalid stage" });
   const valid = a => Array.isArray(a) && a.length === rules.length && a.every(n => rules.ranks.has(n));
