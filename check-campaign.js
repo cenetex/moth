@@ -129,11 +129,11 @@ vm.runInContext(`
   };
   tickToCatch();
   assert.equal(nextMark(), 2);
-  assert.equal(keyFeedback(2, null).width, 24);
-  assert.equal(keyFeedback(1, null).width, 8);
-  assert.equal(keyFeedback(2, 0).width, 8);
-  assert.equal(keyFeedback(2, DASH_MS / 2).width, 16);
-  assert.equal(keyFeedback(2, DASH_MS * 2).width, 24);
+  assert.equal(keyFeedback(2, null).progress, 1);
+  assert.equal(keyFeedback(1, null).progress, 0);
+  assert.equal(keyFeedback(2, 0).progress, 0);
+  assert.equal(keyFeedback(2, DASH_MS / 2).progress, .5);
+  assert.equal(keyFeedback(2, DASH_MS * 2).progress, 1);
   for (const ms of [0, DASH_MS - 1, DASH_MS, DASH_MS + 1000]) {
     const mark = ms < DASH_MS ? 1 : 2;
     assert.equal(keyFeedback(mark, ms).color, RATI.flareLight);
@@ -150,7 +150,11 @@ vm.runInContext(`
     for (let i = 0; i < (expected === 2 ? 18 : 5); i++) step();
     keyUp("Space", expected === 2 ? 1300 : 1080);
     assert(w.p.keyFlight && w.p.boostTo);
+    const streak = keyed.length + 1;
+    assert.equal(w.p.keyStreak, streak);
+    assert.equal(w.p.keyBurst.count, streak % 2 ? streak : streak - 1, "only odd streaks fan out");
     tickToCatch();
+    assert.equal(w.p.keyStreak, streak, "automatic hops do not count as inputs");
     keyed.push(w.p.hops);
   }
   assert(w.gate && !nextMark());
@@ -163,7 +167,12 @@ vm.runInContext(`
   press();
   for (let i = 0; i < 100 && !w.p.node; i++) step();
   keyDown(7, 20);
-  keyUp(7, 40);
+  keyUp(7, 260);
+  for (let i = 0; i < 100 && !w.p.node; i++) step();
+  assert.equal(w.p.keyStreak, 1);
+  keyDown(7, 500);
+  keyUp(7, 520);
+  assert.equal(w.p.keyStreak, 0, "a wrong mark breaks the streak");
   assert(!w.p.node && !w.p.keyFlight && !w.p.boostTo && w.p.canLift, "the wrong rhythm keeps the normal leap and recovery");
   leaveSky();
   selectBoard(false);
