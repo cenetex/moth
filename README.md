@@ -36,7 +36,7 @@ In both modes, moths on the same level appear automatically when you play online
 
 ### Worlds
 
-In Worlds, a head-on landing can light a mint dot or dash on the next star’s rim. Tap for a dot, or hold for at least 240 ms for a dash. As you hold, the dot stretches. Release when the rim and the matching stars in the phrase glow gold. Every hit that earns a mark fills the first open spot in the current letter. The right rhythm steers you to the next centre. A dash can carry you through two stars of the same colour. A different rhythm gives you an ordinary leap.
+In Worlds, a head-on landing can light a mint dot or crescent on the next star’s rim. Tap for a dot. For a dash, hold for at least 240 ms as the dot opens into a crescent. Release when the rim and the matching stars in the phrase glow gold. Every hit that earns a mark fills the first open spot in the current letter. The right rhythm steers you to the next centre. A dash can carry you through two stars of the same colour. A different rhythm gives you an ordinary leap. A streak of correct taps and holds sends out a fan of stars at 1, 3, 5, 7 and every odd count after that. A dash counts once even if it carries you through two stars.
 
 **The Lamp and the Moon** is the first chapter. Each of its ten stages holds one line. MOTH and MOON use only plain stars. Moving stars arrive with A LAMP. The whole line starts in Morse, and each letter takes the color of the highest star you used to complete its marks. Replaying can improve that color. The star below each position shows the community best and fills when you match it. A dim outline means no record yet. Online Worlds shares only the stage and ranks for this feature. These are player-reported records, separate from the verified Classic board.
 
