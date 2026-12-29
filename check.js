@@ -1581,7 +1581,7 @@ const post = (port, body) =>
     const { stars: high, letters: decoded } = JSON.parse(badges);
     assert.deepEqual(decoded, [["A", "#00dcff"], ["L", "#00dcff"]]);
     assert.equal(high.length, 5, "A LAMP shows one record per position, including both As");
-    assert.deepEqual(high[0], ["#ffb43c", false], "a better global record stays hollow");
+    assert.deepEqual(high[0], ["#ff9a3c", false], "a better global record stays hollow");
     assert.deepEqual(high[1], ["#00dcff", true], "a tie fills the record");
     assert(!high[2][1] && !high[4][1], "an unclaimed position stays hollow");
     assert.deepEqual(high[3], ["#f4f0ff", false], "the second A has its own record");
@@ -1652,8 +1652,8 @@ const post = (port, body) =>
       return JSON.stringify(stars);
     })()`, verseGame);
     assert.deepEqual({ stars: JSON.parse(record), colors }, {
-      stars: [["#ffb43c",true], ["#ffb43c",true], ["#f4f0ff",false], ["#ffb43c",true], ["#00dcff",true]],
-      colors: ["#ffb43c", "#00dcff", "#00dcff", "#00dcff", "#00dcff"],
+      stars: [["#ff9a3c",true], ["#ff9a3c",true], ["#f4f0ff",false], ["#ff9a3c",true], ["#00dcff",true]],
+      colors: ["#ff9a3c", "#00dcff", "#00dcff", "#00dcff", "#00dcff"],
     }, "each word takes its lowest tier, with a separate record under each letter");
     const moon = marks(1);
     const gap = i => moon[i].x - moon[i - 1].x - moon[i - 1].width;
