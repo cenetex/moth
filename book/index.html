@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Moth Worlds · Illustrated poetry</title>
+<meta name="description" content="Download the complete illustrated Moth Worlds anthology in Chinese, Russian, English or Spanish. Each translation appears alongside the original poem.">
+<meta property="og:image" content="https://moth.ratimics.com/book/cover.jpg">
+<style>
+  * { box-sizing:border-box }
+  body {
+    margin:0; min-height:100svh; display:grid; place-items:center;
+    color:#fff5d9; background:radial-gradient(ellipse at 27% 38%,#1d4745,transparent 58%),#081d22;
+    font:18px/1.5 Georgia,"Times New Roman",serif;
+  }
+  main {
+    display:grid; align-items:center; grid-template-columns:auto minmax(0,27rem);
+    gap:clamp(3rem,8vw,8rem); padding:3rem 6vw;
+  }
+  figure {
+    margin:0; position:relative; width:min(36vw,49vh,26rem);
+    box-shadow:1px 1px #c2af89,3px 3px #efe2bd,5px 5px #b59e75,6px 6px #efdfb8,
+      8px 8px #7c603c,10px 10px 16px #0006,16px 30px 52px #0007;
+    transform:rotate(-3deg);
+  }
+  figure::after { content:""; position:absolute; inset:0; background:linear-gradient(90deg,#48280547,transparent 1.7%,#fff3 3%,#41230318 4%,transparent 5%) }
+  img { width:100%; height:auto; display:block }
+  header { font:600 11px/1.5 system-ui,sans-serif; letter-spacing:.23em; text-transform:uppercase; color:#e6be78 }
+  header::before { content:"✦"; font:20px Georgia,serif; margin-right:.65em; vertical-align:-2px }
+  h1 { font-size:clamp(3rem,5.6vw,4.9rem); font-weight:400; line-height:1.08; letter-spacing:-.04em; margin:.22em 0 }
+  p { margin:0; max-width:23em; color:#d1dad1; text-wrap:pretty }
+  a { color:inherit; text-decoration:none }
+  nav { margin:1.65rem 0 1.3rem; border-top:1px solid #dbc19550 }
+  nav a { min-height:62px; display:flex; align-items:center; gap:18px; border-bottom:1px solid #dbc19550; font-size:23px }
+  small, footer { font:500 13px/1.5 system-ui,sans-serif; color:#c1d0c9 }
+  small { margin-left:auto; letter-spacing:.03em }
+  svg { width:21px; height:21px; stroke:#e6be78; stroke-width:1.5; fill:none; stroke-linecap:round; stroke-linejoin:round }
+  a:hover, a:focus-visible { color:#ffcf7e }
+  a:focus-visible { outline:2px solid; outline-offset:4px }
+  footer a { display:inline-block; padding:8px 0 }
+  @media (max-width:720px) and (orientation:portrait), (max-width:600px) {
+    main { grid-template-columns:minmax(0,25rem); gap:1.65rem; padding:2rem 7vw 1rem; text-align:center }
+    figure { width:min(33vw,19svh); justify-self:center }
+    h1 { font-size:clamp(2.6rem,11vw,3.2rem) }
+    p { font-size:16px; text-wrap:balance }
+    nav { margin:1.15rem 0 .75rem }
+    nav a { min-height:54px; font-size:21px }
+  }
+</style>
+</head>
+<body>
+<main>
+  <figure><img src="/book/cover.jpg" width="1350" height="2100" alt="A green luna moth beneath a gold moon, framed by pomegranate blossoms."></figure>
+  <section>
+    <header>Illustrated poetry</header>
+    <h1>Moth <i>Worlds</i></h1>
+    <p>Ten works in eight original languages. Read the poems alongside your chosen translation across 580 illustrated pages.</p>
+    <nav aria-label="Download an EPUB">
+      <a download href="/book/Moth-Worlds-ZH.epub"><span lang="zh-Hans">简体中文</span><small>EPUB · 19 MB</small><svg viewBox="0 0 24 24" aria-hidden="true"><path id="arrow" d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg></a>
+      <a download href="/book/Moth-Worlds-RU.epub"><span lang="ru">Русский</span><small>EPUB · 18 MB</small><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></a>
+      <a download href="/book/Moth-Worlds-EN.epub">English<small>EPUB · 18 MB</small><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></a>
+      <a download href="/book/Moth-Worlds-ES.epub"><span lang="es">Español</span><small>EPUB · 18 MB</small><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#arrow"/></svg></a>
+    </nav>
+    <footer><a href="/">← &nbsp; Play Moth</a></footer>
+  </section>
+</main>
+</body>
+</html>
