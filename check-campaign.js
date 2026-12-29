@@ -201,7 +201,7 @@ vm.runInContext(`
   assert.equal(anthologyStart, 10);
   assert.equal(STAGES[anthologyStart].id, "swarth:1");
   assert.equal(versesStart, 590);
-  assert.equal(STAGES[versesStart - 1].word, "LET THOSE WHO HAVE A HEART TAKE IT TO HEART");
+  assert(STAGES[versesStart - 1].word.endsWith("LET THOSE WHO HAVE A HEART TAKE IT TO HEART"));
   assert.equal(STAGES[versesStart].word, "I GO BAREFOOT");
   assert.equal(STAGES.length, 1590);
   assert.equal(signals.filter(Boolean).length, 1, "only build Morse rows for visited stages");
@@ -240,11 +240,10 @@ vm.runInContext(`
       assert.equal(row.needs.join(), Array.from(MORSE[row.letter], m => m === "-" ? 2 : 1).join(),
         "each Worlds dash is an independent pair");
     const cost = rows.reduce((n, row) => n + row.needs.reduce((a, b) => a + b), 0);
-    assert(cost <= 200, stage.id + " exceeds the Worlds hit limit");
+    assert(cost > 0);
     if (stage.previous) {
       const { word, offset } = stage.previous;
-      assert.equal(word.replaceAll(" ", "").slice(offset, offset + letters.length), letters);
-      assert(cost <= 130);
+      assert.equal(word.replaceAll(" ", "").slice(offset, offset + stage.excerpt.replaceAll(" ", "").length), stage.excerpt.replaceAll(" ", ""));
     }
     if (!stage.work) assert(cost <= 68 && letters.length <= 18 && stage.word.length <= 22 && stage.word.split(" ").length <= 5, stage.word);
     if (i < openingLength) assert.equal(cost, costs[i]);
@@ -343,11 +342,13 @@ vm.runInContext(`
     }
     assert(bounced && tunnel && far(w.p.x, w.p.y) < w.hz + 6, "capture needs actual return contact");
     assert.equal(w.nodes.length + w.holes.length, 0, "the old sky has drained");
-    for (let j = 0; j < 20 && tunnel; j++) frame(clock += 100);
+    assert.equal(tunnel.passage.stage, i);
+    assert.deepEqual(tunnel.passage.lines, [goal.word + (goal.question ? "?" : "")]);
+    for (let j = 0; j < 170 && tunnel; j++) frame(clock += 100);
     assert(!tunnel);
   }
   assert(soloCampaign && w.stage === openingLength && campaignCleared() === openingLength);
-  assert.equal(STAGES[w.stage].word, "THE ROOM IS FULL OF MOTHS");
+  assert.equal(STAGES[w.stage].word, "THE ROOM IS FULL OF MOTHS IN THEY COME LIKE SIGHS FROM THE WARM EVENING DYING OF LOVE");
   leaveSky();
   selectStage(2);
   assert.equal(campaignIndex(), 2);
@@ -532,15 +533,15 @@ const oldStorage = new Map();
 oldSave.localStorage = { getItem: k => oldStorage.get(k), setItem: (k, v) => oldStorage.set(k, String(v)) };
 vm.runInContext(`
   const stage = STAGES[13];
-  assert.equal(stage.word, "A TROUBLING BURNT PERFUME");
+  assert.equal(stage.excerpt, "A TROUBLING BURNT PERFUME");
   const old = worldsKey + "groups." + stage.id + "." + stage.previous.word;
   store(old + ".best", "1".repeat(63) + "46" + "1".repeat(20));
   store(old, "4111"); // T H gives one pair and three single hits.
   unlockStages(13);
   selectStage(13);
   const s = signalFor(13);
-  assert.equal(s.marks, "14", "A takes the old dot and pair, never two singles");
-  assert.equal(s.best.slice(0, 2).join(""), "46", "records follow the retained letters");
+  assert.equal(s.marks, "4111", "the old full line still begins the page");
+  assert.equal(s.best.slice(63, 65).join(""), "46", "records retain their original positions");
   assert.equal(s.index, 1);
   assert.equal(campaignCleared(), 13);
   press();
@@ -564,8 +565,9 @@ vm.runInContext(`
   for (const [index, s] of book.entries()) {
     const [english, , quote] = s.work.pages[s.page];
     assert(english.join(" ").includes(quote), "quote from page " + (index + 1));
-    assert.equal(s.word, quote.toUpperCase().replace(/[’']/g, "").replace(/[^A-Z]+/g, " ").trim());
-    assert.equal(s.question, quote.endsWith("?"));
+    assert.equal(s.excerpt, quote.toUpperCase().replace(/[’']/g, "").replace(/[^A-Z]+/g, " ").trim());
+    assert.equal(s.word, morseWords(english.join(" ")));
+    assert.equal(s.question, english.at(-1).endsWith("?"));
     for (const width of [320, 390, 768]) {
       const u = Math.min(width / 400, 1.6);
       const room = width - 2 * journeyBack(u);
@@ -577,6 +579,14 @@ vm.runInContext(`
         first = end;
       }
       assert.equal(first, s.word.split(" ").length);
+      const active = signalFor(anthologyStart + index);
+      for (const at of [0, Math.floor(active.rows.length / 2), active.rows.length - 1]) {
+        active.index = at;
+        const { start, count, letter } = visibleLines(anthologyStart + index, room, u);
+        const end = active.words.slice(0, ends[start + count - 1]).join("").length;
+        assert(count <= 2 && letter <= at && at < end, "the active letter stays on screen");
+      }
+      active.index = 0;
     }
   }
   const counts = [18,8,16,16,18,14,3,33, ...Array(18).fill(4),
@@ -698,6 +708,11 @@ vm.runInContext(`
   assert(horizonFlow().depth > .999);
   assert.equal(horizonFlow().hue, skyFor(1).hue);
   flyThrough(FLIGHT_SECONDS);
+  assert(tunnel && !reading && !menu.hits.length, "the earned line stays in the crossing without opening the reader");
+  assert.deepEqual(tunnel.passage.lines, ["MOTH"]);
+  keyDown("Space", 1000);
+  flyThrough(FLIGHT_SECONDS);
+  assert(!tunnel && w.p.sprung, "the normal boost leaves the verse and springs off the next rim");
   const exit = horizonFlow();
   assert.equal(exit.depth, 0);
   assert.equal(exit.power, 1, "the stars emerge from the same active rim");
@@ -717,7 +732,10 @@ vm.runInContext(`
     enterWormhole();
     assert.equal(tunnel.hue, skyFor(stage).hue);
     if (tapAt === -1) { press(); press(); }
-    while (tunnel) flyThrough(1 / 60);
+    for (let i = 0; i < 40 && tunnel; i++) flyThrough(1 / 60);
+    if (tapAt === -1) assert(!tunnel, "a buffered boost keeps the short crossing");
+    if (tunnel) flyThrough(16);
+    assert(!tunnel, "an unattended passage always advances");
     const first = w.nodes[0], count = w.nodes.length;
     assert.equal(w.stage, stage);
     assert(w.nodes.every(n => far(n.x,n.y) < w.hz + 90), "all stars emerge together");
@@ -742,9 +760,48 @@ vm.runInContext(`
   assert.equal(STAGES[w.stage].word, "AND I AM HOME");
   openWormhole();
   enterWormhole();
-  while (tunnel) flyThrough(1 / 60);
+  flyThrough(FLIGHT_SECONDS);
+  assert.deepEqual(tunnel.passage.lines, ["AND I AM HOME"], "the final line survives the return to the trail");
+  for (let i = 0; i < 160 && tunnel; i++) flyThrough(.1);
+  assert(!tunnel);
   assert(daily && !soloCampaign && results.worlds && campaignCleared() === STAGES.length);
 `, arrivals);
+storage.clear();
+vm.runInContext(`
+  const pen = new Proxy(() => {}, { get: () => pen, apply: () => pen });
+  Object.setPrototypeOf(g, pen);
+  const measure = g.measureText;
+  g.measureText = s => ({ width: s.length });
+  assert.deepEqual(wrapVerse("迎火不回头，便能与烛合为一体。", "zh", "20px serif", 11),
+    ["迎火不回头，", "便能与烛合为一体。"], "a necessary break falls at the pause");
+  assert.deepEqual(wrapVerse("书成。（894）", "zh", "20px serif", 6),
+    ["书成。", "（894）"], "the book date stays together");
+  g.measureText = measure;
+  let painted;
+  drawPassage = (page, opacity) => { if (opacity > 0) painted = page; };
+  for (const code of languages) {
+    setLang(code);
+    unlockStages(anthologyStart);
+    selectStage(anthologyStart);
+    press();
+    openWormhole();
+    enterWormhole();
+    painted = null;
+    flyThrough(0);
+    assert.equal(w.stage, anthologyStart, "a repeated frame timestamp cannot advance the crossing");
+    flyThrough(FLIGHT_SECONDS);
+    assert.equal(w.stage, anthologyStart + 1);
+    assert.equal(painted.stage, anthologyStart);
+    assert.equal(painted.code, code);
+    assert.deepEqual(painted.lines, pageText(STAGES[anthologyStart], false).verse,
+      "the crossing paints the full page just earned in the active language");
+    assert(!cleared(w.stage), "entering the next sky does not unlock its page");
+    press();
+    flyThrough(FLIGHT_SECONDS);
+    assert(!tunnel);
+    leaveSky();
+  }
+`, campaignContext());
 storage.clear();
 vm.runInContext(`
   assert.equal(localized.size, STAGES.length);
@@ -765,12 +822,17 @@ vm.runInContext(`
     const pattern = [/^[A-Z ]+$/, /^[A-ZÁÉÍÓÚÜÑ ]+$/, /^[一-鿿]+$/, /^[А-ЯЁ ]+$/][k];
     for (const [i, stage] of STAGES.entries()) {
       const s = signalFor(i), line = levelText(stage);
-      assert(pattern.test(line) && line.trim() === line && !line.includes("  "), stage.id + " " + code);
+      assert(pattern.test(line.replace(/[0-9]/g, "")) && line.trim() === line && !line.includes("  "), stage.id + " " + code);
       assert.equal(s.letters.join(""), line.replaceAll(" ", ""));
       assert.equal(s.beats.length, s.rows.reduce((n,r) => n + r.needs.length, 0));
       const cost = s.rows.reduce((n,r) => n + r.needs.reduce((a,b) => a+b, 0), 0);
-      assert(cost > 0 && cost <= 200, stage.id + " " + code + " " + cost);
-      if (code === "zh") for (const c of s.letters) assert(/^[0-9]{4}$/.test(telegraph.get(c)));
+      assert(cost > 0 && (stage.work || cost <= 200), stage.id + " " + code + " " + cost);
+      if (stage.work) {
+        const verse = pageText(stage, false).verse;
+        assert.equal(line, morseWords(verse.join(" "), code));
+        assert.equal(s.letters.length, verse.join("").replace(/[^\\p{L}0-9]/gu, "").length);
+      }
+      if (code === "zh") for (const c of s.letters) assert(MORSE[c] || /^[0-9]{4}$/.test(telegraph.get(c)));
     }
     unlockStages(k + 1);
     selectStage(k + 1);
