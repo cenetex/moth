@@ -777,6 +777,8 @@ vm.runInContext(`
   assert.deepEqual(wrapVerse("书成。（894）", "zh", "20px serif", 6),
     ["书成。", "（894）"], "the book date stays together");
   const lines = pageText(STAGES.find(s => s.id === "onofri:2"), false).verse;
+  assert.deepEqual(wrapVerse(lines.at(-1), "en", "20px serif", 32, 2),
+    ["if this is how the human soul", "seeks happiness."], "prefer to keep the noun phrase intact");
   g.measureText = s => ({ width: s.length * parseFloat(g.font) * .45 });
   const page = fitVerse(lines, "en", 440, 300, 30);
   assert.deepEqual(page.rows, lines.map(line => [line]), "the four lines of The Moth stay intact");

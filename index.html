@@ -7036,8 +7036,9 @@ void main(){
               const tail = width(words.slice(i).join(gap));
               if (tail > limit - indent) break;
               const head = width(words.slice(start, i).join(gap));
-              const score = Math.abs(head - tail - indent) / limit
-                + (weak.test(words[i - 1]) ? .6 : 0) - (pause.test(words[i - 1]) ? .36 : 0);
+              const article = i > start + 1 && /^(a|an|the|el|la|los|las|un|una)$/iu.test(words[i - 2]);
+              const penalty = pause.test(words[i - 1]) ? -.44 : weak.test(words[i - 1]) ? .6 : article ? .4 : 0;
+              const score = Math.abs(head - tail - indent) / limit + penalty;
               if (score < best) { best = score; split = i; }
             }
           }
@@ -7102,7 +7103,7 @@ void main(){
         const missing = plate?.failed;
         const spread = !missing && W > H * 1.08;
         const u = Math.min(1.65, W / 360, H / 410);
-        const width = Math.min(W * (spread ? .48 : .91), 670 * u);
+        const width = Math.ceil(Math.min(W * (spread ? .48 : .91), 670 * u));
         const cx = spread ? W * .72 : W / 2;
         const available = spread || missing ? H * .85 : H * .47;
         const key = W + "/" + H + "/" + missing;
