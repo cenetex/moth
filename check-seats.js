@@ -104,6 +104,16 @@ async function letterChecks() {
   server.close();
   await boot();
   assert.deepEqual(await letters("a-lamp"), merged);
+  const old = Array(85).fill(0);
+  old[0] = 1; old[63] = 4;
+  const ranks = (best) => letters("swarth:4", best, 200, "192.0.2.6");
+  assert.deepEqual((await ranks(old)).best, old);
+  const excerpt = old.slice(63);
+  assert.deepEqual((await ranks()).best, excerpt);
+  assert.deepEqual(await read(["swarth:4"]), { records: [excerpt] });
+  excerpt[1] = 6;
+  assert.deepEqual((await ranks(excerpt)).best, excerpt);
+  assert.deepEqual((await ranks(old)).best, [...old.slice(0, 63), ...excerpt]);
   const wing = [5, 4, 0, 0, 0, 0, 0, 0, 0, 0];
   assert.deepEqual(await letters("a-wing-burns", wing), { best: wing });
   const circle = [3, 2, 0, 0, 0, 0, 0, 0, 0];

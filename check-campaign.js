@@ -168,6 +168,12 @@ vm.runInContext(`
       assert.equal(row.needs.join(), Array.from(MORSE[row.letter], m => m === "-" ? 2 : 1).join(),
         "each Worlds dash is an independent pair");
     const cost = rows.reduce((n, row) => n + row.needs.reduce((a, b) => a + b), 0);
+    assert(cost <= 200, stage.id + " exceeds the Worlds hit limit");
+    if (stage.previous) {
+      const { word, offset } = stage.previous;
+      assert.equal(word.replaceAll(" ", "").slice(offset, offset + letters.length), letters);
+      assert(cost <= 130);
+    }
     if (!stage.work) assert(cost <= 68 && letters.length <= 18 && stage.word.length <= 22 && stage.word.split(" ").length <= 5, stage.word);
     if (i < openingLength) assert.equal(cost, costs[i]);
     if (i % 10 === 0) assert(stage.plain);
@@ -429,6 +435,34 @@ vm.runInContext(`
   step();
   assert(w.gate && campaignCleared() === 11, "the first new line opens its own wormhole");
 `, campaignContext());
+const oldSave = gameContext();
+oldSave.assert = assert;
+const oldStorage = new Map();
+oldSave.localStorage = { getItem: k => oldStorage.get(k), setItem: (k, v) => oldStorage.set(k, String(v)) };
+vm.runInContext(`
+  const stage = STAGES[13];
+  assert.equal(stage.word, "A TROUBLING BURNT PERFUME");
+  const old = worldsKey + "groups." + stage.id + "." + stage.previous.word;
+  store(old + ".best", "1".repeat(63) + "46" + "1".repeat(20));
+  store(old, "4111"); // T H gives one pair and three single hits.
+  unlockStages(13);
+  selectStage(13);
+  const s = signalFor(13);
+  assert.equal(s.marks, "14", "A takes the old dot and pair, never two singles");
+  assert.equal(s.best.slice(0, 2).join(""), "46", "records follow the retained letters");
+  assert.equal(s.index, 1);
+  assert.equal(campaignCleared(), 13);
+  press();
+  while (s.index < s.rows.length) recordSignal({type:"plain", r:20}, 0);
+  step();
+  assert(w.gate && cleared(13));
+  leaveSky();
+  signals[13] = null;
+  selectStage(13, true);
+  assert.equal(signals[13].marks, "", "the old save cannot refill a replay");
+  assert.equal(reading.lines[0].line, "Their wings, where some wicked angel");
+  assert.equal(reading.lines.length, 3);
+`, oldSave);
 const library = gameContext();
 library.assert = assert;
 vm.runInContext(`
