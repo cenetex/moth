@@ -1050,7 +1050,7 @@
         tunnel.t = readingTime && tunnel.remaining > 0 ? CROSS
           : Math.min(1, before + (dt - readingTime) / FLIGHT_SECONDS);
         const p = tunnel.t;
-        time += dt;
+        time += dt - readingTime * .92 * smooth(tunnel.read / .38);
         if (p < CROSS) {
           const plunge = clamp01(p / 0.19), radius = tunnel.radius * (1 - plunge);
           const angle = tunnel.angle + (RM ? 0 : 1.25 * plunge);
@@ -6260,8 +6260,8 @@ void main(){
             g.fillStyle = "rgba(6,3,22," + (p < CROSS ? smooth((p - CROSS + .16) / .16) : 1 - smooth((p - .78) / .22)) + ")";
             g.fillRect(0, 0, W, H);
           }
-          const glow = smooth(tunnel.read / .32) * (1 - smooth((p - CROSS) / .29));
-          if (glow) drawPassage(tunnel.passage, glow);
+          const glow = 1 - smooth((p - CROSS) / .29);
+          if (tunnel.read && glow) drawPassage(tunnel.passage, glow, tunnel.read);
           return;
         }
         if (w.p.state === "play") drawHud(cx, u);
@@ -7050,7 +7050,7 @@ void main(){
       function wrapVerse(line, code, font, limit) {
         g.font = font;
         const cjk = code === "zh" || code === "ja";
-        const wordsForBreak = s => s.match(/[「『“《（]*.[，。！？；：、」』”》）]*/gu);
+        const wordsForBreak = s => s.match(/[「『“‘《（]*(?:…+|[0-9]+|.)[，。！？；：、」』”’》）]*/gu);
         const words = cjk ? wordsForBreak(line) : line.split(" ");
         const gap = cjk ? "" : " ";
         const rows = [words.shift()];
@@ -7060,6 +7060,13 @@ void main(){
           else rows.push(word);
         }
         if (rows.length === 2) {
+          if (cjk) {
+            for (const match of line.matchAll(/[，。！？；：、]/gu)) {
+              const left = line.slice(0, match.index + 1), right = line.slice(left.length);
+              if (right && g.measureText(left).width <= limit && g.measureText(right).width <= limit)
+                return [left, right];
+            }
+          }
           const first = cjk ? wordsForBreak(rows[0]) : rows[0].split(" ");
           while (first.length > 1) {
             const second = first.pop() + gap + rows[1];
@@ -7092,7 +7099,7 @@ void main(){
         const title = stage === openingLength - 1 ? t(CHAPTER) : "";
         return { stage, index, code: lang, title, lines: [levelText(entry) + (entry.question ? "?" : "")] };
       }
-      function drawPassage(passage, opacity) {
+      function drawPassage(passage, opacity, age) {
         if (opacity <= 0) return;
         const { index, work, lines, code, title } = passage;
         const art = typeof Image !== "undefined" && illustration(index, work);
@@ -7104,10 +7111,19 @@ void main(){
         const available = spread || missing ? H * .85 : H * .47;
         const key = W + "/" + H + "/" + missing;
         g.save();
-        g.globalAlpha = opacity;
+        const light = RM ? 1 : smooth(age / .36);
+        g.globalAlpha = opacity * light;
         shadeQuest(W / 2, H / 2, W * .91, H * .95);
         if (passage.key !== key) {
-          passage.layout = fitVerse(lines, code, width, available, Math.round((work ? 22 : 32) * u));
+          let size = Math.round((work ? 22 : 32) * u);
+          let layout = fitVerse(lines, code, width, available, size);
+          const breaks = fit => fit.rows.reduce((n, row) => n + row.length - 1, 0);
+          const min = Math.ceil(size * .84);
+          while (breaks(layout) && --size >= min) {
+            const smaller = fitVerse(lines, code, width, available, size);
+            if (breaks(smaller) < breaks(layout)) layout = smaller;
+          }
+          passage.layout = layout;
           passage.key = key;
         }
         const { rows, font, size, height } = passage.layout;
@@ -7118,7 +7134,11 @@ void main(){
         const top = (H - h - gap - space) / 2;
         if (art) {
           const x = spread ? W * .25 : cx;
-          g.drawImage(...art, x - h * ratio / 2, spread ? (H - h) / 2 : top, h * ratio, h);
+          const settle = RM ? 1 : eOut(clamp01(age / .56));
+          g.shadowBlur = (1 - settle) * 24 * u;
+          g.shadowColor = RATI.flare;
+          const y = (spread ? (H - h) / 2 : top) + (1 - settle) * 12 * u;
+          g.drawImage(...art, x - h * ratio / 2, y, h * ratio, h);
         }
         let y = spread ? (H - space) / 2 : top + h + gap;
         g.textAlign = "center";
@@ -7130,7 +7150,8 @@ void main(){
         }
         g.font = font;
         g.fillStyle = work ? RATI.ink : RATI.flareLight;
-        for (const row of rows) {
+        for (const [i, row] of rows.entries()) {
+          g.globalAlpha = opacity * (RM ? 1 : smooth((age - .14 - i * .085) / .28));
           for (const line of row) g.fillText(line, cx, y += size * 1.34, width);
           y += size * .3;
         }
