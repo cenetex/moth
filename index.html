@@ -825,6 +825,7 @@
             } else w.p.wordStreak = 0;
           }
           if (signal.index === signal.rows.length) signal.marks = "";
+          callLetter(.18);
         }
         store(signal.key, signal.marks);
         if (row.lit.includes(""))
@@ -1051,6 +1052,7 @@
         if (w.stage !== campaignStage || w.p.state !== "ready") reset();
         ghosts = [];
         tap();
+        callLetter();
       }
       function flyThrough(dt) {
         const before = tunnel.t;
@@ -1096,6 +1098,7 @@
         }
         if (p < 1) return drawTunnel(p);
         tunnel = null;
+        callLetter();
         draw();
       }
 
@@ -1332,6 +1335,63 @@
           o.start(t);
           o.stop(t + d);
         } catch (e) {}
+      }
+
+      // The call and the light above the moth share one clock, even during hit stop.
+      const MORSE_UNIT = .1;
+      let morseCall = null;
+      function stopCall() {
+        const voice = morseCall?.voice;
+        morseCall = null;
+        if (!voice) return;
+        const { tone, gain } = voice, now = ac.currentTime, level = gain.value;
+        gain.cancelScheduledValues(now);
+        gain.setValueAtTime(level, now);
+        gain.linearRampToValueAtTime(0, now + .006);
+        tone.stop(now + .006);
+      }
+      function callLetter(delay = .06) {
+        stopCall();
+        if (!soloCampaign || ghosting || w.gate || tunnel || document.hidden) return;
+        const s = signals[w.stage], row = s.rows[s.index];
+        if (!row) return;
+        const marks = [];
+        let at = (ac?.currentTime ?? time) + delay;
+        for (let i = 0; i < row.needs.length; i++) {
+          if (row.lit[i]) continue;
+          const end = at + MORSE_UNIT * (row.needs[i] === 2 ? 3 : 1);
+          marks.push({ i, at, end });
+          at = end + MORSE_UNIT * (row.ends.includes(i + 1) ? 3 : 1);
+        }
+        if (!marks.length) return;
+        morseCall = { row, marks };
+        if (!ac) return;
+        try {
+          const tone = ac.createOscillator(), amp = ac.createGain(), gain = amp.gain;
+          tone.frequency.value = 690;
+          gain.value = 0;
+          for (const { at, end } of marks) {
+            gain.setValueAtTime(0, at);
+            gain.linearRampToValueAtTime(.09, at + .006);
+            gain.setValueAtTime(.09, end - .008);
+            gain.linearRampToValueAtTime(0, end);
+          }
+          tone.connect(amp);
+          amp.connect(ac.destination);
+          tone.start(marks[0].at);
+          tone.stop(marks.at(-1).end);
+          morseCall.voice = { tone, gain };
+        } catch {}
+      }
+      function calledMark(row) {
+        if (!morseCall || morseCall.row !== row) return -1;
+        const now = ac?.currentTime ?? time;
+        for (const mark of morseCall.marks) {
+          if (now < mark.at) return -1;
+          if (now < mark.end) return mark.i;
+        }
+        morseCall = null;
+        return -1;
       }
 
       // The first entry owns the audio element until it ends. Stage changes only append songs.
@@ -2456,6 +2516,7 @@
       }
 
       function reset(preview = -1) {
+        stopCall();
         redraw = true;
         keyPress = null;
         if (!ghosting) buildGhosts();
@@ -2702,6 +2763,7 @@
         if (keyPress) return;
         const mark = nextMark();
         if (!mark) return press();
+        stopCall();
         keyPress = { id, at, mark, node: w.p.node };
       }
       function keyUp(id, at) {
@@ -3224,7 +3286,10 @@
           cocoon(w.moths.indexOf(m), !m.active);
           return;
         }
-        if (soloCampaign) keyPress = null;
+        if (soloCampaign) {
+          stopCall();
+          keyPress = null;
+        }
         w.p.state = "dead";
         w.p.deadT = 0;
         if (!WORLD || w.p === mine()) {
@@ -3352,6 +3417,7 @@
       addEventListener("pointerup", wake);
       addEventListener("keydown", wake);
       addEventListener("visibilitychange", () => {
+        if (document.hidden) stopCall();
         keyPress = null;
         music();
       });
@@ -3377,7 +3443,7 @@
       addEventListener("pointerup", e => keyUp(e.pointerId, e.timeStamp));
       addEventListener("keyup", e => keyUp(e.code, e.timeStamp));
       addEventListener("pointercancel", e => { if (keyPress?.id === e.pointerId) keyPress = null; });
-      addEventListener("blur", () => { keyPress = null; });
+      addEventListener("blur", () => { stopCall(); keyPress = null; });
       addEventListener("keydown", (e) => {
         if (e.repeat) return;
         if (tunnel && e.code !== "Space" && e.code !== "Enter") return;
@@ -3987,7 +4053,7 @@
         return { ends, start, letter, count };
       }
       function drawTelegraph(row, mid, y, width, u, live, pairs, compact = false, path = null) {
-        const current = row.lit.indexOf("");
+        const current = row.lit.indexOf(""), call = live ? calledMark(row) : -1;
         const narrow = current < 0 ? width / 4 : width * .155;
         let x = mid - width / 2, start = 0;
         for (const [digit, end] of row.ends.entries()) {
@@ -3997,7 +4063,7 @@
             const part = { needs: row.needs.slice(start, end), lit: row.lit.slice(start, end),
               slots: row.slots.slice(start, end) };
             const gap = Math.min(17 * u, (span - 4 * u) / questSpan(part));
-            drawQuestStars(part, x + span / 2, y, gap, -1, live, pairs);
+            drawQuestStars(part, x + span / 2, y, gap, -1, live, pairs, call - start);
           } else {
             const marks = row.marks.slice(start, end);
             const length = marks.reduce((a, n) => a + n + 1, -1);
@@ -4008,7 +4074,7 @@
             for (let i = start; i < end; i++) {
               const w = unit * row.marks[i];
               if (path) path.roundRect(dx, top, w, unit, unit / 2);
-              else panel(dx, top, w, unit, unit / 2, questColors[row.lit[i]] || color);
+              else panel(dx, top, w, unit, unit / 2, i === call ? RATI.flareLight : questColors[row.lit[i]] || color);
               dx += w + unit;
             }
           }
@@ -4076,7 +4142,7 @@
                 const gap = Math.min(23 * u, (cell + room - 6 * u) / questSpan(row));
                 g.globalAlpha = smooth(focus / 0.3);
                 if (row.ends.length > 1) drawTelegraph(row, mid, baseline, advance, u, live, active.pairs);
-                else drawQuestStars(row, mid, baseline, gap * focus, -1, live, active.pairs);
+                else drawQuestStars(row, mid, baseline, gap * focus, -1, live, active.pairs, live ? calledMark(row) : -1);
               }
               if (j > count && typeof Path2D !== "undefined" && Path2D.prototype.roundRect) {
                 g.translate(mid, baseline);
@@ -5596,6 +5662,7 @@ void main(){
       }
 
       function openWormhole() {
+        stopCall();
         if (!cleared(w.stage)) unlockStages(w.stage + 1);
         const signal = signals[w.stage];
         if (signal.marks) {
@@ -6951,7 +7018,7 @@ void main(){
         g.stroke();
         g.restore();
       }
-      function drawQuestStars(row, cx, y, gap, age = -1, live = false, pairs) {
+      function drawQuestStars(row, cx, y, gap, age = -1, live = false, pairs, call = -1) {
         const span = questSpan(row);
         const pending = live && pairs?.size ? [...pairs] : null;
         const current = live && pairs ? row.lit.indexOf("") : -1;
@@ -6964,7 +7031,7 @@ void main(){
           const need = row.needs[i];
           const lit = !!row.lit[i];
           const color = questColors[row.lit[i] || (i === active ? streakKind : kind)] || RATI.ink;
-          const light = i === current ? keyLight : null;
+          const light = i === call ? { color: RATI.flareLight, power: 1 } : i === current ? keyLight : null;
           const filled = lit ? need : (i === active ? Math.min(need, streak) : 0);
           const startX = x + gap * 0.5, step = gap * QUEST_STEP;
           for (let j = 0; j < need - 1; j++) {
