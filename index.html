@@ -787,6 +787,16 @@
         }
         if (!reading) syncLetters(signal);
       }
+      function resetLetter(signal) {
+        const row = signal.rows[signal.index];
+        signal.pairs.clear();
+        const earned = row.lit.filter(Boolean).length;
+        if (!earned) return;
+        row.lit.fill("");
+        signal.marks = signal.marks.slice(0, -earned);
+        store(signal.key, signal.marks);
+        store(signal.key + ".row", "");
+      }
       function recordSignal(n, cr) {
         const signal = signals[w.stage], row = signal.rows[signal.index];
         if (!row) return;
@@ -1343,7 +1353,7 @@
       function trimCalls(now) {
         while (morseCalls.length && morseCalls[0].until <= now) morseCalls.shift();
       }
-      function callLetter(delay = .06, whole = false) {
+      function callLetter(delay = .06) {
         if (!soloCampaign || ghosting || w.gate || tunnel || document.hidden) return;
         const s = signals[w.stage], row = s.rows[s.index];
         if (!row) return;
@@ -1354,7 +1364,7 @@
         let at = now + delay;
         if (last) at = Math.max(at, last.until);
         for (let i = 0; i < row.needs.length; i++) {
-          if (!whole && row.lit[i]) continue;
+          if (row.lit[i]) continue;
           const end = at + MORSE_UNIT * (row.needs[i] === 2 ? 3 : 1);
           marks.push({ i, at, end });
           at = end + MORSE_UNIT * (row.ends.includes(i + 1) ? 3 : 1);
@@ -2767,7 +2777,8 @@
         if (w.p.node !== held.node || nextMark() !== held.mark) return;
         const sent = sentMark(at - held.at);
         if (sent !== held.mark) {
-          callLetter(.12, true);
+          resetLetter(signals[w.stage]);
+          callLetter(.12);
           return press();
         }
         const target = keyTarget();
