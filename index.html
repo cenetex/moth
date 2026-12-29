@@ -2663,7 +2663,7 @@
         const held = keyPress;
         keyPress = null;
         if (w.p.node !== held.node || nextMark() !== held.mark) return;
-        const sent = at - held.at >= DASH_MS ? 2 : 1;
+        const sent = sentMark(at - held.at);
         const target = sent === held.mark && keyTarget();
         if (!target) return press();
         beep(690, sent === 2 ? .24 : .08, "sine", .08);
@@ -3981,7 +3981,13 @@
                   const length = row.marks[k] * unit;
                   const height = Math.min(length, Math.max(2.4 * u, unit));
                   const color = live ? (questColors[row.lit[k]] || RATI.mint) : (current ? RATI.ink : "#bfcee5");
-                  panel(dx, baseline - height / 2, length, height, height / 2, color);
+                  if (live && keyLight && k === row.lit.indexOf("")) {
+                    g.save();
+                    g.shadowColor = keyLight.color;
+                    g.shadowBlur = 10 * u * keyLight.power;
+                    panel(dx, baseline - height / 2, length, height, height / 2, keyLight.color);
+                    g.restore();
+                  } else panel(dx, baseline - height / 2, length, height, height / 2, color);
                   dx += length + unit;
                 }
               }
@@ -4006,19 +4012,32 @@
         for (let i = 0; i < ends.length; i++)
           line(i ? ends[i - 1] : 0, ends[i], y + (i - (ends.length - 1) / 2) * phraseStep * u);
       }
-      function drawKeyCue(mark) {
-        const n = w.p.node, width = mark === 2 ? 24 : 8;
-        const held = keyPress?.node === n;
-        const long = held && performance.now() - keyPress.at >= DASH_MS;
-        const color = held ? (long === (mark === 2) ? RATI.gold : RATI.ink) : RATI.mint;
+      function sentMark(ms) {
+        return ms >= DASH_MS ? 2 : 1;
+      }
+      function keyFeedback(mark, ms) {
+        const held = ms != null, match = held && sentMark(ms) === mark;
+        const progress = !held ? mark - 1 : RM ? sentMark(ms) - 1 : smooth(ms / DASH_MS);
+        const power = !held ? .35 : match ? 1 : mark === 2 ? .4 + .5 * progress : .15;
+        return { width: 8 + 16 * progress, power, color: match ? RATI.flareLight : RATI.mint };
+      }
+      // Sample once so the destination and the phrase change on the same frame.
+      let keyLight;
+      function drawKeyCue(n, mark, rc, rs) {
+        const { width, power, color } = keyLight;
+        // Use the inward rim even when most of the star lies outside a narrow screen.
+        const dx = n.x - camX, dy = n.y - camY;
+        const rim = S * (1 - n.o * (1 + n.pulse * .18) / Math.max(1, far(dx, dy)));
+        const x = W / 2 + shX + (dx * rc - dy * rs) * rim;
+        const y = H * .52 + shY + (dx * rs + dy * rc) * rim;
         g.save();
-        g.translate(n.x, n.y);
-        g.rotate(-camRot);
-        g.translate(0, -n.r - 18);
-        g.shadowColor = RATI.void;
-        g.shadowBlur = 6;
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        g.translate(Math.max(18, Math.min(W - 18, x)), Math.max(54, Math.min(H - 12, y)));
+        g.shadowColor = color;
+        g.shadowBlur = (5 + 10 * power) * dpr;
+        const guide = mark === 2 ? 24 : 8;
+        panel(-guide / 2 - 2, -6, guide + 4, 12, 6, RATI.void, color);
         panel(-width / 2, -4, width, 8, 4, color);
-        if (held) panel(long ? -12 : -4, 7, long ? 24 : 8, 5, 2.5, RATI.gold);
         g.restore();
       }
       function drawJourney(u) {
@@ -4955,7 +4974,7 @@ void main(){
       }
 
       // A star catches a little of the moth's light before it catches the moth.
-      function drawAim() {
+      function drawAim(guided = false) {
         const star = aimPath(), count = dust.length / 2;
         g.save();
         g.fillStyle = "#fff";
@@ -4966,7 +4985,7 @@ void main(){
           g.arc(dust[i * 2], dust[i * 2 + 1], 1 + 1.3 * a, 0, TAU);
           g.fill();
         }
-        if (star) {
+        if (star && !guided) {
           g.translate(star.x, star.y);
           g.rotate(probe.angle);
           const r = star.seen ? star.r : star.o;
@@ -5741,6 +5760,11 @@ void main(){
         }
         g.globalAlpha = 1;
         let gather = 0;
+        const mark = nextMark();
+        const destination = mark ? keyTarget() : w.p.keyFlight ? w.p.boostTo : null;
+        const held = keyPress && keyPress.node === w.p.node;
+        keyLight = destination && (mark ? keyFeedback(mark, held ? performance.now() - keyPress.at : null)
+          : { color: RATI.flareLight, power: 1 });
         const signal = soloCampaign && signals[w.stage];
         const wanted = signal ? [signal.rows[signal.index]?.streakKind] :
           !WORLD && w.stage < 0 && (w.p.state === "play" || w.p.state === "ready")
@@ -5826,13 +5850,14 @@ void main(){
             g.stroke();
           }
           // The heart of the star burns; the ring around it is only its reach, so it stays faint.
-          const tube = color || (lit ? "#ffa31a" : n.rev ? mothCol(n.rev - 1) :
+          const guided = n === destination;
+          const tube = guided ? keyLight.color : color || (lit ? "#ffa31a" : n.rev ? mothCol(n.rev - 1) :
             n.power ? POWER[n.power][1] : n.gold ? RATI.flareLight : n === nextN ? "#8df3ff" : "#00dcff");
           g.strokeStyle = tube;
-          if (n.type !== "fade" || lit) {
+          if (n.type !== "fade" || lit || guided) {
             g.globalCompositeOperation = "lighter";
             const on =
-              n === w.p.node ? 0.4 : n === nextN ? 0.8 : lit ? 0.4 : 0.25;
+              guided ? .9 + keyLight.power : n === w.p.node ? 0.4 : n === nextN ? 0.8 : lit ? 0.4 : 0.25;
             for (const [w, al] of [
               [18, 0.05],
               [11, 0.09],
@@ -5847,7 +5872,7 @@ void main(){
             g.globalCompositeOperation = "source-over";
           }
           const reach =
-            n === nextN || (n.power && !lit) ? 0.8 : lit || n.gold ? 0.6 : 0.42;
+            guided ? .7 + .3 * keyLight.power : n === nextN || (n.power && !lit) ? 0.8 : lit || n.gold ? 0.6 : 0.42;
           g.globalAlpha = reach;
           g.lineWidth = 1.5;
           if (n.gold && !lit) {
@@ -5937,9 +5962,8 @@ void main(){
 
         const target = w.p.state !== "dead" && signTarget();
         if (w.p.state !== "dead" && w.p.state !== "cocoon") {
-          if (!tunnel && !target && w.p.node && (WORLD || soloCampaign || w.p.state === "play")) drawAim();
-          const mark = nextMark();
-          if (mark) drawKeyCue(mark);
+          if (!tunnel && !target && w.p.node && (WORLD || soloCampaign || w.p.state === "play")) drawAim(destination);
+          if (mark && destination) drawKeyCue(destination, mark, rc, rs);
           const hot = w.p.comet
             ? POWER.comet[1]
             : w.p.combo >= 5
@@ -6664,7 +6688,7 @@ void main(){
       }
       const kindRank = Object.fromEntries(KINDS.slice(0, 6).map(([kind], i) => [kind, i + 1]));
       const questColors = Object.fromEntries(KINDS);
-      function questStar(x, y, r, color, lit, stroke = 1.3) {
+      function questStar(x, y, r, color, lit, stroke = 1.3, glow = 0) {
         const d = r * 0.36;
         g.save();
         g.lineJoin = "round";
@@ -6684,7 +6708,7 @@ void main(){
         g.shadowColor = color;
         g.shadowBlur = lit ? r : 0;
         g.fill();
-        g.shadowBlur = 0;
+        g.shadowBlur = glow;
         g.stroke();
         g.restore();
       }
@@ -6712,6 +6736,7 @@ void main(){
       function drawQuestStars(row, cx, y, gap, age = -1, live = false, pairs) {
         const span = questSpan(row);
         const pending = live && pairs?.size ? [...pairs] : null;
+        const keyed = live && pairs && keyLight ? row.lit.indexOf("") : -1;
         const current = pending ? (nextMark() || w.p.keyFlight ? row.lit.indexOf("") : nextGroup(row, "any")) : -1;
         const active = pending ? (row.needs[current] === 2 ? current : -1)
           : live && row.streak ? nextGroup(row, row.streakKind) : -1;
@@ -6722,12 +6747,13 @@ void main(){
           const need = row.needs[i];
           const lit = !!row.lit[i];
           const color = questColors[row.lit[i] || (i === active ? streakKind : kind)] || RATI.ink;
+          const light = i === keyed ? keyLight : null;
           const filled = lit ? need : (i === active ? Math.min(need, streak) : 0);
           const startX = x + gap * 0.5, step = gap * QUEST_STEP;
           for (let j = 0; j < need - 1; j++) {
             const pulse = RM ? 0 : Math.sin(Math.PI * clamp01((age - (starIdx + j) * 0.045) / 0.32));
             const r = gap * (0.35 + pulse * 0.09);
-            questLink(startX + j * step, startX + (j + 1) * step, y, r, color, lit || j + 1 < filled);
+            questLink(startX + j * step, startX + (j + 1) * step, y, r, light?.color || color, !!light || lit || j + 1 < filled);
           }
           for (let j = 0; j < need; j++) {
             const pulse = RM ? 0 : Math.sin(Math.PI * clamp01((age - starIdx++ * 0.045) / 0.32));
@@ -6743,6 +6769,8 @@ void main(){
                 questStar(mid, y, r, questColors[pending[k]], true);
                 g.restore();
               }
+            } else if (light && j >= filled) {
+              questStar(mid, y, r, light.color, false, 1.6 + light.power, r * (0.5 + light.power));
             } else questStar(mid, y, r, color, j < filled);
           }
           x += (questGroupSpan(need) + QUEST_SEP) * gap;
