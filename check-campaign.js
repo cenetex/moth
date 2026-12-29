@@ -770,6 +770,13 @@ storage.clear();
 vm.runInContext(`
   const pen = new Proxy(() => {}, { get: () => pen, apply: () => pen });
   Object.setPrototypeOf(g, pen);
+  const measure = g.measureText;
+  g.measureText = s => ({ width: s.length });
+  assert.deepEqual(wrapVerse("迎火不回头，便能与烛合为一体。", "zh", "20px serif", 11),
+    ["迎火不回头，", "便能与烛合为一体。"], "a necessary break falls at the pause");
+  assert.deepEqual(wrapVerse("书成。（894）", "zh", "20px serif", 6),
+    ["书成。", "（894）"], "the book date stays together");
+  g.measureText = measure;
   let painted;
   drawPassage = (page, opacity) => { if (opacity > 0) painted = page; };
   for (const code of languages) {
@@ -780,6 +787,8 @@ vm.runInContext(`
     openWormhole();
     enterWormhole();
     painted = null;
+    flyThrough(0);
+    assert.equal(w.stage, anthologyStart, "a repeated frame timestamp cannot advance the crossing");
     flyThrough(FLIGHT_SECONDS);
     assert.equal(w.stage, anthologyStart + 1);
     assert.equal(painted.stage, anthologyStart);
