@@ -776,6 +776,27 @@ vm.runInContext(`
     ["迎火不回头，", "便能与烛合为一体。"], "a necessary break falls at the pause");
   assert.deepEqual(wrapVerse("书成。（894）", "zh", "20px serif", 6),
     ["书成。", "（894）"], "the book date stays together");
+  const lines = pageText(STAGES.find(s => s.id === "onofri:2"), false).verse;
+  assert.deepEqual(wrapVerse(lines.at(-1), "en", "20px serif", 32, 2),
+    ["if this is how the human soul", "seeks happiness."], "prefer to keep the noun phrase intact");
+  g.measureText = s => ({ width: s.length * parseFloat(g.font) * .45 });
+  const page = fitVerse(lines, "en", 440, 300, 30);
+  assert.deepEqual(page.rows, lines.map(line => [line]), "the four lines of The Moth stay intact");
+  assert(page.size >= 20 && page.width <= 440 && page.height <= 300);
+  const narrow = fitVerse(lines, "en", 240, 240, 22);
+  assert(narrow.extra > 0 && narrow.continuation < narrow.leading);
+  assert.deepEqual(narrow.rows.map(row => row.join(" ")), lines);
+  const ink = [], fill = g.fillText;
+  g.fillText = (line, x, y) => ink.push({ x, y });
+  for (const direction of ["ltr", "rtl"]) {
+    g.direction = direction;
+    ink.length = 0;
+    paintVerse(narrow, 120, 0);
+    assert.equal(ink[0].x, ink[narrow.rows[0].length].x, "original lines share a margin");
+    assert.equal(ink[1].x - ink[0].x, direction === "rtl" ? -narrow.indent : narrow.indent);
+    assert(ink.at(-1).y < narrow.height);
+  }
+  g.fillText = fill;
   g.measureText = measure;
   let painted;
   drawPassage = (page, opacity) => { if (opacity > 0) painted = page; };
