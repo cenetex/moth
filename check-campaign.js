@@ -3,14 +3,18 @@ const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const { gameContext, replay, worldReplay } = require("./replay");
 
-// Recorded on 3611029, before the Worlds changes.
-const solo = replay("2026-12-26", [0, 13, 27, 66, 152, 186, 211, 274, 289, 299, 325, 336, 356, 375, 425, 483, 554, 583, 604, 644]);
-assert.deepEqual({ ...solo }, { dead: true, score: 48, lights: 28, used: 20, sim: 119 });
+// Recorded in Classic with the spiral sky.
+const solo = replay("2026-12-26", [
+  0, 34, 69, 211, 252, 267, 313, 351, 363, 420, 445, 492, 522, 562, 601, 645, 669, 718, 756, 824,
+  874, 911, 955, 980, 1047, 1066, 1106, 1115, 1160, 1275, 1327, 1350, 1394, 1434, 1465, 1515, 1568, 1608, 1663,
+]);
+assert.deepEqual({ ...solo }, { dead: true, score: 72, lights: 53, used: 39, sim: 120 });
+// Legacy room recorded on 3611029.
 const friends = worldReplay("lanterns", 2, [
   [0, 0], [52, 0], [122, 1], [158, 1], [247, 1], [278, 0], [322, 0], [336, 0], [381, 0], [435, 0],
   [444, 1], [476, 1], [487, 0], [528, 1], [536, 0], [543, 1], [561, 0], [593, 1], [621, 0], [664, 1],
 ], 10000);
-assert.deepEqual([friends.done, friends.pot, friends.hash, friends.steps, friends.sim], [true, 31, "db1ea864", 1811, 119]);
+assert.deepEqual([friends.done, friends.pot, friends.hash, friends.steps, friends.sim], [true, 31, "db1ea864", 1811, 120]);
 
 const ctx = gameContext();
 ctx.assert = assert;
@@ -161,6 +165,62 @@ vm.runInContext(`
   assert.equal(signals[0].index, 4);
   assert.equal(keyed.join(), "2,4,6,8,10,12,13,14,15,16", "every dash earns two centre hits, every dot one");
   assert.equal(campaignCleared(), 1);
+  assert.equal(w.p.wordStreak, 1, "the final dot counts before the gate opens");
+  draw = () => {};
+  press();
+  enterWormhole();
+  flyThrough(16);
+  assert.equal(w.stage, 1);
+  assert.equal(w.p.wordStreak, 1, "a wormhole carries the count into MOON");
+  tickToCatch();
+  press();
+  assert.equal(w.p.wordStreak, 1, "the setup leap is free");
+  die("test");
+  w.p.deadT = 1;
+  press();
+  assert.equal(w.p.wordStreak, 0, "a retry starts a fresh run");
+`, campaignContext());
+storage.clear();
+vm.runInContext(`
+  unlockStages(11);
+  selectStage(10);
+  press();
+  const wait = () => {
+    for (let i = 0; i < 100 && !w.p.node; i++) step();
+    assert(w.p.node);
+  };
+  wait();
+  const s = signals[10];
+  for (let i = 0; i < 57; i++) {
+    const mark = nextMark(), last = w.p.wordStreak, before = s.marks.length;
+    assert(mark);
+    keyDown(1, 0);
+    for (let j = 0; j < (mark === 2 ? 18 : 5); j++) step();
+    keyUp(1, mark === 2 ? 300 : 80);
+    assert.equal(w.p.wordStreak, last, "releasing the key cannot credit a word");
+    wait();
+    assert.equal(w.p.wordStreak, last + Number(s.marks.length > before && !!s.beats[s.marks.length - 1].boundary));
+    if (last !== w.p.wordStreak) {
+      const { ends, start, letter, count } = visibleLines(10, 232, .8);
+      const limit = s.words.slice(0, ends[start + count - 1]).join("").length;
+      assert(letter < s.index && s.index < limit, "the completed word and the next cue share the screen");
+    }
+  }
+  assert.equal(w.p.wordStreak, 6, "THE ROOM IS FULL OF MOTHS");
+  assert.equal(w.p.wordEnd, 20);
+  const marks = s.marks;
+  keyDown(2, 0);
+  keyUp(2, nextMark() === 2 ? 80 : 300);
+  assert.equal(w.p.wordStreak, 0);
+  assert.equal(s.marks, marks, "a broken streak keeps decoded marks");
+  const hit = () => recordSignal({ type: "plain", r: 20 }, 0);
+  w.p.keyFlight = true;
+  hit();
+  breakRhythm();
+  while (s.index < 22) hit();
+  assert.equal(w.p.wordStreak, 0, "a partial word cannot start a new streak");
+  while (s.index < 26) hit();
+  assert.equal(w.p.wordStreak, 1, "the next complete word starts a fresh streak");
 `, campaignContext());
 storage.clear();
 vm.runInContext(`
