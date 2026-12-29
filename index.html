@@ -7020,6 +7020,11 @@ void main(){
         g.save();
         g.font = (selected ? "700 " : "500 ") + size + face;
         g.textAlign = "center";
+        if (!s.best.some(Boolean) && !s.global.some(Boolean)) {
+          g.fillStyle = selected ? RATI.flareLight : RATI.ink;
+          g.fillText(row.line, cx, y, width);
+          return g.restore();
+        }
         const spans = Array.from(row.line, ch => Math.max(size * .47, g.measureText(ch).width + size * .1));
         const total = spans.reduce((a, b) => a + b, 0);
         const scale = Math.min(1, width / total);
@@ -7038,7 +7043,7 @@ void main(){
           g.fillText(ch, mid, 0);
           if (ch === "?") continue;
           const high = s.global[j], mine = s.best[j++];
-          questStar(mid, size * .45, size * .19, high ? KINDS[high - 1][1] : "#585574",
+          questStar(mid, size * .45, size * .22, high ? KINDS[high - 1][1] : "#585574",
             high > 0 && mine === high, Math.max(.75, size * .05));
         }
         g.restore();

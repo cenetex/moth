@@ -1407,7 +1407,7 @@ const post = (port, body) =>
 
   // Localization: browser/query detection, live toggle, canvas labels, ASCII room names, and Spanish song fallback.
   {
-    const mkCanvas = (ink) => {
+    const mkCanvas = (ink, colors) => {
       const attrs = {};
       const pen = new Proxy(function () {}, {
         get: (_, key) => {
@@ -1415,7 +1415,10 @@ const post = (port, body) =>
           if (key === "fillText") return (s) => ink.push(String(s));
           return pen;
         },
-        apply: () => pen, set: () => true,
+        apply: () => pen, set: (_, key, value) => {
+          if (key === "fillStyle") colors?.push(value);
+          return true;
+        },
       });
       return {
         attrs,
@@ -1441,6 +1444,72 @@ const post = (port, body) =>
     pickMode("Worlds");
     assert(vm.runInContext("results.worlds && !menu.friends && !menuOn()", room));
 
+    {
+      const sockets = [];
+      class Wire {
+        constructor(url) {
+          this.url = url;
+          this.readyState = 0;
+          this.sent = [];
+          sockets.push(this);
+        }
+        open() {
+          this.readyState = 1;
+          this.onopen();
+        }
+        send(payload) {
+          this.sent.push(JSON.parse(payload));
+        }
+        msg(t, peers) {
+          this.onmessage({ data: JSON.stringify({ t, seat: 1, peers }) });
+        }
+        close(code = 1000) {
+          this.readyState = 3;
+          this.onclose({ code });
+        }
+      }
+      const ctx = worldGame("", { WebSocket: Wire, performance: { now: () => 100 } });
+      const run = (s) => vm.runInContext(s, ctx);
+      run("syncPhrase(0,.016)");
+      assert.equal(sockets.length, 0);
+      run("launchCampaign(); syncPhrase(100,.016)");
+      const first = sockets[0];
+      assert.equal(first.url.pathname, "/api/phrase");
+      assert.equal(first.url.searchParams.get("stage"), run("STAGES[0].id"));
+      first.open();
+      assert.equal(first.sent.length, 1);
+      assert.equal(first.sent[0].x, run("w.p.x"));
+      assert.equal(first.sent[0].t, "move");
+      assert.ok(first.sent[0].p <= 1);
+      const one = { seat: 0, x: 20, y: -200, a: 3.1, p: 0.5 };
+      const before = run("JSON.stringify(w.nodes)");
+      first.msg("phrase", [one, { ...one, seat: 1 }, { ...one, seat: -1 }]);
+      assert.equal(run("phraseRoom.peers.size"), 1);
+      first.msg("peers", [{ ...one, x: 150, a: -3.1 }]);
+      run("syncPhrase(1000,.016)");
+      assert.equal(first.sent.length, 2);
+      assert.ok(run("phraseRoom.peers.get(0).x>20 && phraseRoom.peers.get(0).x<150 && phraseRoom.peers.get(0).a>3.10"));
+      assert.equal(run("JSON.stringify(w.nodes)"), before);
+      first.msg("peers", []);
+      assert.equal(run("phraseRoom.peers.size"), 0);
+      run("w.stage=10;syncPhrase(1200,.016)");
+      assert.equal(first.readyState, 3);
+      assert.equal(sockets[1].url.searchParams.get("stage"), run("STAGES[10].id"));
+      sockets[1].open();
+      first.msg("peers", [one]);
+      assert.equal(run("phraseRoom.peers.size"), 0);
+      sockets[1].close(4029);
+      run("syncPhrase(1,.016)");
+      assert.equal(sockets.length, 2);
+      run("syncPhrase(100000,.016)");
+      assert.equal(sockets.length, 3);
+      sockets[2].open();
+      run("leaveSky();syncPhrase(100100,.016)");
+      assert.equal(run("phraseRoom"), null);
+      assert.equal(sockets[2].readyState, 3);
+      run("selectBoard(false);press();syncPhrase(100200,.016)");
+      assert.equal(sockets.length, 3);
+    }
     const labels = [], hud = mkCanvas(labels);
     const hudGame = () => game("", "", { document: { getElementById: () => hud.canvas, querySelector: () => null } });
     const journey = hudGame(), flight = hudGame();
@@ -1570,6 +1639,22 @@ const post = (port, body) =>
         return boxes;
       })()`);
     }
+    const colors = [], verseHud = mkCanvas([], colors);
+    const verseGame = game("", "", { document: { getElementById: () => verseHud.canvas, querySelector: () => null } });
+    const record = vm.runInContext(`(() => {
+      unlockStages(3);
+      store(signalFor(2).key + ".best", "22121");
+      selectStage(1, true);
+      mergeLetters(signalFor(2).global, [2, 2, 6, 2, 1]);
+      const stars = [];
+      questStar = (x, y, r, color, lit) => stars.push([color,lit]);
+      drawVerseRecord(reading.lines[2], 200, 90, 18, 340, false);
+      return JSON.stringify(stars);
+    })()`, verseGame);
+    assert.deepEqual({ stars: JSON.parse(record), colors }, {
+      stars: [["#ffb43c",true], ["#ffb43c",true], ["#f4f0ff",false], ["#ffb43c",true], ["#00dcff",true]],
+      colors: ["#ffb43c", "#00dcff", "#00dcff", "#00dcff", "#00dcff"],
+    }, "each word takes its lowest tier, with a separate record under each letter");
     const moon = marks(1);
     const gap = i => moon[i].x - moon[i - 1].x - moon[i - 1].width;
     assert(gap(3) > 0 && gap(4) > 0 && gap(5) > 2 * gap(4), "the O groups in MOON stay distinct");
