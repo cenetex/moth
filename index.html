@@ -6840,7 +6840,7 @@ void main(){
         spaced("0.10em");
         modes.forEach((mode, i) => {
           const x = cx - width / 2 + i * cell, on = mode === active;
-          const col = mode === "Worlds" ? RATI.mint : RATI.flare;
+          const col = RATI.flare;
           text(t(mode.toUpperCase()), x + cell / 2, y + 4 * u, 13 * u, on ? col : RATI.muted, 800);
           if (on) {
             g.fillStyle = col;
