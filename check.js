@@ -1855,7 +1855,7 @@ const post = (port, body) =>
     assert.strictEqual(first.plays, 1, "alternating Worlds never interrupt the current song");
     runMusic("w.stage = 4; music()");
     assert.strictEqual(runMusic("el.onended(); el.src"), "songs/tape-worn-momentum.m4a");
-    assert(runMusic("document.hidden = true; music(); el.paused"));
+    assert(runMusic("document.hidden = true; music(); !el.paused"), "the current song finishes in the background");
     assert(runMusic("document.hidden = false; music(); !el.paused"));
     assert(runMusic("toggleMusic(); el.paused"));
     assert(runMusic("toggleMusic(); !el.paused"));
