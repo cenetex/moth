@@ -3732,6 +3732,80 @@
         netConnect();
       }
 
+      // A phrase shares flight poses only. Peers never enter the local simulation or replay.
+      let phraseRoom = null;
+      const mothHeading = m => m.node ? m.ang + m.dir * HPI : Math.atan2(m.vy, m.vx);
+      function leavePhrase() {
+        const ws = phraseRoom?.ws;
+        phraseRoom = null;
+        ws?.close();
+      }
+      function sendPose(room, now) {
+        const m = w.p;
+        if (room.ws.readyState !== 1 || now < room.next || room.ws.bufferedAmount > 2048) return;
+        room.next = now + 100;
+        const p = mothPose(m).fore / 1.25;
+        room.ws.send(JSON.stringify({ t: "move", x: m.x, y: m.y, a: mothHeading(m), p }));
+      }
+      function phraseRoster(room, data) {
+        if ((data.t !== "phrase" && data.t !== "peers") || !Array.isArray(data.peers)) return;
+        if (data.t === "phrase") room.seat = data.seat;
+        const peers = new Map();
+        for (const { seat, x, y, a, p = .7 } of data.peers) {
+          if (!Number.isInteger(seat) || seat < 0 || seat >= SEATS || seat === room.seat ||
+            ![x, y, a, p].every(Number.isFinite) || p < 0 || p > 1) continue;
+          const peer = room.peers.get(seat) || { x, y, a, p, born: time };
+          peer.to = { x, y, a, p };
+          peers.set(seat, peer);
+        }
+        room.peers = peers;
+        room.wait = 1000;
+        room.seen = time;
+      }
+      function syncPhrase(now, dt) {
+        const id = soloCampaign && !WORLD && !tunnel && !w.gate && !document.hidden &&
+          w.p.state === "play" && STAGES[w.stage]?.id;
+        if (phraseRoom && phraseRoom.id !== id) leavePhrase();
+        if (!id || !API || typeof WebSocket === "undefined") return;
+        const room = phraseRoom ??= { id, peers: new Map(), wait: 1000, retry: 0, next: 0 };
+        if (room.ws) {
+          sendPose(room, now);
+          if (room.peers.size && time - room.seen > 4) room.peers.clear();
+          const k = 1 - Math.exp(-dt * 17);
+          for (const m of room.peers.values()) {
+            const dest = m.to, da = dest.a - m.a;
+            m.x += (dest.x - m.x) * k;
+            m.y += (dest.y - m.y) * k;
+            m.a += Math.atan2(Math.sin(da), Math.cos(da)) * k;
+            m.p += (dest.p - m.p) * k;
+          }
+          return;
+        }
+        if (now < room.retry) return;
+        const retry = code => {
+          room.ws = null;
+          room.peers.clear();
+          room.retry = code === 4000 ? Infinity : performance.now() + room.wait;
+          room.wait = Math.min(room.wait * 2, 30000);
+        };
+        try {
+          const u = new URL(API + "/phrase", location.href);
+          u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
+          u.searchParams.set("stage", id);
+          const ws = room.ws = new WebSocket(u);
+          ws.onopen = () => {
+            if (phraseRoom?.ws === ws) sendPose(room, performance.now());
+          };
+          ws.onmessage = e => {
+            if (phraseRoom?.ws !== ws) return;
+            try { phraseRoster(room, JSON.parse(e.data)); } catch {}
+          };
+          ws.onclose = e => { if (phraseRoom?.ws === ws) retry(e.code); };
+        } catch { retry(); }
+      }
+      addEventListener("pagehide", leavePhrase);
+      addEventListener("visibilitychange", () => { if (document.hidden) leavePhrase(); });
+
       function openWorldSocket() {
         let tab = "";
         try {
@@ -6027,6 +6101,7 @@ void main(){
         // Keep the silhouette and the timing cue clear of flares and score pops.
         for (const m of w.moths)
           if (m !== w.p && m.state !== "dead") drawPlayer(m);
+        if (phraseRoom && soloCampaign && !w.gate && !tunnel) drawPhrasePeers();
         if (tunnel) drawCrossing(tunnel.t);
         if (!tunnel && target) drawBoostAim(target);
         if (!tunnel && w.p.state !== "dead") drawPlayer(w.p, gather);
@@ -6179,29 +6254,76 @@ void main(){
 
       // A more saturated halo keeps the light colourful around a white core.
       const HALOS = ["#83d8ff", "#1dbfff", "#9a43ff", "#ff911a", "#ffdf22", "#ff46bf"];
+      function drawCocoon(x, y, angle, col) {
+        g.save();
+        g.translate(x, y);
+        g.rotate(angle);
+        g.strokeStyle = col;
+        g.shadowColor = col;
+        g.shadowBlur = 9 * S;
+        g.lineWidth = 1.6;
+        for (let i = -1; i <= 1; i++) {
+          g.beginPath();
+          g.ellipse(0, 0, 14, 6, i * 0.32, 0, TAU);
+          g.stroke();
+        }
+        g.fillStyle = "#fff";
+        g.beginPath();
+        g.ellipse(0, 0, 6, 3, 0, 0, TAU);
+        g.fill();
+        g.restore();
+      }
+
+      function drawPhrasePeers() {
+        for (const [seat, m] of phraseRoom.peers) {
+          const col = mothCol(seat), age = time - m.born;
+          const open = smooth((age - (RM ? 0 : .58)) / .32);
+          g.save();
+          g.globalAlpha = .84 * smooth(age / .14) * (1 - smooth((time - phraseRoom.seen - 3.5) * 2));
+          if (open < 1) {
+            const t = clamp01(age / .9), start = -HPI - camRot + (seat % 3 - 1) * .34;
+            const arc = u => start + u * TAU;
+            g.save();
+            g.globalAlpha *= 1 - open;
+            g.lineWidth = 1.2;
+            g.beginPath();
+            let x, y, tailX, tailY;
+            for (let i = 12; i >= 0; i--) {
+              const u = Math.max(0, t - i * .012), r = RM ? 0 : 118 * (1 - u) ** 2;
+              x = m.x + r * Math.cos(arc(u));
+              y = m.y + r * Math.sin(arc(u));
+              tailX ??= x;
+              tailY ??= y;
+              g.lineTo(x, y);
+            }
+            if (!RM) {
+              const silk = g.createLinearGradient(tailX, tailY, x, y);
+              silk.addColorStop(0, "transparent");
+              silk.addColorStop(1, col);
+              g.strokeStyle = silk;
+              g.stroke();
+            }
+            drawCocoon(x, y, RM ? m.a : arc(t) + HPI, col);
+            g.restore();
+          }
+          if (open > 0) {
+            const pose = wingBeat(time * 17 + seat);
+            if (!RM) pose.fore = m.p * 1.25;
+            pose.fore *= open;
+            pose.hind *= open;
+            g.globalAlpha *= open;
+            drawMoth(m.x, m.y, m.a, pose, col, 1.12, col, 8 * S);
+          }
+          g.restore();
+        }
+      }
+
       function drawPlayer(m, gather = 0) {
         if (m.state === "cocoon") {
           const col = m === mine() ? "#9ffff0" : mothCol(w.moths.indexOf(m));
-          g.save();
-          g.translate(m.x, m.y);
-          g.rotate(Math.atan2(m.y, m.x));
-          g.strokeStyle = col;
-          g.shadowColor = col;
-          g.shadowBlur = 9 * S;
-          g.lineWidth = 1.6;
-          for (let i = -1; i <= 1; i++) {
-            g.beginPath();
-            g.ellipse(0, 0, 14, 6, i * 0.32, 0, TAU);
-            g.stroke();
-          }
-          g.fillStyle = "#fff";
-          g.beginPath();
-          g.ellipse(0, 0, 6, 3, 0, 0, TAU);
-          g.fill();
-          g.restore();
-          return;
+          return drawCocoon(m.x, m.y, Math.atan2(m.y, m.x), col);
         }
-        const head = m.node ? m.ang + m.dir * HPI : Math.atan2(m.vy, m.vx),
+        const head = mothHeading(m),
           tier = tierAt(m.pot.score, m.pot.bounceN),
           local = m === mine(),
           col = local ? TIERS[tier] : mothCol(w.moths.indexOf(m)),
@@ -7160,6 +7282,7 @@ void main(){
         last = t;
         scrT += d;
         if (staleTitle()) startDaily();
+        if (soloCampaign || phraseRoom) syncPhrase(t, d);
         if (API && soloCampaign && !tunnel && !w.gate) {
           const signal = signals[w.stage];
           if (Date.now() >= signal.nextSync + 17000) syncLetters(signal);
