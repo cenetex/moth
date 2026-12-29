@@ -436,6 +436,21 @@ vm.runInContext(`
   assert(s.pairs.has("fade"), "completing another color leaves fade waiting");
 `, campaignContext());
 storage.clear();
+vm.runInContext(`
+  unlockStages(2); selectStage(2); press();
+  const s = signals[2];
+  store(s.key, "1112");
+  beginSignal(s);
+  assert.deepEqual(s.rows[1].lit, ["plain","","drift",""], "an old dots-first save keeps its earned marks");
+  const hit = () => recordSignal({type:"plain", r:20}, 0);
+  hit(); hit();
+  beginSignal(s);
+  assert.deepEqual(s.rows[1].lit, ["plain","plain","drift",""], "fill the earliest gap before moving ahead");
+  hit();
+  assert.equal(s.index, 2);
+  assert.equal(s.best[1], kindRank.drift);
+`, campaignContext());
+storage.clear();
 const retry = campaignContext();
 vm.runInContext(`
   unlockStages(STAGES.length);
@@ -443,8 +458,9 @@ vm.runInContext(`
   press();
   const hit = () => land(mkNode(0, -400, 20), true, 0, 20, 0);
   const goal = signals[2];
-  for (let i = 0; i < 7; i++) hit();
-  assert.equal(goal.index, 1, "A and the three dots of L survive a word boundary");
+  for (let i = 0; i < 5; i++) hit();
+  assert.equal(goal.index, 1, "A is complete before L starts");
+  assert.deepEqual(goal.rows[1].lit, ["plain","","",""], "the dash of L must precede its last two dots");
   assert.equal(goal.pairs.size, 1);
   const perch = w.p.node;
   land(perch, true, 0, 20, 0);
@@ -453,7 +469,7 @@ vm.runInContext(`
   w.p.deadT = 1;
   press();
   assert.equal(goal.index, 1);
-  assert(goal.rows[1].lit.filter(Boolean).length === 3 && !goal.pairs.size, "retry keeps groups, never a partial streak");
+  assert(goal.rows[1].lit.filter(Boolean).length === 1 && !goal.pairs.size, "retry keeps groups, never a partial streak");
   hit();
 `, retry);
 const restored = campaignContext();
@@ -463,12 +479,15 @@ vm.runInContext(`
   press();
   const goal = signals[2];
   assert.equal(goal.index, 1);
-  assert(goal.rows[1].lit.filter(Boolean).length === 3 && !goal.pairs.size);
+  assert(goal.rows[1].lit.filter(Boolean).length === 1 && !goal.pairs.size);
   w.p.pot.score = w.charge = 500;
   step();
   assert(!w.gate, "points cannot open a Worlds wormhole");
-  for (let i = 0; i < 2; i++) land(mkNode(0, -400, 20), true, 0, 20, 0);
-  assert.equal(goal.index, 2, "two fresh hits complete the dash after a reload");
+  const hit = () => land(mkNode(0, -400, 20), true, 0, 20, 0);
+  hit(); hit();
+  assert.deepEqual(goal.rows[1].lit, ["plain","plain","",""], "two fresh hits complete the dash after a reload");
+  hit(); hit();
+  assert.equal(goal.index, 2, "the last two dots finish L before the next A");
 `, restored);
 vm.runInContext(`
   unlockStages(1); selectStage(1); press();
@@ -747,7 +766,14 @@ vm.runInContext(`
     unlockStages(k + 1);
     selectStage(k + 1);
     const signal = signals[w.stage];
-    for (let n = 0; n < signal.rows[0].needs.reduce((a,b) => a+b, 0); n++) recordSignal({ type:"plain", r:20 }, 0);
+    const row = signal.rows[0];
+    for (const [i, need] of row.needs.entries()) {
+      for (let hit = 1; hit <= need; hit++) {
+        recordSignal({ type:"plain", r:20 }, 0);
+        assert(row.lit.every((kind, j) => !!kind === (j < i || (j === i && hit === need))), code + " follows Morse order");
+        assert(signal.rows.slice(1).every(r => !r.lit.some(Boolean)));
+      }
+    }
     assert.equal(signal.index, 1);
     assert.equal(signal.best[0], 1);
   }
