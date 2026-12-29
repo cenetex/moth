@@ -129,11 +129,11 @@ vm.runInContext(`
   };
   tickToCatch();
   assert.equal(nextMark(), 2);
-  assert.equal(keyFeedback(2, null).progress, 1);
-  assert.equal(keyFeedback(1, null).progress, 0);
-  assert.equal(keyFeedback(2, 0).progress, 0);
-  assert.equal(keyFeedback(2, DASH_MS / 2).progress, .5);
-  assert.equal(keyFeedback(2, DASH_MS * 2).progress, 1);
+  assert.equal(keyFeedback(2, null).width, 24);
+  assert.equal(keyFeedback(1, null).width, 8);
+  assert.equal(keyFeedback(2, 0).width, 8);
+  assert.equal(keyFeedback(2, DASH_MS / 2).width, 16);
+  assert.equal(keyFeedback(2, DASH_MS * 2).width, 24);
   for (const ms of [0, DASH_MS - 1, DASH_MS, DASH_MS + 1000]) {
     const mark = ms < DASH_MS ? 1 : 2;
     assert.equal(keyFeedback(mark, ms).color, RATI.flareLight);
