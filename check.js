@@ -2024,11 +2024,38 @@ const post = (port, body) =>
   ]) {
     assert.strictEqual((await post(port, bad)).status, 400);
   }
-  const page = await fetch(`http://127.0.0.1:${port}/`).then((r) => r.text());
-  assert(
-    page.includes('name="moth:api" content="/api"'),
-    "served page points at the api",
-  );
+  {
+    const page = (encoding, tag, method = "GET") => {
+      const headers = { "accept-encoding": encoding };
+      if (tag) headers["if-none-match"] = tag;
+      return fetch(`http://127.0.0.1:${port}/`, { headers, method });
+    };
+    const expected = html.replace('name="moth:api" content=""', 'name="moth:api" content="/api"');
+    assert(expected.includes('name="moth:api" content="/api"'));
+    const plain = await page("gzip;q=0, *;q=1");
+    assert.strictEqual(plain.headers.get("content-encoding"), null);
+    assert.strictEqual(await plain.text(), expected);
+    const packed = await page("br, GZip", '"previous-release"');
+    assert.strictEqual(packed.status, 200);
+    assert.strictEqual(packed.headers.get("content-encoding"), "gzip");
+    assert.strictEqual(packed.headers.get("access-control-allow-origin"), "*");
+    assert.strictEqual(packed.headers.get("cache-control"), "no-cache");
+    assert.strictEqual(packed.headers.get("vary"), "Accept-Encoding");
+    assert(+packed.headers.get("content-length") < Buffer.byteLength(expected) / 2);
+    assert.strictEqual(await packed.text(), expected);
+    const tag = packed.headers.get("etag");
+    assert(tag && tag !== plain.headers.get("etag"));
+    const hit = await page("gzip", '"other", W/' + tag);
+    assert.strictEqual(hit.status, 304);
+    assert.strictEqual(hit.headers.get("etag"), tag);
+    assert.strictEqual(hit.headers.get("vary"), "Accept-Encoding");
+    assert.strictEqual(await hit.text(), "");
+    const head = await page("identity, gzip;q=0.5", tag, "HEAD");
+    assert.strictEqual(head.status, 200);
+    assert.strictEqual(head.headers.get("etag"), plain.headers.get("etag"));
+    assert.strictEqual(await head.text(), "");
+    assert.strictEqual((await page("*;q=0")).status, 406);
+  }
 
   const plates = new Set(vm.runInContext('anthology().map(w => w.id.split("-")[0])', game()));
   assert.equal(plates.size, 10);
