@@ -127,6 +127,7 @@ function campaignContext() {
 }
 vm.runInContext(`
   press();
+  assert.equal(morseCalls.length, 0, "launch waits for the first hit");
   const tickToCatch = () => {
     for (let i = 0; i < 100 && !w.p.node && !w.gate; i++) step();
     assert(w.p.node || w.gate);
@@ -143,18 +144,15 @@ vm.runInContext(`
     assert.equal(keyFeedback(mark, ms).color, RATI.flareLight);
     assert.equal(keyFeedback(3 - mark, ms).color, RATI.mint);
   }
-  const keyed = [], calls = [];
+  const keyed = [], opening = morseCalls[0];
+  assert.equal(opening.row.letter, "M");
+  assert.deepEqual(opening.marks.map(m => Math.round(1000 * (m.end - m.at))), [300,300]);
   for (const mark of "--" + "---" + "-" + "....") {
-    const morseCall = morseCalls.at(-1);
-    if (morseCall && calls.length === signals[0].index) {
-      assert.equal(morseCall.row, signals[0].rows[signals[0].index]);
-      calls.push(morseCall.marks.map(m => Math.round(1000 * (m.end - m.at))).join());
-    }
     const expected = mark === "-" ? 2 : 1;
     assert.equal(nextMark(), expected);
     const node = w.p.node;
     keyDown("Space", 1000);
-    assert.equal(morseCalls.at(-1), morseCall, "answering leaves the pattern intact");
+    assert.equal(morseCalls.at(-1), opening, "answering leaves the pattern intact");
     keyUp("Enter", 1020);
     assert.equal(w.p.node, node, "another release cannot key the mark");
     for (let i = 0; i < (expected === 2 ? 18 : 5); i++) step();
@@ -167,8 +165,8 @@ vm.runInContext(`
     assert.equal(w.p.keyStreak, streak, "automatic hops do not count as inputs");
     keyed.push(w.p.hops);
   }
-  assert.deepEqual(calls, ["300,300", "300,300,300", "300", "100,100,100,100"]);
-  assert(w.gate && !nextMark() && morseCalls.at(-1).row.letter === "H");
+  assert.deepEqual(morseCalls, [opening], "no O, T or H call on a clean chain");
+  assert(w.gate && !nextMark());
   assert.equal(signals[0].index, 4);
   assert.equal(keyed.join(), "2,4,6,8,10,12,13,14,15,16", "every dash earns two centre hits, every dot one");
   assert.equal(campaignCleared(), 1);
@@ -179,16 +177,19 @@ vm.runInContext(`
   flyThrough(16);
   assert.equal(w.stage, 1);
   assert.equal(w.p.wordStreak, 1, "a wormhole carries the count into MOON");
-  assert.equal(morseCalls.at(-1).row, signals[1].rows[0], "the new opening letter calls on emergence");
+  assert.deepEqual(morseCalls, [opening], "no call on emergence");
   tickToCatch();
+  assert.deepEqual(morseCalls, [opening], "crossing with a streak stays quiet");
   press();
   assert.equal(w.p.wordStreak, 1, "the setup leap is free");
   die("test");
   w.p.deadT = 1;
   press();
   assert.equal(w.p.wordStreak, 0, "a retry starts a fresh run");
+  assert.deepEqual(morseCalls, [opening], "retry waits for contact");
+  tickToCatch();
   const finalCall = morseCalls.at(-1);
-  assert(finalCall);
+  assert.equal(finalCall.row, signals[1].rows[0], "the first hit in a new run calls M again");
   leaveSky();
   assert.equal(morseCalls.at(-1), finalCall);
   selectBoard(false);
@@ -217,6 +218,7 @@ vm.runInContext(`
   assert(w.p.buf <= 0, "queued taps do not trigger a free leap");
   for (let i = 0; i < 900 && !w.gate; i++) step();
   assert(w.gate && s.index === 4, "a buffered MOTH opens the wormhole");
+  assert.equal(morseCalls.length, 1, "queued answers add no calls");
   assert.equal(w.p.hops, 16);
   assert.equal(w.p.keyStreak, 10);
   assert.equal(w.p.wordStreak, 1);
@@ -225,6 +227,11 @@ vm.runInContext(`
 storage.clear();
 vm.runInContext(`
   press();
+  const played = [], ring = callLetter;
+  callLetter = delay => {
+    ring(delay);
+    played.push(morseCalls.at(-1).row.letter);
+  };
   const catchUp = () => {
     for (let i = 0; i < 150 && !w.p.node; i++) step();
     assert(w.p.node);
@@ -245,6 +252,7 @@ vm.runInContext(`
   const s = signals[0];
   assert.equal(s.index, 1);
   assert.equal(s.marks.length, 2, "queued error on O keeps the completed M");
+  assert.equal(played.join(""), "MO", "only the missed O is replayed");
   assert.equal(morseCalls.at(-1).row, s.rows[1]);
   assert.equal(morseCalls.at(-1).marks.length, 3);
   assert(!keyQueue.length && !w.p.keyStreak && w.p.canLift, "drop later inputs and keep recovery on a miss");
@@ -304,6 +312,9 @@ vm.runInContext(`
     setLang(code);
     assert.equal(tones.length, before, "browsing stages is silent");
     press();
+    assert.equal(tones.length, before);
+    for (let i = 0; i < 100 && !w.p.node; i++) step();
+    assert.equal(tones.length, before + 1);
     const { row, marks } = morseCalls.at(-1);
     const tone = tones.at(-1);
     assert.equal(tone.at, marks[0].at);
@@ -329,10 +340,10 @@ vm.runInContext(`
   store(signals[0].key, "1");
   selectStage(0);
   press();
+  for (let i = 0; i < 100 && !w.p.node; i++) step();
   const first = morseCalls.at(-1), tone = tones.at(-1);
   assert.equal(first.marks.map(m => m.i).join(), "1", "resume with only the unanswered dash");
   ac.currentTime = first.marks[0].at + .01;
-  for (let i = 0; i < 100 && !w.p.node; i++) step();
   assert.equal(replies.length, 0, "launching and browsing have no key tone");
   keyDown("Space", 0);
   assert(keyPress && calledMark(first.row) === 1);
@@ -457,6 +468,7 @@ vm.runInContext(`
       assert(letter < s.index && s.index < limit, "the completed word and the next cue share the screen");
     }
   }
+  assert.equal(morseCalls.length, 1, "six clean words call only the first letter");
   assert.equal(w.p.wordStreak, 6, "THE ROOM IS FULL OF MOTHS");
   assert.equal(w.p.wordEnd, 20);
   const marks = s.marks;
