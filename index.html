@@ -1339,32 +1339,28 @@
 
       // The call and the light above the moth share one clock, even during hit stop.
       const MORSE_UNIT = .1;
-      let morseCall = null;
-      function stopCall() {
-        const voice = morseCall?.voice;
-        morseCall = null;
-        if (!voice) return;
-        const { tone, gain } = voice, now = ac.currentTime, level = gain.value;
-        gain.cancelScheduledValues(now);
-        gain.setValueAtTime(level, now);
-        gain.linearRampToValueAtTime(0, now + .006);
-        tone.stop(now + .006);
+      const morseCalls = [];
+      function trimCalls(now) {
+        while (morseCalls.length && morseCalls[0].until <= now) morseCalls.shift();
       }
-      function callLetter(delay = .06) {
-        stopCall();
+      function callLetter(delay = .06, whole = false) {
         if (!soloCampaign || ghosting || w.gate || tunnel || document.hidden) return;
         const s = signals[w.stage], row = s.rows[s.index];
         if (!row) return;
         const marks = [];
-        let at = (ac?.currentTime ?? time) + delay;
+        const now = ac?.currentTime ?? time;
+        trimCalls(now);
+        const last = morseCalls.at(-1);
+        let at = now + delay;
+        if (last) at = Math.max(at, last.until);
         for (let i = 0; i < row.needs.length; i++) {
-          if (row.lit[i]) continue;
+          if (!whole && row.lit[i]) continue;
           const end = at + MORSE_UNIT * (row.needs[i] === 2 ? 3 : 1);
           marks.push({ i, at, end });
           at = end + MORSE_UNIT * (row.ends.includes(i + 1) ? 3 : 1);
         }
         if (!marks.length) return;
-        morseCall = { row, marks };
+        morseCalls.push({ row, marks, until: marks.at(-1).end + 3 * MORSE_UNIT });
         if (!ac) return;
         try {
           const tone = ac.createOscillator(), amp = ac.createGain(), gain = amp.gain;
@@ -1380,17 +1376,17 @@
           amp.connect(ac.destination);
           tone.start(marks[0].at);
           tone.stop(marks.at(-1).end);
-          morseCall.voice = { tone, gain };
         } catch {}
       }
       function calledMark(row) {
-        if (!morseCall || morseCall.row !== row) return -1;
         const now = ac?.currentTime ?? time;
-        for (const mark of morseCall.marks) {
+        trimCalls(now);
+        const call = morseCalls[0];
+        if (call?.row !== row) return -1;
+        for (const mark of call.marks) {
           if (now < mark.at) return -1;
           if (now < mark.end) return mark.i;
         }
-        morseCall = null;
         return -1;
       }
 
@@ -1450,7 +1446,7 @@
             if (s && (s !== 5 || !queue.some(isTheme))) enqueue(songFile(s));
           }
         }
-        const on = !!(ac && queue.length && musicOn && !document.hidden);
+        const on = !!(ac && queue.length && musicOn && (playing || !document.hidden));
         if (on === playing && !(touch && on && el?.paused)) return;
         playing = on;
         try {
@@ -2516,7 +2512,6 @@
       }
 
       function reset(preview = -1) {
-        stopCall();
         redraw = true;
         keyPress = null;
         if (!ghosting) buildGhosts();
@@ -2763,7 +2758,6 @@
         if (keyPress) return;
         const mark = nextMark();
         if (!mark) return press();
-        stopCall();
         keyPress = { id, at, mark, node: w.p.node };
       }
       function keyUp(id, at) {
@@ -2772,7 +2766,11 @@
         keyPress = null;
         if (w.p.node !== held.node || nextMark() !== held.mark) return;
         const sent = sentMark(at - held.at);
-        const target = sent === held.mark && keyTarget();
+        if (sent !== held.mark) {
+          callLetter(.12, true);
+          return press();
+        }
+        const target = keyTarget();
         if (!target) return press();
         // A dash may launch twice. Only the player's release advances the streak.
         const m = w.p;
@@ -3286,10 +3284,7 @@
           cocoon(w.moths.indexOf(m), !m.active);
           return;
         }
-        if (soloCampaign) {
-          stopCall();
-          keyPress = null;
-        }
+        if (soloCampaign) keyPress = null;
         w.p.state = "dead";
         w.p.deadT = 0;
         if (!WORLD || w.p === mine()) {
@@ -3417,7 +3412,6 @@
       addEventListener("pointerup", wake);
       addEventListener("keydown", wake);
       addEventListener("visibilitychange", () => {
-        if (document.hidden) stopCall();
         keyPress = null;
         music();
       });
@@ -3443,7 +3437,7 @@
       addEventListener("pointerup", e => keyUp(e.pointerId, e.timeStamp));
       addEventListener("keyup", e => keyUp(e.code, e.timeStamp));
       addEventListener("pointercancel", e => { if (keyPress?.id === e.pointerId) keyPress = null; });
-      addEventListener("blur", () => { stopCall(); keyPress = null; });
+      addEventListener("blur", () => { keyPress = null; });
       addEventListener("keydown", (e) => {
         if (e.repeat) return;
         if (tunnel && e.code !== "Space" && e.code !== "Enter") return;
@@ -5662,7 +5656,6 @@ void main(){
       }
 
       function openWormhole() {
-        stopCall();
         if (!cleared(w.stage)) unlockStages(w.stage + 1);
         const signal = signals[w.stage];
         if (signal.marks) {
@@ -7043,7 +7036,7 @@ void main(){
             const pulse = RM ? 0 : Math.sin(Math.PI * clamp01((age - starIdx++ * 0.045) / 0.32));
             const r = gap * (0.35 + pulse * 0.09);
             const mid = startX + j * step;
-            if (i === active && pending?.length > 1 && j === 0) {
+            if (i !== call && i === active && pending?.length > 1 && j === 0) {
               for (let k = 0; k < pending.length; k++) {
                 g.save();
                 g.beginPath();
@@ -7053,8 +7046,8 @@ void main(){
                 questStar(mid, y, r, questColors[pending[k]], true);
                 g.restore();
               }
-            } else if (light && j >= filled) {
-              questStar(mid, y, r, light.color, false, 1.6 + light.power, r * (0.5 + light.power));
+            } else if (light && (i === call || j >= filled)) {
+              questStar(mid, y, r, light.color, j < filled, 1.6 + light.power, r * (0.5 + light.power));
             } else questStar(mid, y, r, color, j < filled);
           }
           x += (questGroupSpan(need) + QUEST_SEP) * gap;
