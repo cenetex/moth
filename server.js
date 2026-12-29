@@ -386,8 +386,7 @@ function sendPage(req, res) {
 }
 
 // Safari only plays a song it can ask for in parts.
-function sendSong(req, res, n) {
-  const file = path.join(__dirname, "songs", n + ".m4a");
+function sendFile(req, res, file, type, download = false) {
   let size;
   try {
     size = fs.statSync(file).size;
@@ -409,14 +408,16 @@ function sendSong(req, res, n) {
     }
   }
   const head = {
-    "content-type": "audio/mp4",
+    "content-type": type,
     "content-length": b - a + 1,
     "accept-ranges": "bytes",
     "cache-control": "public, max-age=86400",
     "access-control-allow-origin": "*",
   };
+  if (download) head["content-disposition"] = 'attachment; filename="' + path.basename(file) + '"';
   if (part) head["content-range"] = `bytes ${a}-${b}/${size}`;
   res.writeHead(part ? 206 : 200, head);
+  if (req.method === "HEAD") return res.end();
   const s = fs.createReadStream(file, { start: a, end: b });
   s.on("error", () => res.destroy());
   res.on("close", () => s.destroy());
@@ -508,6 +509,15 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   if (req.method === "OPTIONS") return send(res, 204, "");
   if (url.pathname === "/" && (req.method === "GET" || req.method === "HEAD")) return sendPage(req, res);
+  if (req.method === "GET" || req.method === "HEAD") {
+    const book = path.join(__dirname, "book");
+    if (url.pathname === "/book" || url.pathname === "/book/")
+      return sendFile(req, res, path.join(book, "index.html"), "text/html; charset=utf-8");
+    if (url.pathname === "/book/cover.jpg")
+      return sendFile(req, res, path.join(book, "cover.jpg"), "image/jpeg");
+    const edition = /^\/book\/(Moth-Worlds-(?:ZH|RU|EN|ES)\.epub)$/.exec(url.pathname);
+    if (edition) return sendFile(req, res, path.join(book, edition[1]), "application/epub+zip", true);
+  }
   const plate = /^\/plates\/((?:[a-z]+|pages[0-9]{1,2})\.webp)$/.exec(url.pathname);
   if (req.method === "GET" && plate) {
     return fs.readFile(path.join(__dirname, "plates", plate[1]), (error, bytes) => {
@@ -517,7 +527,7 @@ const server = http.createServer((req, res) => {
     });
   }
   const song = /^\/songs\/([1-5]|5-es-[12]|amen-drift|tape-worn-momentum)\.m4a$/.exec(url.pathname);
-  if (req.method === "GET" && song) return sendSong(req, res, song[1]);
+  if (req.method === "GET" && song) return sendFile(req, res, path.join(__dirname, "songs", song[1] + ".m4a"), "audio/mp4");
   if (req.method === "GET" && url.pathname === "/api/board") {
     const day = url.searchParams.get("day");
     if (!dayOk(day)) return send(res, 400, { error: "bad day" });

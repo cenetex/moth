@@ -2118,6 +2118,23 @@ const post = (port, body) =>
   }
   assert.equal((await fetch(`http://127.0.0.1:${port}/plates/missing.webp`)).status, 404);
 
+  const books = "http://127.0.0.1:" + port + "/book";
+  const shelf = await (await fetch(books)).text();
+  assert.equal(await (await fetch(books + "/")).text(), shelf);
+  assert.equal((await fetch(books + "/cover.jpg", { method: "HEAD" })).headers.get("content-type"), "image/jpeg");
+  for (const lang of ["ZH", "RU", "EN", "ES"]) {
+    const file = "Moth-Worlds-" + lang + ".epub";
+    assert(shelf.includes('href="/book/' + file + '"'));
+    const info = await fetch(books + "/" + file, { method: "HEAD" });
+    assert.equal(info.headers.get("content-type"), "application/epub+zip");
+    assert.equal(info.headers.get("content-disposition"), 'attachment; filename="' + file + '"');
+    assert.equal(+info.headers.get("content-length"), fs.statSync(path.join(__dirname, "book", file)).size);
+    const start = await fetch(books + "/" + file, { headers: { range: "bytes=0-57" } });
+    assert.equal(start.status, 206);
+    assert.equal(Buffer.from(await start.arrayBuffer()).toString("ascii", 30), "mimetypeapplication/epub+zip");
+  }
+  assert.equal((await fetch(books + "/Moth-Worlds-XX.epub")).status, 404);
+
   const song = (range) =>
     fetch(`http://127.0.0.1:${port}/songs/1.m4a`, { headers: range ? { range } : {} });
   const whole = await song();
