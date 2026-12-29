@@ -418,6 +418,7 @@
       const SIM = 119;
       const WORLD_SIM = 2;
       const MORSE = {
+        0: "-----", 1: ".----", 2: "..---", 3: "...--", 4: "....-", 5: ".....", 6: "-....", 7: "--...", 8: "---..", 9: "----.",
         A: ".-", B: "-...", C: "-.-.", D: "-..", E: ".", F: "..-.", G: "--.", H: "....",
         I: "..", J: ".---", K: "-.-", L: ".-..", M: "--", N: "-.", O: "---", P: ".--.",
         Q: "--.-", R: ".-.", S: "...", T: "-", U: "..-", V: "...-", W: ".--", X: "-..-",
@@ -455,9 +456,14 @@
       const openingLength = STAGES.length, stanzaLength = 10;
       const skies = [[], ["drift"], ["fade"], ["twin", "drift"], ["pulsar"], ["fade", "drift"]];
       const anthologyStart = openingLength;
-      const morseWords = quote => quote.toUpperCase().replace(/[’']/g, "").replace(/[^A-Z]+/g, " ").trim();
+      function morseWords(verse, code) {
+        const words = verse.toUpperCase().replace(/[’']/g, "").replace(/[^\p{L}0-9]+/gu, " ").trim();
+        if (code !== "zh") return words;
+        const variants = { 咦: "呀", 嚓: "哒", 捡: "拾", 攥: "握", 咝: "嘶", 蹿: "窜" };
+        return words.replaceAll(" ", "").replace(/[咦嚓捡攥咝蹿]/g, ch => variants[ch]);
+      }
       for (const work of anthology()) {
-        for (const [page, [, , quote, previous]] of work.pages.entries()) {
+        for (const [page, [lines, , quote, previous]] of work.pages.entries()) {
           const i = STAGES.length - anthologyStart;
           const mix = i % 10 ? skies[1 + i % (skies.length - 1)] : skies[0];
           const theme = Math.floor(i / 5) % 2 ? "JUNGLE" : "NIGHT SKY";
@@ -468,7 +474,8 @@
             const offset = word.slice(0, word.indexOf(stage.word)).replaceAll(" ", "").length;
             stage.previous = { word, offset };
           }
-          STAGES.push({ ...stage, id, work, page });
+          STAGES.push({ ...stage, id, work, page, excerpt: stage.word,
+            word: morseWords(lines.join(" ")), question: lines.at(-1).endsWith("?") });
         }
       }
       const versesStart = STAGES.length;
@@ -487,8 +494,14 @@
         const [id, es, zh, ru] = line.split("|");
         return [id, { es, zh, ru }];
       }));
-      const levelText = (stage, code = lang) => code === "en" ? stage.word : localized.get(stage.id)[code];
-      const recordId = (stage, code = lang) => code === "en" ? stage.id : code + "/" + stage.id;
+      const excerptText = (stage, code = lang) => code === "en" ? stage.excerpt ?? stage.word : localized.get(stage.id)[code];
+      const legacyId = (stage, code = lang) => code === "en" ? stage.id : code + "/" + stage.id;
+      const recordId = (stage, code = lang) => (stage.work ? "page/" : "") + legacyId(stage, code);
+      function levelText(stage, code = lang) {
+        if (!stage.work) return excerptText(stage, code);
+        if (code === "en") return stage.word;
+        return morseWords(pageText(stage, false, code).verse.join(" "), code);
+      }
       function letterCodes(letter) {
         if (MORSE[letter]) return [MORSE[letter]];
         return Array.from(telegraph.get(letter), digit => shortDigits[digit]);
@@ -535,42 +548,36 @@
       const trailKey = () => worldsKey + "cleared" + (lang === "en" ? "" : "." + lang);
       let campaignKey = trailKey();
       const signals = [];
-      function carryExcerpt(stage, key, letters) {
-        const { word, offset } = stage.previous;
-        const oldKey = worldsKey + "groups." + stage.id + "." + word;
-        const ranks = store(oldKey + ".best");
-        if (ranks && !store(key + ".best"))
-          store(key + ".best", ranks.slice(offset, offset + letters.length));
-        const marks = store(oldKey);
-        if (!marks || store(key) != null || !/^[1-6]+$/.test(marks)) return;
-        // Keep the excerpt's own marks first. Reuse earlier dots as dots and pairs as pairs.
-        const groups = ch => [...MORSE[ch]].sort((a, b) => (a === "-") - (b === "-"));
-        const prefix = [...word.replaceAll(" ", "").slice(0, offset)].flatMap(groups);
-        const needed = letters.flatMap(groups);
-        const reserve = { ".": [], "-": [] };
-        for (let j = 0; j < Math.min(prefix.length, marks.length); j++) reserve[prefix[j]].push(marks[j]);
-        let kept = marks.slice(prefix.length, prefix.length + needed.length);
-        while (kept.length < needed.length) {
-          const bank = reserve[needed[kept.length]];
-          if (!bank.length) break;
-          kept += bank.shift();
+      function carryPage(stage, key, letters) {
+        if (store(key) != null) return;
+        const page = letters.join("");
+        const best = Array(page.length).fill(0);
+        let kept = "";
+        const sources = [excerptText(stage)];
+        if (lang === "en" && stage.previous) sources.push(stage.previous.word);
+        for (const source of sources) {
+          const oldKey = worldsKey + "groups." + legacyId(stage) + "." + source;
+          const ranks = store(oldKey + ".best"), marks = store(oldKey);
+          if (!ranks && !marks) continue;
+          const old = source.replaceAll(" ", ""), offset = page.indexOf(old);
+          if (offset < 0 || page.lastIndexOf(old) !== offset) continue;
+          if (ranks && ranks.length === old.length)
+            mergeLetters(best, ("0".repeat(offset) + ranks).padEnd(page.length, "0"));
+          if (!offset && marks && marks.length > kept.length && /^[1-6]+$/.test(marks)) {
+            kept = marks;
+            const row = store(oldKey + ".row");
+            if (row) store(key + ".row", row);
+          }
         }
-        const best = Array(letters.length).fill(0);
-        mergeLetters(best, store(key + ".best"));
-        let end = 0;
-        for (const [i, letter] of letters.entries()) {
-          const start = end;
-          end += MORSE[letter].length;
-          if (end > kept.length) break;
-          best[i] = Math.max(best[i], ...kept.slice(start, end));
-        }
-        store(key + ".best", best.join(""));
-        store(key, kept);
+        if (best.some(Boolean)) store(key + ".best", best.join(""));
+        if (kept) store(key, kept);
       }
       function signalFor(i) {
         if (signals[i]) return signals[i];
         const stage = STAGES[i], word = levelText(stage), id = recordId(stage);
-        const words = word.split(" "), letters = [...words.join("")], question = stage.question;
+        const words = stage.work && lang === "zh" ? word.match(/.{1,5}/gu) : word.split(" ");
+        const letters = [...words.join("")];
+        const question = stage.work ? /[?？]$/.test(pageText(stage, false).verse.at(-1)) : stage.question;
         const beats = lang === "en" ? skyBeats(stage) : rhythm(words);
         const cells = letters.length + (words.length - 1) * 0.72 + (question ? 0.66 : 0);
         let wrap = 0, left = 0, balance = Infinity;
@@ -590,7 +597,7 @@
           return { letter, needs, ends, marks, units, slots: needs.map(() => "any"), lit: needs.map(() => "") };
         });
         const key = worldsKey + "groups." + id + "." + word;
-        if (lang === "en" && STAGES[i].previous) carryExcerpt(STAGES[i], key, letters);
+        if (stage.work) carryPage(stage, key, letters);
         return signals[i] = { rows, words, letters, beats, cells, wrap, question, key, id, marks: "", index: 0,
           pairs: new Set(), best: rows.map(() => 0), global: rows.map(() => 0) };
       }
@@ -953,16 +960,16 @@
         }));
         return editions.get(id)[code];
       }
-      function pageText(stage, alternate) {
+      function pageText(stage, alternate, language = lang) {
         const { work, page, id } = stage;
         const [name, part] = work.id.split("-");
-        const sameRussian = lang === "ru" && work.lang === "RU";
-        const classical = lang === "zh" && work.lang === "ZH";
-        const pair = classical ? ["今", "古"] : [lang.toUpperCase(), sameRussian ? "EN" : work.lang];
+        const sameRussian = language === "ru" && work.lang === "RU";
+        const classical = language === "zh" && work.lang === "ZH";
+        const pair = classical ? ["今", "古"] : [language.toUpperCase(), sameRussian ? "EN" : work.lang];
         const source = sameRussian ? !alternate : alternate;
-        const code = source ? work.lang.toLowerCase() : sameRussian ? "en" : lang;
-        const title = lang === "en" ? work.title : bookText(name, lang) + (part ? " · " + part : "");
-        const subtitle = source && work.originalTitle || (work.section && lang !== "en" ? bookText(work.id, lang) : work.section);
+        const code = source ? work.lang.toLowerCase() : sameRussian ? "en" : language;
+        const title = language === "en" ? work.title : bookText(name, language) + (part ? " · " + part : "");
+        const subtitle = source && work.originalTitle || (work.section && language !== "en" ? bookText(work.id, language) : work.section);
         const verse = source ? work.pages[page][1] : code === "en" ? work.pages[page][0] : bookText(id, code).split("|");
         return { title, subtitle, verse, code, pair, page };
       }
@@ -1036,7 +1043,12 @@
       }
       function flyThrough(dt) {
         const before = tunnel.t;
-        tunnel.t = Math.min(1, before + dt / FLIGHT_SECONDS);
+        const available = Math.max(0, dt - Math.max(0, CROSS - before) * FLIGHT_SECONDS);
+        const readingTime = tunnel.boost ? 0 : Math.min(available, tunnel.remaining);
+        tunnel.remaining -= readingTime;
+        tunnel.read += readingTime;
+        tunnel.t = readingTime && tunnel.remaining > 0 ? CROSS
+          : Math.min(1, before + (dt - readingTime) / FLIGHT_SECONDS);
         const p = tunnel.t;
         time += dt;
         if (p < CROSS) {
@@ -1072,7 +1084,6 @@
         }
         if (p < 1) return drawTunnel(p);
         tunnel = null;
-        if (RM && cv.style && glc.style) cv.style.opacity = glc.style.opacity = "";
         draw();
       }
 
@@ -3884,7 +3895,8 @@
       function phraseLines(stage, width, u, onTrail = false) {
         const signal = signalFor(stage);
         const { wrap, cells, words, question } = signal;
-        const limit = Math.max(12, width / u / (onTrail ? 16 : 14));
+        const reserve = onTrail ? 0 : lang === "zh" ? 154 : 80;
+        const limit = Math.max(lang === "zh" ? 5 : 12, (width / u - reserve) / (lang === "zh" ? 23 : 14));
         if (signal.layout?.width === width && signal.layout.u === u && signal.layout.onTrail === onTrail) return signal.layout.ends;
         let ends = [words.length];
         if (!STAGES[stage].work) {
@@ -3910,6 +3922,23 @@
         return ends;
       }
       const phraseStep = 30;
+      function visibleLines(stage, width, u, onTrail = false) {
+        const ends = phraseLines(stage, width, u, onTrail);
+        const active = signalFor(stage);
+        const count = Math.min(ends.length, onTrail && H >= 600 * u ? 4 : 2);
+        let start = 0, letter = 0;
+        if (ends.length > count) {
+          const at = onTrail && cleared(stage) ? 0 : active.index;
+          let next = 0;
+          while (start < ends.length - count) {
+            for (let i = start ? ends[start - 1] : 0; i < ends[start]; i++) next += active.words[i].length;
+            if (at < next) break;
+            letter = next;
+            start++;
+          }
+        }
+        return { ends, start, letter, count };
+      }
       function drawTelegraph(row, mid, y, width, u, live, pairs, compact = false) {
         const current = row.lit.indexOf("");
         const narrow = current < 0 ? width / 4 : width * .155;
@@ -3940,7 +3969,8 @@
         }
       }
       function drawPhrase(stage, cx, y, width, u, onTrail = false) {
-        const active = signalFor(stage), ends = phraseLines(stage, width, u, onTrail);
+        const active = signalFor(stage);
+        const { ends, start, letter, count: visible } = visibleLines(stage, width, u, onTrail);
         const { words, question } = active;
         const count = onTrail && cleared(stage) ? active.rows.length : active.index;
         function decoded(i) {
@@ -3948,7 +3978,7 @@
           if (i >= count) return 0;
           return onTrail ? 1 : smooth(seg(w.runT, active.rows[i].revealed, 0.38));
         }
-        let j = 0;
+        let j = letter;
         function line(from, to, baseline) {
           const punctuate = question && to === words.length;
           let end = j;
@@ -4018,8 +4048,8 @@
             x += cell * 0.72;
           }
         }
-        for (let i = 0; i < ends.length; i++)
-          line(i ? ends[i - 1] : 0, ends[i], y + (i - (ends.length - 1) / 2) * phraseStep * u);
+        for (let i = start; i < start + visible; i++)
+          line(i ? ends[i - 1] : 0, ends[i], y + (i - start - (visible - 1) / 2) * phraseStep * u);
       }
       function sentMark(ms) {
         return ms >= DASH_MS ? 2 : 1;
@@ -4115,7 +4145,7 @@
       }
       function drawJourney(u) {
         const back = journeyBack(u), width = W - 2 * back;
-        const half = (phraseLines(w.stage, width, u).length - 1) * phraseStep / 2;
+        const half = (visibleLines(w.stage, width, u).count - 1) * phraseStep / 2;
         const y = (half + 16) * u;
         shadeQuest(W / 2, y + 5 * u, W * 0.82, (half + 33) * u);
         g.save();
@@ -5493,7 +5523,7 @@ void main(){
           signal.marks = "";
           store(signal.key, "");
         }
-        w.gate = { age: 0, pull: 0, bounced: false };
+        w.gate = { age: 0, pull: 0, bounced: false, passage: passageFor(w.stage) };
         danger = w.push = 0;
         keyPress = null;
         w.p.keyStar = null;
@@ -5534,7 +5564,9 @@ void main(){
       const CROSS = 0.46, FLIGHT_SECONDS = RM ? 0.32 : 0.64;
       function enterWormhole() {
         const m = w.p;
-        tunnel = { t: 0, hue: skyFor((w.stage + 1) % STAGES.length).hue,
+        const passage = w.gate.passage;
+        const seconds = passage.lines.join(" ").length / (passage.code === "zh" ? 5 : 15);
+        tunnel = { t: 0, passage, remaining: Math.min(15, 2 + seconds), read: 0, hue: skyFor((w.stage + 1) % STAGES.length).hue,
           radius: far(m.x, m.y), angle: Math.atan2(m.y, m.x), head: Math.atan2(m.vy, m.vx) };
         m.node = m.boostTo = null;
         menu.hits = [];
@@ -5563,11 +5595,7 @@ void main(){
           camX *= pan;
           camY *= pan;
         }
-        if (RM) {
-          S = fit;
-          const opacity = entering ? smooth((CROSS - p) / 0.16) : smooth((p - 0.78) / 0.22);
-          if (cv.style && glc.style) cv.style.opacity = glc.style.opacity = opacity === 1 ? "" : String(opacity);
-        } else S = fit * Math.pow(Math.hypot(W, H) * 0.82 / (w.hz * fit), dive);
+        S = RM ? fit : fit * Math.pow(Math.hypot(W, H) * 0.82 / (w.hz * fit), dive);
         draw();
         S = scale;
         camX = x;
@@ -6226,7 +6254,16 @@ void main(){
           g.fillStyle = vg;
           g.fillRect(0, 0, W, H);
         }
-        if (tunnel) return;
+        if (tunnel) {
+          const p = tunnel.t;
+          if (RM) {
+            g.fillStyle = "rgba(6,3,22," + (p < CROSS ? smooth((p - CROSS + .16) / .16) : 1 - smooth((p - .78) / .22)) + ")";
+            g.fillRect(0, 0, W, H);
+          }
+          const glow = smooth(tunnel.read / .32) * (1 - smooth((p - CROSS) / .29));
+          if (glow) drawPassage(tunnel.passage, glow);
+          return;
+        }
         if (w.p.state === "play") drawHud(cx, u);
         if (WORLD && w.stage < 0 && w.p.state === "play") drawTrack(u);
         if (WORLD && w.stage < 0 && banner > 0 && w.p.state === "play") {
@@ -6869,7 +6906,7 @@ void main(){
         const held = [];
         if (w.p.charged || w.p.comet) held.push("comet");
         if (w.slow) held.push("slow");
-        const offset = soloCampaign ? (phraseLines(w.stage, W - 2 * journeyBack(u), u).length - 1) * phraseStep + 8 : 0;
+        const offset = soloCampaign ? (visibleLines(w.stage, W - 2 * journeyBack(u), u).count - 1) * phraseStep + 8 : 0;
         if ((WORLD || soloCampaign) && w.p.signMul > 1)
           text("×" + w.p.signMul, cx, ((held.length ? 82 : 48) + offset) * u, 24 * u, "#6fe9ff", 800);
         held.forEach((k, i) =>
@@ -7010,6 +7047,95 @@ void main(){
         const width = img.naturalWidth / 2, height = img.naturalHeight / 5;
         return [img, index % 2 * width, Math.floor(index % 10 / 2) * height, width, height];
       }
+      function wrapVerse(line, code, font, limit) {
+        g.font = font;
+        const cjk = code === "zh" || code === "ja";
+        const wordsForBreak = s => s.match(/[「『“《（]*.[，。！？；：、」』”》）]*/gu);
+        const words = cjk ? wordsForBreak(line) : line.split(" ");
+        const gap = cjk ? "" : " ";
+        const rows = [words.shift()];
+        for (const word of words) {
+          const candidate = rows.at(-1) + gap + word;
+          if (g.measureText(candidate).width <= limit) rows[rows.length - 1] = candidate;
+          else rows.push(word);
+        }
+        if (rows.length === 2) {
+          const first = cjk ? wordsForBreak(rows[0]) : rows[0].split(" ");
+          while (first.length > 1) {
+            const second = first.pop() + gap + rows[1];
+            if (g.measureText(second).width >= g.measureText(rows[0]).width) break;
+            rows[0] = first.join(gap);
+            rows[1] = second;
+          }
+        }
+        return rows;
+      }
+      function fitVerse(lines, code, width, space, size) {
+        let rows, font, height;
+        do {
+          font = size + (code === "zh" ? 'px "Songti SC", "Noto Serif CJK SC", serif' : "px Georgia, 'Times New Roman', serif");
+          rows = lines.map(line => wrapVerse(line, code, font, width));
+          height = rows.reduce((n, row) => n + row.length * size * 1.34 + size * .3, 0);
+          if (height <= space) break;
+          size--;
+        } while (size > 0);
+        return { rows, font, size, height };
+      }
+      function passageFor(stage) {
+        const entry = STAGES[stage], { work } = entry;
+        const index = stage - anthologyStart;
+        if (typeof Image !== "undefined") illustration(index, work);
+        if (work) {
+          const { verse, code } = pageText(entry, false);
+          return { stage, work, index, code, lines: verse };
+        }
+        const title = stage === openingLength - 1 ? t(CHAPTER) : "";
+        return { stage, index, code: lang, title, lines: [levelText(entry) + (entry.question ? "?" : "")] };
+      }
+      function drawPassage(passage, opacity) {
+        if (opacity <= 0) return;
+        const { index, work, lines, code, title } = passage;
+        const art = typeof Image !== "undefined" && illustration(index, work);
+        const missing = plate?.failed;
+        const spread = !missing && W > H * 1.08;
+        const u = Math.min(1.65, W / 360, H / 410);
+        const width = Math.min(W * (spread ? .48 : .89), 670 * u);
+        const cx = spread ? W * .72 : W / 2;
+        const available = spread || missing ? H * .85 : H * .47;
+        const key = W + "/" + H + "/" + missing;
+        g.save();
+        g.globalAlpha = opacity;
+        shadeQuest(W / 2, H / 2, W * .91, H * .95);
+        if (passage.key !== key) {
+          passage.layout = fitVerse(lines, code, width, available, Math.round((work ? 22 : 32) * u));
+          passage.key = key;
+        }
+        const { rows, font, size, height } = passage.layout;
+        const space = height + (title ? 28 * u : 0);
+        const ratio = art ? art[3] / art[4] : work ? 640 / 280 : 1161 / 1320;
+        const h = missing ? 0 : Math.min((spread ? W * .4 : width) / ratio, H * (spread ? .82 : .45));
+        const gap = missing ? 0 : 24 * u;
+        const top = (H - h - gap - space) / 2;
+        if (art) {
+          const x = spread ? W * .25 : cx;
+          g.drawImage(...art, x - h * ratio / 2, spread ? (H - h) / 2 : top, h * ratio, h);
+        }
+        let y = spread ? (H - space) / 2 : top + h + gap;
+        g.textAlign = "center";
+        g.shadowColor = RATI.void;
+        g.shadowBlur = 6 * u;
+        if (title) {
+          text(title, cx, y + 14 * u, 14 * u, RATI.gold);
+          y += 28 * u;
+        }
+        g.font = font;
+        g.fillStyle = work ? RATI.ink : RATI.flareLight;
+        for (const row of rows) {
+          for (const line of row) g.fillText(line, cx, y += size * 1.34, width);
+          y += size * .3;
+        }
+        g.restore();
+      }
       function drawTranslation(cx, bottom, edge, u) {
         const { page, work, original, lines, since, title, subtitle, pair, code } = reading;
         const rtl = code === "fa";
@@ -7051,40 +7177,11 @@ void main(){
         const space = footer - top - 12 * u;
         const layoutKey = [W, H, code, original, page, plate.failed].join();
         if (reading.layoutKey !== layoutKey) {
-          const wrap = (line, font, limit = width) => {
-            g.font = font;
-            const cjk = code === "zh" || code === "ja";
-            const words = cjk ? line.match(/[「『“《（]*.[，。！？；：、」』”》）]*/gu) : line.split(" ");
-            const gap = cjk ? "" : " ";
-            const rows = [words.shift()];
-            for (const word of words) {
-              const candidate = rows.at(-1) + gap + word;
-              if (g.measureText(candidate).width <= limit) rows[rows.length - 1] = candidate;
-              else rows.push(word);
-            }
-            if (rows.length === 2 && gap) {
-              const first = rows[0].split(" ");
-              while (first.length > 1) {
-                const second = first.pop() + gap + rows[1];
-                if (g.measureText(second).width >= g.measureText(rows[0]).width) break;
-                rows[0] = first.join(gap);
-                rows[1] = second;
-              }
-            }
-            return rows;
-          };
           const headFont = "500 " + Math.max(11, 13 * u) + "px " + FONT;
-          const heading = subtitle ? wrap(subtitle, headFont, caption ? gutter : width) : [];
-          let size = Math.round(21 * u), rows, font, height;
-          do {
-            font = size + (code === "zh" ? 'px "Songti SC", "Noto Serif CJK SC", serif' : "px Georgia, 'Times New Roman', serif");
-            rows = lines.map(r => wrap(r.line, font));
-            height = (!caption && heading.length ? heading.length * 17 * u + 10 * u : 0)
-              + rows.reduce((n, row) => n + row.length * size * 1.34 + size * .3, 0);
-            if (height <= space) break;
-            size--;
-          } while (size > 0);
-          reading.layout = { heading, headFont, rows, font, size, height };
+          const heading = subtitle ? wrapVerse(subtitle, code, headFont, caption ? gutter : width) : [];
+          const extra = !caption && heading.length ? heading.length * 17 * u + 10 * u : 0;
+          const verse = fitVerse(lines.map(r => r.line), code, width, space - extra, Math.round(21 * u));
+          reading.layout = { heading, headFont, ...verse, height: verse.height + extra };
           reading.layoutKey = layoutKey;
         }
         const { heading, headFont, rows, font, size, height } = reading.layout;
@@ -7249,7 +7346,7 @@ void main(){
           return g.restore();
         }
         const width = W - 32 * u;
-        const lineCount = phraseLines(stage, width, u, true).length;
+        const lineCount = visibleLines(stage, width, u, true).count;
         const middle = lineCount > 2 || (lineCount === 2 && H < 600 * u);
         const baseline = H * (middle ? .51 : .843) - 6 * u;
         if (middle) shadeQuest(cx, baseline, W, (lineCount + 2) * 16 * u);
@@ -7513,6 +7610,46 @@ void main(){
 颗7341 颜7346 颠7351 颤7358 风7364 飘7373 飞7378 食7380 饭7391 饮7390 饶7437 首7445 香7449 马7456 驶7471 驹7467 驾7468 骑7494
 骨7539 高7559 魂7609 魔7621 鱼7625 鲜7639 鲱9656 鲸7650 鳍7662 鸟7680 鸡7741 鸣7686 鸥7743 鹅7709 鹿7773 麝7790 麻7802 黄7806
 黑7815 鼓7849 鼠7857 齐7871 龙7893
+七0003 丈0004 丐0009 丧0828 丽7787 义5030 乌3527 乎0039 乏0040 九0046 习5045 乡6763 乱0052 争3630 亏5719 互0062 五0063 亘8017
+亡0072 交0074 享0078 亭0080 仁0088 仇0092 仔0098 仗0101 仪0308 仿0119 伊0122 众5883 优0327 伦0243 伪0298 但0141 佐0146 体7555
+佛0154 侍0174 供0180 侵0187 俏0195 俗0198 保0202 俯0214 倔8056 倦0239 值0237 偎0246 偶0260 偿0326 催0275 傲0277 僧0300 允0336
+充0339 兆0340 克0344 免0346 兑0345 兔0347 公0361 共0364 关7070 兴5281 典0368 兹5417 兼0369 冉0373 冕0380 军6511 农6593 冤0387
+冥0388 决0414 净0403 凄0401 凉0404 凌0407 凑0410 凳0419 凶0423 则0463 判0445 刮0450 刹0458 剂0495 削0465 剧0489 副0479 割0480
+办6586 加0502 劣0503 助0504 劫0506 劲0513 劳0525 势0528 勇0516 勒0519 勤0530 勾0551 匀0542 匆8116 匣0563 华5478 卑0585 单0830
+卜0592 卡0595 卸0609 厄0618 历2980 厉0632 厚0624 厥0628 古0657 叮0666 右0671 吓0687 吞0691 吟0692 吧0721 吩0695 启0796 吻0708
+呀0711 呜0839 呢0716 周0719 咆0733 咐0696 咔3931 咙0918 咱0749 哈0761 哎0740 哒8174 哮0771 啦0784 啼0805 啾0831 善0810 喉0814
+喘0820 喷0899 嗜0841 嘘0864 嘱0928 嘲0877 嘶0880 囊0926 囚0933 固0942 国0948 土0960 坚1017 坛1086 坟0970 坩0984 坪0988 埃1002
+埋1003 埚8241 堂1016 堆1018 堵1035 塌1042 塑1043 境1064 墓1045 士1102 壮1104 奇1142 奈1143 奴1167 妄1174 妆1182 妍1177 妨1186
+始1193 姓1198 姿1217 娇1293 娜1226 娱1225 婀1128 婆1237 嫌1273 嫩1282 嬉1291 孤1324 官1351 宛1354 宠1404 审1399 宫1362 害1364
+宾6333 寓1384 察1390 寥1394 导1418 寿1108 射1410 尊1415 尔1422 尤1429 尼1441 居1446 屈1448 屏1456 岁2979 岩1484 峨1494 崖1509
+嵌1523 巍1550 巡1559 差1567 市1579 帅1596 希1585 帜1615 帝1593 席1598 帮1620 幔1611 幕1612 幼1635 幽1636 广1639 库1655 应2019
+府1650 庞1690 延1693 异8381 弃2757 弄1702 弓1712 弦1720 强1730 彩1752 征1767 很1771 德1795 忧1992 快1816 怒1829 怕1830 怨1841
+总4920 恍1857 恒1854 恨1868 恭1872 恳2017 恶1921 恸1975 恻1933 恼1925 悟1889 悠1890 患1891 悦1878 悯2006 悴1897 惭1974 愧1951
+慌1967 慕1970 慧1979 慨1980 慰1983 慷1988 憔1997 戈2047 战2069 承2110 抔2120 投2121 抚2329 抛2141 报1032 抱2128 抹2130 抽2132
+招2156 拣2245 拨2328 挑2176 挤2357 挨2179 挪2180 挺2185 捉2191 捎2200 捏2250 损2275 捧2201 捷2212 掀2216 掉2220 掏2223 掘2228
+掰8428 提2251 插2252 握2259 揪2262 搁2364 搜2282 摄2378 摘2298 撑2300 撩2316 攒2380 攫2384 敬2417 敷2421 文2429 斋7872 料2436
+斥2444 斯2448 施2457 旗2475 既2478 旦2481 旷2568 旺2489 春2504 显7359 晃2515 晕2546 晖2547 晚2519 智2535 曳2576 曼2581 替2583
+朋2590 服2591 朱2612 杨2799 杰2638 枉2648 枕2650 柱2691 栗2698 栽2707 桌2715 桩2866 棘2765 棱2789 楚2806 榈2925 槛2920 模2875
+欠2944 欣2946 欺2952 止2972 歹2983 殃2988 残2995 殷3009 毁3014 毫3032 毯3034 汉3352 汗3063 汪3076 沾3115 泄3118 泉3123 泊3124
+泓3126 泛3131 泡3133 泽3419 洁3381 洞3159 洪3163 派3175 浇3398 济3444 浑3268 浸3190 涂3205 涎3241 涛3447 涡3260 润3387 涨3360
+涩3396 涯3209 液3210 淌3358 淘3221 淡3225 淹3238 渣3257 溅3457 源3293 溺3312 滋3320 漂3343 漆3344 漩3373 潜3383 澄3397 澈3400
+灌3487 灾3506 灿3503 炙3511 烂3620 烦3565 煎3553 煞3559 煨3566 煮3554 熏3575 熬3581 燧3606 牌3654 犊3685 犯3690 狐3698 狠3703
+狮3740 狸3706 猛3718 猩3726 玛3854 玫3780 珍3791 球3808 琳3829 瑕3838 瑙3839 瑰3855 瓢3903 瓦3907 由3945 略3970 疯4045 疱6711
+疲4006 疵4009 疼4012 痣4029 痱4032 癫4094 皂4103 皇4106 盈4134 盟4145 盲4159 睦4207 睫4208 瞎4219 瞒4221 瞧4225 瞻4232 矛4243
+矜4244 短4252 砂4263 砍4266 砸4271 示4355 礼4409 祈4362 祖4371 祝4376 祥4382 祷4411 祸4393 禁4391 秀4423 称4468 程4453 稻4470
+穆4476 究4496 穷4522 穹4498 突4499 窈4507 窕4511 窜4533 竖4549 竭4550 筋4585 筛4652 筵4605 筹4693 简4675 算4615 管4619 篇4638
+簇4662 米4717 精4737 素4790 索4792 累4797 纪4764 纯4783 练4886 绒4823 络4820 统4827 绷4855 绽4861 缎4876 编4882 缠4961 缩4799
+缰4943 罕4988 罚5000 罢5007 罩4996 罪4997 羊5017 群5028 翎5044 翠5050 翩5055 耀5069 考5072 耐5082 聚5112 肉5131 肝5139 肠5214
+肥5142 育5148 脏5253 脖9126 脾5196 腔5204 腮5210 腹5215 膏5221 膘9136 膜5229 臣5256 般5301 艰5329 艳5333 艾5337 节4634 芒5345
+芬5358 芳5364 芸5366 苏5685 苞5383 茉5406 荡5616 莉5461 获3752 莺7727 莽5462 菲5481 营3602 萨5646 董5516 蔓5585 蕾5628 藉5659
+虐5707 虔5709 虽7173 蚀5793 蛀5746 蛰5832 蠢5868 街5894 衫5904 衰5905 袅5934 袍5916 裳5951 裾5957 襟5992 计6060 讨6062 证6086
+诈6094 词6101 诚6134 诛6121 诡6111 该6115 误6137 诺6179 谊6146 谕6170 谢6200 豁6255 豹6283 貌6290 贝6296 贞6297 责6307 贪6304
+贵6311 贼6329 贾6328 赌6350 赖6351 赛6357 赠6362 赢6366 赦6376 赶6385 超6389 趟6396 跄6461 跌6407 跟6418 跨6421 踉6428 踞6436
+踩6425 蹈6457 躯6504 辔6576 辛6580 辜6581 辞6588 辱6592 达6671 迪6611 迸6618 递6677 逝6641 逞6642 逸6654 遇6657 遮6686 避6699
+郁6735 配6792 酷6807 酸6808 醋6818 醺6836 鏊9495 钓6860 钢6921 钵6886 铐9456 锅6938 锐6904 错6934 锚6931 镣9507 镶7013 闯7068
+闲7033 闷1899 闹9527 阴7113 际7139 陌7099 降7100 陡7107 险7145 陪7111 陲7114 陷7119 雁7159 雅7161 集7162 霄7197 震7201 霍7202
+霜7208 霞7209 非7236 靶7249 靼9557 鞍7254 鞑7275 顺7311 顽7316 颂7313 颅7361 领7325 额7345 饰7395 饱7394 馋7443 驯7460 驰7459
+驱7517 骄7524 骓7489 骗7499 骤7532 骸7546 髓7557 鬈7576 鬓7589 鬼7607 魄7611 鹉7713 鹦7761 黎7812 默7817 黯7826 鼎7844
 `;
       }
       function levelTranslations() {

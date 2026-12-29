@@ -121,6 +121,7 @@ const { stageIds, stages, letterKinds, phraseIds } = vm.runInContext(`({
   phraseIds: new Set(STAGES.map(s => s.id)),
   stages: STAGES.flatMap(stage => languages.map(code => ({
     id: recordId(stage, code), word: levelText(stage, code), mix: stage.mix, plain: stage.plain,
+    legacy: legacyId(stage, code), excerpt: excerptText(stage, code),
     previous: code === "en" ? stage.previous : undefined,
   }))),
   letterKinds: KINDS.slice(0, 6).map(([kind]) => kind),
@@ -131,16 +132,34 @@ for (const stage of stages) {
   letterKinds.forEach((kind, i) => {
     if (kind === "plain" || stage.mix.includes(kind) || (kind === "sign" && !stage.plain)) ranks.add(i + 1);
   });
-  const length = stage.word.replaceAll(" ", "").length;
-  const size = stage.previous ? stage.previous.word.replaceAll(" ", "").length : length;
-  letterStages.set(stage.id, { length, size, offset: stage.previous?.offset || 0, ranks });
+  const excerpt = stage.excerpt.replaceAll(" ", "");
+  const previous = stage.previous?.word.replaceAll(" ", "") || excerpt;
+  const offset = stage.previous?.offset || 0;
+  letterStages.set(stage.legacy, { length: excerpt.length, size: previous.length, offset, ranks });
+  if (stage.id === stage.legacy) continue;
+  const page = stage.word.replaceAll(" ", "");
+  const match = page.includes(previous) ? previous : excerpt;
+  const at = page.indexOf(match);
+  const source = at < 0 || at !== page.lastIndexOf(match) ? null
+    : { id: stage.legacy, at, start: match === previous ? 0 : offset, count: match.length };
+  letterStages.set(stage.id, { length: page.length, size: page.length, offset: 0, ranks, source });
 }
 const lettersFile = path.join(DATA, "letters.v1.json");
 let letters = fs.existsSync(lettersFile) ? JSON.parse(fs.readFileSync(lettersFile, "utf8")) : {};
-// Keep the full original slots on disk so older clients and shorter excerpts share records.
+const validRanks = (a, n, ranks) => Array.isArray(a) && a.length === n && a.every(rank => ranks.has(rank));
+function savedRanks(id) {
+  const { size, ranks, source } = letterStages.get(id);
+  let saved = validRanks(letters[id], size, ranks) ? letters[id].slice() : undefined;
+  if (source && validRanks(letters[source.id], letterStages.get(source.id).size, ranks)) {
+    saved ??= Array(size).fill(0);
+    for (let i = 0; i < source.count; i++)
+      saved[source.at + i] = Math.max(saved[source.at + i], letters[source.id][source.start + i]);
+  }
+  return saved;
+}
 function excerptRanks(id) {
   const { offset, length } = letterStages.get(id);
-  return letters[id]?.slice(offset, offset + length) || [];
+  return savedRanks(id)?.slice(offset, offset + length) || [];
 }
 function communityLetters(res, { stage, best, stages }) {
   if (stages !== undefined) {
@@ -153,9 +172,8 @@ function communityLetters(res, { stage, best, stages }) {
   const { size, length, offset } = rules;
   const full = best?.length === size;
   const start = full ? 0 : offset, count = full ? size : length;
-  const valid = (a, n) => Array.isArray(a) && a.length === n && a.every(rank => rules.ranks.has(rank));
-  if (best !== undefined && !valid(best, count)) return send(res, 400, { error: "invalid letters" });
-  const saved = valid(letters[stage], size) ? letters[stage].slice() : Array(size).fill(0);
+  if (best !== undefined && !validRanks(best, count, rules.ranks)) return send(res, 400, { error: "invalid letters" });
+  const saved = savedRanks(stage) || Array(size).fill(0);
   const old = saved.slice(start, start + count);
   if (!best || !best.some((n, i) => n > old[i])) return send(res, 200, { best: old });
   const merged = best.map((n, i) => Math.max(n, old[i]));
