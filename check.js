@@ -140,7 +140,7 @@ function questStars(reduced) {
     let points = 0, moths = 0, startX = 0;
     Object.assign(g, {
       save: noop, restore: noop, translate: noop, scale: noop, fillRect: noop,
-      createRadialGradient: () => ({ addColorStop: noop }), measureText: s => ({ width: s.length * 7 }),
+      createRadialGradient: () => ({ addColorStop: noop }), createLinearGradient: () => ({ addColorStop: noop }), measureText: s => ({ width: s.length * 7 }),
       fillText: s => labels.push(String(s)), beginPath: () => points = 0,
       moveTo: (x) => { if (!points) startX = x; points++; }, lineTo: () => points++, closePath: noop, fill: noop,
       stroke: () => shapes.push({
