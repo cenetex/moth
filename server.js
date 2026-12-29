@@ -127,24 +127,36 @@ for (const stage of stages) {
   letterKinds.forEach((kind, i) => {
     if (kind === "plain" || stage.mix.includes(kind) || (kind === "sign" && !stage.plain)) ranks.add(i + 1);
   });
-  letterStages.set(stage.id, { length: stage.word.replaceAll(" ", "").length, ranks });
+  const length = stage.word.replaceAll(" ", "").length;
+  const size = stage.previous ? stage.previous.word.replaceAll(" ", "").length : length;
+  letterStages.set(stage.id, { length, size, offset: stage.previous?.offset || 0, ranks });
 }
 const lettersFile = path.join(DATA, "letters.v1.json");
 let letters = fs.existsSync(lettersFile) ? JSON.parse(fs.readFileSync(lettersFile, "utf8")) : {};
+// Keep the full original slots on disk so older clients and shorter excerpts share records.
+function excerptRanks(id) {
+  const { offset, length } = letterStages.get(id);
+  return letters[id]?.slice(offset, offset + length) || [];
+}
 function communityLetters(res, { stage, best, stages }) {
   if (stages !== undefined) {
     if (!Array.isArray(stages) || !stages.length || stages.length > 10 || stages.some(id => !letterStages.has(id)))
       return send(res, 400, { error: "invalid stages" });
-    return send(res, 200, { records: stages.map(id => letters[id] || []) });
+    return send(res, 200, { records: stages.map(excerptRanks) });
   }
   const rules = letterStages.get(stage);
   if (!rules) return send(res, 400, { error: "invalid stage" });
-  const valid = a => Array.isArray(a) && a.length === rules.length && a.every(n => rules.ranks.has(n));
-  if (best !== undefined && !valid(best)) return send(res, 400, { error: "invalid letters" });
-  const old = valid(letters[stage]) ? letters[stage] : Array(rules.length).fill(0);
+  const { size, length, offset } = rules;
+  const full = best?.length === size;
+  const start = full ? 0 : offset, count = full ? size : length;
+  const valid = (a, n) => Array.isArray(a) && a.length === n && a.every(rank => rules.ranks.has(rank));
+  if (best !== undefined && !valid(best, count)) return send(res, 400, { error: "invalid letters" });
+  const saved = valid(letters[stage], size) ? letters[stage].slice() : Array(size).fill(0);
+  const old = saved.slice(start, start + count);
   if (!best || !best.some((n, i) => n > old[i])) return send(res, 200, { best: old });
   const merged = best.map((n, i) => Math.max(n, old[i]));
-  const next = { ...letters, [stage]: merged };
+  saved.splice(start, count, ...merged);
+  const next = { ...letters, [stage]: saved };
   try {
     saveJSON(lettersFile, next);
   } catch (err) {
