@@ -116,9 +116,13 @@ function saveJSON(file, value) {
 const recordsFile = path.join(DATA, "moths.v" + SIM + ".json");
 const records = fs.existsSync(recordsFile) ? JSON.parse(fs.readFileSync(recordsFile, "utf8")) : {};
 const recordKey = (id) => crypto.createHash("sha256").update("moth-record:" + id).digest("hex");
-const { stageIds, stages, letterKinds } = vm.runInContext(`({
+const { stageIds, stages, letterKinds, phraseIds } = vm.runInContext(`({
   stageIds: PUBLIC_STAGES.map(s => s.id),
-  stages: STAGES,
+  phraseIds: new Set(STAGES.map(s => s.id)),
+  stages: STAGES.flatMap(stage => languages.map(code => ({
+    id: recordId(stage, code), word: levelText(stage, code), mix: stage.mix, plain: stage.plain,
+    previous: code === "en" ? stage.previous : undefined,
+  }))),
   letterKinds: KINDS.slice(0, 6).map(([kind]) => kind),
 })`, gameContext());
 const letterStages = new Map();
@@ -847,7 +851,6 @@ function joinSky(room, name, id, ip, sock, head, stage) {
   sendStandings(peer);
   if (head && head.length) peer.data(head);
 }
-const phraseIds = new Set(stages.map(s => s.id));
 const phrases = new Map();
 function phrasePeers(room, self) {
   const peers = [];

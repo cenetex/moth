@@ -100,6 +100,15 @@ async function letterChecks() {
   assert.deepEqual(await letters("a-lamp", merged.best), merged, "ties do not write");
   assert.deepEqual(await letters("a-lamp", first), merged, "stale reports cannot lower records");
   fs.rmdirSync(tmp);
+  const localized = ["es/moth", "zh/moth", "ru/moth"];
+  for (const [i, id] of localized.entries()) {
+    const best = Array([7, 2, 7][i]).fill(0);
+    best[i] = 1;
+    assert.deepEqual(await letters(id, best, 200, "192.0.2.10"), { best });
+  }
+  assert.deepEqual((await read(localized)).records, [[1,0,0,0,0,0,0], [0,1], [0,0,1,0,0,0,0]]);
+  await letters("fr/moth", undefined, 400);
+  await letters("zh/moth", [1, 1, 1, 1], 400);
   assert.deepEqual(await letters("moth"), { best: [0, 0, 0, 0] });
   server.close();
   await boot();

@@ -27,6 +27,7 @@
         user-select: none;
       }
       canvas {
+        -webkit-tap-highlight-color: transparent;
         display: block;
         width: 100%;
         height: 100%;
@@ -328,24 +329,54 @@
         "World disconnected": "Mundo desconectado",
         "Tap refused": "Toque rechazado",
       };
+      const ZH = {
+        "Moth. Press space or tap to leap to the next light.": "飞蛾。按空格或轻触屏幕，跃向下一点光。",
+        "TAP TO LEAP": "轻触起飞", WORLDS: "诗境", "THE LAMP AND THE MOON": "灯与月",
+        "ZONE {n}": "第 {n} 区", EMBER: "余烬", DRIFT: "漂流", TWINS: "双星", PULSAR: "脉冲星",
+        HORIZON: "地平线", "DEEP SKY": "深空", COMET: "彗星", "SLOW TIME": "时光放缓",
+        "BURNED OUT": "燃尽", "THE HOLE FALLS BACK": "黑洞退去", "FREE BOUNCE": "免费反弹",
+        "Fell past the horizon": "跌落地平线", "The black hole took you": "坠入黑洞",
+        FREE: "免费", REVIVE: "重生", BOOST: "助推", TAP: "轻触", RETRY: "再试",
+        "GLOBAL HIGH  {score}": "全球最高  {score}", "Your best": "个人最佳", "ON THIS DEVICE": "本机",
+        "Local flights": "本地记录", "Loading…": "加载中…", "Saving…": "保存中…",
+        "Global   ·   {n} moth": "全球 · {n} 只飞蛾", "Global   ·   {n} moths": "全球 · {n} 只飞蛾",
+        "You   #{rank}    ·    Best   {best}": "第 {rank} 名 · 最佳 {best}", "Run {n}": "第 {n} 次",
+        Aries: "白羊座", Taurus: "金牛座", Gemini: "双子座", Cancer: "巨蟹座", Leo: "狮子座", Virgo: "处女座",
+        Libra: "天秤座", Scorpius: "天蝎座", Sagittarius: "射手座", Capricornus: "摩羯座", Aquarius: "水瓶座", Pisces: "双鱼座",
+      };
+      const RU = {
+        "Moth. Press space or tap to leap to the next light.": "Мотылёк. Коснитесь экрана или нажмите пробел для прыжка к свету.",
+        "TAP TO LEAP": "КОСНИСЬ И ЛЕТИ", WORLDS: "МИРЫ", "THE LAMP AND THE MOON": "ЛАМПА И ЛУНА",
+        "ZONE {n}": "ЗОНА {n}", EMBER: "ИСКРА", DRIFT: "ДРЕЙФ", TWINS: "БЛИЗНЕЦЫ", PULSAR: "ПУЛЬСАР",
+        HORIZON: "ГОРИЗОНТ", "DEEP SKY": "ГЛУБЬ НЕБА", COMET: "КОМЕТА", "SLOW TIME": "ЗАМЕДЛЕНИЕ",
+        "BURNED OUT": "СГОРЕЛ", "THE HOLE FALLS BACK": "ЧЁРНАЯ ДЫРА ОТСТУПАЕТ", "FREE BOUNCE": "ОТСКОК В ПОДАРОК",
+        "Fell past the horizon": "За горизонтом", "The black hole took you": "В плену чёрной дыры",
+        FREE: "ДАРОМ", REVIVE: "ОЖИТЬ", BOOST: "РЫВОК", TAP: "НАЖМИ", RETRY: "ЕЩЁ РАЗ",
+        "GLOBAL HIGH  {score}": "РЕКОРД МИРА  {score}", "Your best": "Твой рекорд", "ON THIS DEVICE": "НА УСТРОЙСТВЕ",
+        "Local flights": "Мои полёты", "Loading…": "Загрузка…", "Saving…": "Сохранение…",
+        "Global   ·   {n} moth": "В мире · {n}", "Global   ·   {n} moths": "В мире · {n}",
+        "You   #{rank}    ·    Best   {best}": "Место {rank} · Рекорд {best}", "Run {n}": "Полёт {n}",
+        Aries: "Овен", Taurus: "Телец", Gemini: "Близнецы", Cancer: "Рак", Leo: "Лев", Virgo: "Дева",
+        Libra: "Весы", Scorpius: "Скорпион", Sagittarius: "Стрелец", Capricornus: "Козерог", Aquarius: "Водолей", Pisces: "Рыбы",
+      };
+      const languages = ["en", "es", "zh", "ru"], strings = { en: {}, es: ES, zh: ZH, ru: RU };
       let lang = (() => {
-        const m = typeof location !== "undefined" && /[?&]lang=(en|es)(?:[&#]|$)/i.exec(location.search || "");
+        const m = typeof location !== "undefined" && /[?&]lang=(en|es|zh|ru)(?:[&#]|$)/i.exec(location.search || "");
         if (m) return m[1].toLowerCase();
         const saved = store("moth.lang");
-        if (saved === "en" || saved === "es") return saved;
+        if (languages.includes(saved)) return saved;
         const list = typeof navigator !== "undefined"
           ? (Array.isArray(navigator.languages) && navigator.languages.length ? navigator.languages : [navigator.language])
           : [];
         for (const tag of list) {
-          const code = String(tag || "").toLowerCase();
-          if (code.startsWith("es")) return "es";
-          if (code.startsWith("en")) return "en";
+          const code = String(tag || "").toLowerCase().split("-")[0];
+          if (languages.includes(code)) return code;
         }
         return "en";
       })();
       function t(s, vars) {
         if (!s) return "";
-        let out = lang === "es" && Object.prototype.hasOwnProperty.call(ES, s) ? ES[s] : s;
+        let out = Object.prototype.hasOwnProperty.call(strings[lang], s) ? strings[lang][s] : s;
         if (vars) for (const [k, v] of Object.entries(vars)) out = out.replaceAll("{" + k + "}", String(v));
         return out;
       }
@@ -358,8 +389,19 @@
       }
       applyLang();
       function setLang(next) {
-        if (next === "es" && lang !== "es") esTheme = pickEsTheme();
-        lang = next === "es" ? "es" : "en";
+        if (lang === next || inPublicWorld) return;
+        if (next === "es") esTheme = pickEsTheme();
+        lang = languages.includes(next) ? next : "en";
+        signals.length = 0;
+        campaignKey = trailKey();
+        completed = new Set(savedLines());
+        selectedStage = -1;
+        frontier = 0;
+        if (results.worlds && !WORLD) {
+          closePoem();
+          menu.hits = [];
+          reset(campaignIndex());
+        }
         store("moth.lang", lang);
         applyLang();
         if (board?.local) localBoard();
@@ -370,9 +412,6 @@
         }
         redraw = true;
       }
-      function toggleLang() {
-        setLang(lang === "es" ? "en" : "es");
-      }
       // A new simulation gets a fresh daily best as well as fresh ghosts.
       // Bump SIM whenever the rules change. Old taps no longer fit.
       const SIM = 119;
@@ -381,7 +420,11 @@
         A: ".-", B: "-...", C: "-.-.", D: "-..", E: ".", F: "..-.", G: "--.", H: "....",
         I: "..", J: ".---", K: "-.-", L: ".-..", M: "--", N: "-.", O: "---", P: ".--.",
         Q: "--.-", R: ".-.", S: "...", T: "-", U: "..-", V: "...-", W: ".--", X: "-..-",
-        Y: "-.--", Z: "--..",
+        Y: "-.--", Z: "--..", Ñ: "--.--", Á: ".-", É: ".", Í: "..", Ó: "---", Ú: "..-", Ü: "..--",
+        А: ".-", Б: "-...", В: ".--", Г: "--.", Д: "-..", Е: ".", Ё: ".", Ж: "...-", З: "--..",
+        И: "..", Й: ".---", К: "-.-", Л: ".-..", М: "--", Н: "-.", О: "---", П: ".--.", Р: ".-.",
+        С: "...", Т: "-", У: "..-", Ф: "..-.", Х: "....", Ц: "-.-.", Ч: "---.", Ш: "----", Щ: "--.-",
+        Ъ: "-..-", Ы: "-.--", Ь: "-..-", Э: "..-..", Ю: "..--", Я: ".-.-",
       };
       function signalStage(word, theme, mix, seed, question = false, endingHue) {
         if (!/^[A-Z]+( [A-Z]+)*$/.test(word)) throw new Error("Invalid Morse line " + word);
@@ -437,6 +480,33 @@
       }
       const pageStart = i => STAGES[i].work ? i : i < versesStart ? 0 : i - (i - versesStart) % stanzaLength;
       const stageIds = new Set(STAGES.map(s => s.id));
+      const shortDigits = ["-", ".-", "..-", "...--", "....-", ".....", "-....", "--...", "-..", "-."];
+      const telegraph = new Map(telegraphData().trim().split(/\s+/).map(entry => [entry[0], entry.slice(1)]));
+      const localized = new Map(levelTranslations().trim().split(/[;\n]/).map(line => {
+        const [id, es, zh, ru] = line.split("|");
+        return [id, { es, zh, ru }];
+      }));
+      const levelText = (stage, code = lang) => code === "en" ? stage.word : localized.get(stage.id)[code];
+      const recordId = (stage, code = lang) => code === "en" ? stage.id : code + "/" + stage.id;
+      function letterCodes(letter) {
+        if (MORSE[letter]) return [MORSE[letter]];
+        return Array.from(telegraph.get(letter), digit => shortDigits[digit]);
+      }
+      function rhythm(words) {
+        const beats = [];
+        for (const part of words) {
+          for (const letter of part) {
+            for (const code of letterCodes(letter)) {
+              for (const mark of code) beats.push({ gap: mark === "." ? 160 : 248 });
+              beats.at(-1).rest = true;
+            }
+          }
+          beats.at(-1).boundary = true;
+        }
+        return beats;
+      }
+      // Keep the same star positions for everyone sharing a level.
+      const skyBeats = stage => stage.rhythm ??= rhythm(stage.word.split(" "));
       let campaignStage = -1;
       const stageAt = i => (WORLD ? PUBLIC_STAGES : STAGES)[i];
       const isJungle = i => stageAt(i)?.theme === "JUNGLE";
@@ -461,7 +531,8 @@
       }
       const levelNeeds = level => patternNeeds(levelPattern(level));
       const worldsKey = "moth.worlds.lamp.v2.";
-      const campaignKey = worldsKey + "cleared";
+      const trailKey = () => worldsKey + "cleared" + (lang === "en" ? "" : "." + lang);
+      let campaignKey = trailKey();
       const signals = [];
       function carryExcerpt(stage, key, letters) {
         const { word, offset } = stage.previous;
@@ -497,16 +568,9 @@
       }
       function signalFor(i) {
         if (signals[i]) return signals[i];
-        const { word, id, question } = STAGES[i];
-        const words = word.split(" "), letters = [], beats = [];
-        for (const part of words) {
-          for (const letter of part) {
-            letters.push(letter);
-            for (const mark of MORSE[letter]) beats.push({ gap: mark === "." ? 160 : 248 });
-            beats.at(-1).rest = true;
-          }
-          beats.at(-1).boundary = true;
-        }
+        const stage = STAGES[i], word = levelText(stage), id = recordId(stage);
+        const words = word.split(" "), letters = [...words.join("")], question = stage.question;
+        const beats = lang === "en" ? skyBeats(stage) : rhythm(words);
         const cells = letters.length + (words.length - 1) * 0.72 + (question ? 0.66 : 0);
         let wrap = 0, left = 0, balance = Infinity;
         for (let i = 1; i < words.length; i++) {
@@ -515,13 +579,17 @@
           if (diff < balance) { balance = diff; wrap = i; }
         }
         const rows = letters.map(letter => {
-          const code = MORSE[letter], needs = Array.from(code, mark => mark === "-" ? 2 : 1);
+          const codes = letterCodes(letter), needs = [], ends = [];
+          for (const code of codes) {
+            for (const mark of code) needs.push(mark === "-" ? 2 : 1);
+            ends.push(needs.length);
+          }
           const marks = needs.map(n => n === 2 ? 2.4 : 1);
           const units = marks.reduce((n, length) => n + length + 1, -1);
-          return { letter, needs, marks, units, slots: needs.map(() => "any"), lit: needs.map(() => "") };
+          return { letter, needs, ends, marks, units, slots: needs.map(() => "any"), lit: needs.map(() => "") };
         });
         const key = worldsKey + "groups." + id + "." + word;
-        if (STAGES[i].previous) carryExcerpt(STAGES[i], key, letters);
+        if (lang === "en" && STAGES[i].previous) carryExcerpt(STAGES[i], key, letters);
         return signals[i] = { rows, words, letters, beats, cells, wrap, question, key, id, marks: "", index: 0,
           pairs: new Set(), best: rows.map(() => 0), global: rows.map(() => 0) };
       }
@@ -611,6 +679,7 @@
       function nextGroup(row, kind) {
         let index = -1;
         for (let i = 0; i < row.needs.length; i++) {
+          if (index >= 0 && row.ends?.includes(i)) break;
           if (row.lit[i] || (row.slots[i] !== "any" && row.slots[i] !== kind)) continue;
           if (index < 0 || row.needs[i] < row.needs[index]) index = i;
         }
@@ -840,7 +909,7 @@
         } catch (e) {}
         return [];
       }
-      const completed = new Set(savedLines());
+      let completed = new Set(savedLines());
       let selectedStage = -1;
       const cleared = i => completed.has(STAGES[i]?.id);
       let frontier = 0;
@@ -891,7 +960,7 @@
           const start = pageStart(next);
           const lines = [];
           for (let i = start; i < start + stanzaLength; i++) {
-            if (cleared(i)) lines.push({ stage: i, line: STAGES[i].word + (STAGES[i].question ? "?" : "") });
+            if (cleared(i)) lines.push({ stage: i, line: levelText(STAGES[i]) + (STAGES[i].question ? "?" : "") });
           }
           const title = next === openingLength - 1 ? "Moth Worlds" : null;
           reading = { resume: reading?.resume ?? campaignIndex(), start, lines, title,
@@ -1288,24 +1357,17 @@
       // Off the sky, the top left corner turns the music on and off.
       const inCorner = (e) =>
         w.p.state !== "play" && e.clientX < 56 && e.clientY < 56;
-      // Off the sky, the top right corner switches between English and Spanish.
-      const inLang = (e) =>
-        w.p.state !== "play" && e.clientX >= W - 80 && e.clientY < 56;
+      const langWidth = 38;
+      const inLang = e => w.p.state !== "play" && e.clientX >= W - langWidth * languages.length && e.clientY < 56;
       function drawLang() {
+        if (reading) return;
         g.save();
-        g.font = "700 12px " + FONT;
-        const gap = 5, esW = g.measureText("ES").width, sepW = g.measureText("·").width, enW = g.measureText("EN").width;
-        let x = W - 16;
-        g.textAlign = "right";
-        g.fillStyle = RATI.ink;
-        g.globalAlpha = lang === "es" ? 0.85 : 0.38;
-        g.fillText("ES", x, 31);
-        x -= esW + gap;
-        g.globalAlpha = 0.3;
-        g.fillText("·", x, 31);
-        x -= sepW + gap;
-        g.globalAlpha = lang === "en" ? 0.85 : 0.38;
-        g.fillText("EN", x, 31);
+        languages.forEach((code, i) => {
+          const x = W - (languages.length - i - .5) * langWidth;
+          const active = code === lang;
+          g.globalAlpha = active ? 1 : .6;
+          text(code === "zh" ? "中" : code.toUpperCase(), x, 31, 12, active ? RATI.gold : RATI.ink, 700);
+        });
         g.restore();
       }
       function drawNote() {
@@ -1769,7 +1831,7 @@
         !w.nodes.some((m) => far(m.bx - x, m.by - y) < q);
       // One ring of stars, added far outside the view.
       function addShell(openingGap) {
-        const stage = stageAt(w.stage), beats = !WORLD && stage && signalFor(w.stage).beats;
+        const stage = stageAt(w.stage), beats = !WORLD && stage && skyBeats(stage);
         const beat = beats && !openingGap ? beats[w.shell++ % beats.length] : null;
         // Spread partial lanes over successive rings as the horizon grows.
         const target = (beats ? 10 : 6) + (w.hz - START_HZ) / 52 + w.laneCarry,
@@ -3139,7 +3201,10 @@
         if (pad) return padAt(e.clientX, e.clientY);
         if (menuAt(e.clientX, e.clientY) || reading) return;
         if (!inPublicWorld && inCorner(e)) return toggleMusic();
-        if (!inPublicWorld && inLang(e)) return toggleLang();
+        if (!inPublicWorld && inLang(e)) {
+          const i = Math.max(0, Math.ceil((W - e.clientX) / langWidth) - 1);
+          return setLang(languages.at(-1 - i));
+        }
         press();
       });
       addEventListener("keydown", (e) => {
@@ -3729,6 +3794,35 @@
         return ends;
       }
       const phraseStep = 30;
+      function drawTelegraph(row, mid, y, width, u, live, pairs, compact = false) {
+        const current = row.lit.indexOf("");
+        const narrow = current < 0 ? width / 4 : width * .155;
+        let x = mid - width / 2, start = 0;
+        for (const [digit, end] of row.ends.entries()) {
+          const active = !compact && current >= start && current < end;
+          const span = compact ? width : active ? width - 3 * narrow : narrow;
+          if (active) {
+            const part = { needs: row.needs.slice(start, end), lit: row.lit.slice(start, end),
+              slots: row.slots.slice(start, end) };
+            const gap = Math.min(17 * u, (span - 4 * u) / questSpan(part));
+            drawQuestStars(part, x + span / 2, y, gap, -1, live, pairs);
+          } else {
+            const marks = row.marks.slice(start, end);
+            const length = marks.reduce((a, n) => a + n + 1, -1);
+            const unit = Math.min((compact ? 2 : 2.5) * u, span * .81 / length);
+            const top = y - unit / 2 + (compact ? (digit - 1.5) * 4.1 * u : 0);
+            const color = compact && live ? RATI.mint : "#bfcee5";
+            let dx = x + (span - unit * length) / 2;
+            for (let i = start; i < end; i++) {
+              const w = unit * row.marks[i];
+              panel(dx, top, w, unit, unit / 2, questColors[row.lit[i]] || color);
+              dx += w + unit;
+            }
+          }
+          if (!compact) x += span;
+          start = end;
+        }
+      }
       function drawPhrase(stage, cx, y, width, u, onTrail = false) {
         const active = signalFor(stage), ends = phraseLines(stage, width, u, onTrail);
         const { words, question } = active;
@@ -3744,7 +3838,7 @@
           let end = j;
           for (let i = from; i < to; i++) end += words[i].length;
           const cells = end - j + (to - from - 1) * 0.72 + (punctuate ? 0.66 : 0);
-          const room = onTrail ? 0 : STAGES[stage].work ? Math.min(80 * u, width * .25)
+          const room = onTrail ? 0 : lang === "zh" ? Math.min(154 * u, width * .55) : STAGES[stage].work ? Math.min(80 * u, width * .25)
             : Math.min(80 * u, Math.max(0, width - cells * 16 * u));
           const cell = Math.min(26 * u, (width - room) / cells);
           let entered = decoded(j - 1);
@@ -3766,9 +3860,13 @@
               if (focus > 0) {
                 const gap = Math.min(23 * u, (cell + room - 6 * u) / questSpan(row));
                 g.globalAlpha = smooth(focus / 0.3);
-                drawQuestStars(row, mid, baseline, gap * focus, -1, live, active.pairs);
+                if (row.ends.length > 1) drawTelegraph(row, mid, baseline, advance, u, live, active.pairs);
+                else drawQuestStars(row, mid, baseline, gap * focus, -1, live, active.pairs);
               }
-              if (j >= count && focus < 0.28) {
+              if (j >= count && focus < 0.28 && row.ends.length > 1) {
+                g.globalAlpha = 1 - smooth(focus / .28);
+                drawTelegraph(row, mid, baseline, cell, u, live, active.pairs, true);
+              } else if (j >= count && focus < 0.28) {
                 const unit = Math.min(3.4 * u, cell / (row.units + 3.5));
                 let dx = mid - unit * row.units / 2;
                 g.globalAlpha = 1 - smooth(focus / 0.28);
@@ -7104,6 +7202,885 @@ void main(){
       } catch (e) {}
       requestAnimationFrame(frame);
 
+      // Unihan 17.0 kMainlandTelegraph. Only characters used in this edition.
+      // Unihan 17.0 kMainlandTelegraph. Only characters used in this edition.
+      function telegraphData() {
+        return `
+一0001 万8001 三0005 上0006 下0007 不0008 与5280 且0011 世0013 业2814 丛0654 东2639 丝4828 丢0016 两0357 个0020 中0022 串0025
+临5259 丹0030 为3634 主0031 举5282 久0036 么8010 之0037 乍0038 乐2867 乘0042 乞0047 也0048 书2579 买6314 乳0050 了0055 事0057
+二0059 于0060 云0061 井0064 些0067 亦0076 亩3965 亮0081 亲6024 人0086 什0087 仅0284 仆0091 今0093 仍0095 从1783 他0100 付0102
+仙0103 代0108 令0109 以0110 们0226 仰0111 件0115 价0116 任0117 份0118 伏0126 休0128 会2585 传0278 伤0281 伴0133 伸0135 似0138
+位0143 低0144 住0145 何0149 余0151 作0155 你0132 佳0163 使0169 依0181 便0189 促0191 信0207 俩0224 修0208 俱0215 倍0223 倒0227
+倘0229 候0230 借0234 倾0282 偏0252 做0254 停0255 偷0262 像0288 儿0334 兄0338 先0341 光0342 兜0351 入0354 全0356 六0362 兰5695
+其0366 养7402 兽3757 内0355 再0375 冒0379 写1400 冠0385 冬0392 冰0393 冲0394 冷0397 准0402 减8096 几0415 凡0416 凭0417 凹0425
+出0427 击2345 凿7020 刀0430 刃0432 分0433 切0434 划0439 刚0474 创0482 初0443 利0448 别0446 到0451 制0455 刷0456 刺0459 刻0466
+前0467 剑0494 剩0476 剪0477 劈0490 力0500 劝0538 功0501 动0520 努0505 包0545 化0553 北0554 匠0561 匹0572 医6829 十0577 千0578
+升0581 午0582 半0584 卖6344 卧5257 印0603 即0613 却0606 卷0608 压1090 原0626 厨1676 去0637 又0642 及0644 友0645 双7175 反0646
+发4099 取0648 受0649 变6239 叠0655 口0656 句0658 另0659 叩0661 只0662 叫0663 召0664 叭0665 可0668 台0669 叶0673 号5714 叹0855
+吃0676 各0677 合0678 吉0679 同0681 名0682 后0683 吐0685 向0686 吗0834 君0689 否0694 含0698 听8126 吸0705 吹0706 告0707 员0765
+味0724 呵0725 呼0729 命0730 和0735 咒0720 咧0744 咬0747 咳0750 咸0752 咽0754 哀0755 品0756 响0742 哪0763 哭0770 唇0782 唤0822
+唯0787 唱0788 啄0793 商0794 啊0759 喂0808 喇0812 喊0815 喙0821 喜0823 喝0824 嗅0833 嗓0837 嗡0849 嗽0870 嘴0878 四0934 回0932
+因0936 团0957 园0954 困0938 围0953 图0956 圆0955 圈0946 圣5110 在0961 地0966 场1034 坐0976 坑0977 块1040 坠1071 垂0987 城1004
+堤1029 堪1030 塔1044 墙8259 墨1075 壁1084 声5116 壶1106 处5710 复1788 夏1115 外1120 多1122 夜1123 够1124 大1129 天1131 太1132
+夫1133 失1136 头7333 夸1139 夹1140 夺1161 奉1144 奔1149 套1152 女1166 她1247 好1170 如1172 妇1244 妒1176 妖1179 妙1181 妹1188
+姆1191 姐1195 姑1196 姝1204 威1218 娘1224 嫉1271 子1311 字1316 存1317 学1331 孩1326 孪1334 宁1337 它1338 守1343 安1344 完1346
+定1353 宝1405 实1395 客1356 室1358 宴1365 宵1366 家1367 容1369 宽1401 宿1372 密1378 寒1383 寝1392 寸1407 对1417 寻1416 封1409
+将1412 小1420 少1421 尖1423 尘1057 尚1424 尝0863 就1432 尽4147 尾1442 局1444 层1461 屋1450 屑1454 展1455 属1466 山1472 岂6259
+岔1479 岛1497 岬8328 岸1489 峦1551 巅1553 巢1560 工1562 左1563 巧1564 巨1565 己1569 已1571 巴1572 巷1574 币1578 布1580 帆1581
+师1597 帐1600 帘1588 带1601 帷1602 常1603 帽1604 幅1607 干1626 平1627 年1628 并1629 幸1630 幻1634 庄8369 庇1642 床1643 底1646
+度1653 座1654 庭1656 开7030 引1714 弟1717 张1728 弯1737 弱1726 归2981 当3981 彗1741 形1748 影1758 彻1796 彼1764 往1766 待1769
+徒1778 得1779 循1789 微1792 心1800 必1801 忍1804 志1807 忘1808 忙1811 忠1813 念1819 忽1824 怀2037 怎1827 怜1995 思1835 急1838
+性1840 怪1843 怯1845 恋2043 恐1858 恕1859 恩1869 息1873 恰1874 悄1877 悉1885 悬2038 悲1896 情1906 惊7528 惜1917 想1927 惹1931
+愁1935 愈1937 愉1938 意1942 感1949 愿1959 慈1964 慎1957 慢1976 懂2016 戏2070 成2052 我2053 或2057 截2066 戴2071 户2073 房2075
+所2076 扁2078 扇2082 手2087 才2088 扎2089 扑2090 打2092 托2094 扫2217 扬2254 扭2100 扯2102 扰2371 扶2105 找2109 把2116 抓2119
+抖2122 折2124 护6233 披2126 抬2127 抵2107 押2131 抿2129 拂2133 担2137 拆2135 拇2136 拉2139 拌2142 拍2143 拐2145 拔2149 拖2151
+拜2157 拢2379 拥2340 拧2349 拱2162 拼2178 拾2168 拿2169 挂2171 指2172 按2174 挟2188 挡2346 挣2197 挥2264 振2182 换2255 掌2222
+排2226 掠2230 探2232 接2234 推2236 掷2367 揉2248 揣2260 揭2263 搅2383 搭2290 携2377 摆2369 摇2280 摊2382 摔2292 摞5285 摩2302
+撒2320 撕2322 撞2326 擎2348 擦2361 攀2372 支2388 收2392 改2395 放2397 故2399 敌2420 救2405 教2403 敞2412 敢2413 散2414 数2422
+敲2418 整2419 斑2432 斗2435 斜2438 斟2440 断2451 新2450 方2455 旁2460 旅2464 旋2467 无2477 日2480 旧5283 早2483 时2514 昂2491
+明2494 昏2495 易2496 星2502 映2503 是2508 昼2521 晓2556 晨2525 景2529 晾8512 暑2540 暖2541 暗2542 暮2550 暴2552 曙2562 曲2575
+更2577 曾2582 最2584 月2588 有2589 望2598 朝2600 木2606 未2607 本2609 术2611 朵2614 机2623 杀3010 权2938 杆2616 杈2617 李2621
+束2631 条2742 来0171 杯2637 松2646 板2647 极2817 林2651 枚2653 果2654 枝2655 枯2661 架2665 柄2671 柏2672 染2676 柔2677 柚2680
+柠2899 柴2693 标2871 栈2770 栏2936 树2885 栖2722 株2701 样2876 根2704 格2706 桅2712 案2714 桑2718 桥2890 桨2862 梁2733 梦1125
+梨2746 梯2748 棉2758 棕2762 森2773 棵2644 椅2783 楼2869 榕2827 榴2839 樟2874 横2897 橙2892 檬2916 次2945 欢2970 欲2948 歇2957
+歌2960 正2973 此2974 步2975 歪2977 死2984 殉2991 段3008 殿3013 母3018 每3020 毒3021 比3024 毛3029 气3049 水3055 永3057 汁3059
+求3061 沉3089 沙3097 没3093 河3109 沸3110 油3111 沿3116 法3127 波3134 泣3135 泥3136 注3137 泪3223 泻3454 泼3380 洋3152 洒3155
+洗3156 活3172 流3177 浪3186 浮3187 海3189 消3194 涉3195 涌8673 深3234 添3240 清3237 渊3220 渐3362 渔3342 渡3256 温3306 港3263
+渴3265 游3266 湾3494 湿3440 溜3296 溢3300 溪3305 滑3323 滚3340 满3341 滩3492 滴3336 漏3345 漠3351 漫3355 潮3390 澡3416 瀑3462
+火3499 灭3319 灯3597 灰3500 灵7227 灼3504 炉3619 炎3508 炬3515 炭3516 点7820 炽3589 烈3525 烙3529 烛3608 烟3533 烤3628 烧3599
+烫3594 烬3612 热3583 焚3539 焦3542 焰3543 然3544 照3564 熄3571 熊3574 熔3579 熟3578 燃3595 燎3598 爪3629 爬3632 爱1947 父3637
+爽3642 片3651 牙3660 牛3662 牢3666 物3670 牵3677 状3692 犹3730 狂3693 狗3699 独3747 狱3739 猎3756 猜3719 献3759 玉3768 王3769
+玩3779 环3883 现3807 玻3788 珀3789 珠3796 理3810 琉3812 琥3822 瑟3844 璃3863 瓣3904 瓶3910 甘3927 甜3929 生3932 用3938 田3944
+甲3946 电7193 男3948 画3973 界3954 畔3961 留3966 番3972 疹4011 疾4014 病4016 痕4024 痛4027 痴4035 瘦4060 瘪4085 登4098 白4101
+百4102 的4104 皆4105 皮4122 皱4126 盆4133 益4135 盏4144 盐7770 盒4139 盖5556 盘4149 盛4141 目4158 直4160 相4161 盼4162 眉4168
+看4170 真4176 眠4177 眨4172 眸4188 眼4190 着4192 睁4201 睛4200 睡4204 瞥4224 瞬4226 瞳4227 知4249 石4258 码4316 砖4331 破4275
+砾4351 硬4289 确4292 碌4294 碎4295 碗4297 碧4310 碰4314 磨4333 神4377 祭4385 福4395 离4418 秋4428 种4429 秘4434 移4448 稳4489
+稼4471 空4500 穿4502 窃4537 窄4504 窗4514 窥4529 立4539 站4541 竟4544 童4547 端4551 笆4576 笑4562 笔4581 符4569 第4574 笺4608
+笼4705 等4583 答4594 签4687 箭4628 箱4630 篮4691 篱4713 篷4659 簸4684 籽4750 粉4720 粒4721 粗4723 粘4724 粮9037 糖4743 系4762
+紧4868 紫4793 红4767 纤4960 约4766 级4787 纱4784 纵4912 纷4788 纸4786 纹4773 线4848 细4798 织4930 终4807 经4842 结4814 绕4935
+绘4940 给4822 绝4815 继4949 绪4872 续4958 绯4869 绳4939 绸4846 绺4859 绿4845 缀4856 缆4968 缓4883 缕4917 缘4878 缚4902 缝4911
+缺4972 网4986 罗5012 置4999 美5019 羚5024 羞5026 羽5038 翁5040 翅5041 翔5046 翻5064 翼5065 老5071 者5074 而5079 耗5088 耳5101
+肋5132 肌5133 股5140 肤5227 肩5144 肯5146 胀5195 胆9116 背5154 胖5160 胜0524 胡5170 胸5172 能5174 脂5176 脉9115 脑5207 脚5183
+脱5192 脸5245 腰5212 腾7506 腿5217 膀5218 膛5228 膝5230 臂5242 自5261 至5267 致5268 舌5286 舍5287 舒5289 舔7897 舞5294 舟5297
+航5300 舵5305 舷5304 船5307 艘5318 良5328 色5331 艺5669 芦5684 芯5361 花5363 苇5517 苍5547 苔5377 苗5379 若5387 苦5388 苹5393
+茶5420 荆5427 草5430 荒5435 荣2837 荫5593 药5522 荷5440 莫5459 莱5490 萤5821 落5507 蒙5536 蓝5663 蔗5587 蔷5638 蕨5615 薄5631
+薇5633 藏5661 虎5706 虚5711 虫5722 蚁5852 蚂5818 蛇5748 蛙5752 蛛5753 蛾5760 蜂5762 蜃5763 蜗5815 蜘5776 蜜5778 蜡5779 蝇5859
+蝎5791 蝙5796 蝠5799 融5816 血5877 行5887 衣5902 补5943 表5903 衬6000 袋5915 袖5918 被5926 裁5932 裂5933 装5944 裙5942 裹5955
+褐5964 褶5977 西6007 要6008 覆6010 见6015 规6016 觅6017 视6018 觉6030 角6037 解6043 言6056 誓6129 订6057 认6126 让6245 记6068
+讲6199 许6079 论6158 识6221 诉6083 试6107 诗6108 话6114 诞6130 语6133 诱6131 说6141 诵6139 请6153 读6236 谁6142 调6148 谈6151
+谋6180 谷6253 豆6258 象6272 负6298 货6303 贴6317 赋6346 赐6337 赞6363 赤6375 赫6378 走6382 赴6384 起6386 趁6387 越6390 足6398
+跃6460 跑6410 路6424 跳6426 踏6431 踝6435 踢6437 踪9338 身6500 躲6503 躺6507 车6508 转6567 轮6544 软6516 轻6535 载6528 轿6569
+辈6543 辉6540 辗6558 辙6568 辰6591 边6708 辽6697 过6665 迈6701 迎6601 运6663 近6602 返6604 还6703 这6638 进6651 远6678 连6647
+迷6617 迹6619 追6620 退6622 送6623 逃6625 逆6627 选6693 透6631 逐6632 途6634 逗6637 通6639 速6643 造6644 逢6646 逼6656 遂6659
+遍6664 道6670 遗6695 遣6680 遥6674 遭6685 那6719 邪6723 郎6745 部6752 都6757 酒6794 酿6840 醉6816 醒6821 采6846 里6849 重6850
+野6851 量6852 金6855 釜6858 针6859 钉6857 钟6988 钩6869 钱6929 钻9449 铁6993 铃6875 铅6884 铜6894 铭6900 铰6890 银6892 铺6917
+链6969 销6906 锁6956 锈6907 锋6912 镇6966 镜6975 长7022 门7024 闩7025 闪7026 闭7028 问0795 间7035 闺7043 闻5113 阔7059 队7130
+防7089 阳7122 阵7109 阶7132 阿7093 陆7120 除7110 随7151 隐7148 隔7133 难7181 雀7158 雏7176 雨7183 雪7185 零7190 雷7191 雹7192
+雾7212 需7194 露7216 青7230 静7234 靠7237 面7240 靴7247 鞋7256 鞘7258 音7299 页7306 顶7307 须7312 顾7357 顿7319 颈7338 颊7335
+颗7341 颜7346 颠7351 颤7358 风7364 飘7373 飞7378 食7380 饭7391 饮7390 饶7437 首7445 香7449 马7456 驶7471 驹7467 驾7468 骑7494
+骨7539 高7559 魂7609 魔7621 鱼7625 鲜7639 鲱9656 鲸7650 鳍7662 鸟7680 鸡7741 鸣7686 鸥7743 鹅7709 鹿7773 麝7790 麻7802 黄7806
+黑7815 鼓7849 鼠7857 齐7871 龙7893
+`;
+      }
+      function levelTranslations() {
+        return `
+moth|POLILLA|飞蛾|МОТЫЛЁК;moon|LUNA|月亮|ЛУНА
+a-lamp|UNA LÁMPARA|一盏灯|ЛАМПА;it-calls|ME LLAMA|它在唤我|ОНА ЗОВЁТ
+i-circle-it|GIRO A SU ALREDEDOR|我绕灯飞|КРУЖУ НАД НЕЙ;a-wing-burns|ARDE UN ALA|一翼着火|ГОРИТ КРЫЛО
+the-flame-asks|LA LLAMA PREGUNTA|火焰问我|ОГОНЬ СПРОСИЛ;why-not-the-sun|POR QUÉ NO EL SOL|何不向日|ЧЕМ ПЛОХО СОЛНЦЕ
+why-not-the-moon|POR QUÉ NO LA LUNA|何不奔月|ЧЕМ ПЛОХА ЛУНА;the-moon-calls-me-home|LA LUNA ME LLAMA A CASA|月唤我归家|ЛУНА ЗОВЁТ МЕНЯ ДОМОЙ
+swarth:1|EL CUARTO ESTÁ LLENO DE POLILLAS|满室飞蛾|В КОМНАТЕ ПОЛНО МОТЫЛЬКОВ;swarth:2|VUELAN Y VUELAN EN TORNO|盘旋复盘旋|ВСЁ КРУЖАТ НАДО МНОЙ
+swarth:3|EN VANO LAS AHUYENTO|挥之不去|НАПРАСНО ИХ ГОНЮ;swarth:4|UN INQUIETANTE AROMA A QUEMADO|焦香扰人|ТРЕВОЖНЫЙ ЗАПАХ ГАРИ
+swarth:5|DESEO QUE GIRAS COMO LOCO|欲念狂舞|ЖЕЛАНЬЕ ТЫ КРУЖИШЬ БЕЗУМНО;swarth:6|MUERES COMO LA POLILLA ARDIENDO|如蛾焚身|ГОРИШЬ И ГИБНЕШЬ МОТЫЛЬКОМ
+onofri:1|SU FRÁGIL CUERPO TINTINEA EN EL CANDIL|弱身叩油灯|ХРУПКОЕ ТЕЛЬЦЕ ЗВЕНИТ О ЛАМПУ;onofri:2|ME ASALTA UNA PIEDAD FEROZ|怜意刺心|МЕНЯ ПРОНЗАЕТ ЖАЛОСТЬ
+bryusov:1|SOY POLILLA DE LA NOCHE|我是夜蛾|Я МОТЫЛЁК НОЧНОЙ;bryusov:2|ME SÉ DE MEMORIA MI FINAL|结局熟记于心|СВОЙ КОНЕЦ Я ЗНАЮ НАИЗУСТЬ
+bryusov:3|Y AL CAER SE ME CORTA EL ALIENTO|坠落仍惊心|НО ДУХ ЗАХВАТЫВАЕТ В ПАДЕНЬЕ;bryusov:4|QUÉ DULCE PUEDE SER EL FUEGO|火竟如此甜|КАК СЛАДОК ЖАР ОГНЯ
+costa:1|NO POBRE MÍA ANSÍAS TU HORA FINAL|可怜君盼死|БЕДНЯЖКА ТЫ ТОРОПИШЬ ГИБЕЛЬ;costa:2|EN LA LUZ ARDERÁS|灯火会灼你|ТЕБЯ СОЖЖЁТ СИЯНЬЕ
+costa:3|QUIÉN HUYE DE SU SINO|谁能逃宿命|КТО ОБГОНИТ РОК;costa:4|VUELVE LA ESPALDA A LA LUZ QUE TE MATA|莫恋夺命光|ОТВЕРНИСЬ ОТ ГИБЕЛЬНОГО СВЕТА
+sturm:1|QUÉ HARÁ AHÍ DENTRO EL VIEJO CANAS|白头翁何为|ЧТО ТАМ ДЕЛАЕТ СЕДОЙ СТАРИК;sturm:2|HOY LE DESCUBRO EL SECRETO|今日探其秘|СЕГОДНЯ ВЫВЕДАЮ ТАЙНУ
+sturm:3|ASÍ PÍA UN GORRIÓN Y ENTRA DE UN VUELO|雀鸣振翅来|ВПОРХНУЛ С ЧИРИКАНЬЕМ ВОРОБЕЙ;sturm:4|QUÉ TESORO HABRÁ ENTRE TANTA HOJA|书中藏何宝|ЧТО ЗА КЛАД ТАЯТ СТРАНИЦЫ
+sturm:5|APUNTA EL PICO AL BOTÍN|雀喙直指宝|ОН МЕТИТ КЛЮВОМ ПРЯМО В ЦЕЛЬ;sturm:6|EL VIEJO CANAS TAMBIÉN CAZA POLILLAS|白头也觅蛾|СТАРИК ТОЖЕ ЛОВИТ МОТЫЛЬКОВ
+clotilde:1|EL FUEGO MISMO QUE LA SEDUCE|正是诱她的火|ТОТ САМЫЙ ОГОНЬ ЧТО МАНИЛ ЕЁ;clotilde:2|CUANTO MÁS HUYO MÁS ME ABRASO DE AMOR|越逃情焰越炽|БЕГУ И ЖАРЧЕ ПЛАМЕНЕЮ
+clotilde:3|CIERRA ESOS OJOS NEGROS QUE ME TIENTAN|闭上迷人黑眸|О ЗАКРОЙ ЛУКАВЫЕ ГЛАЗА;clotilde:4|ESTE ABISMO DE LUZ|光之深渊|СИЯЮЩАЯ БЕЗДНА
+shiki:1|CALLA EL SUTRA|诵经忽断|СУТРА ОБРЫВАЕТСЯ;chen:1|POR QUÉ SE ACERCA TAN MANSA ESTA MOTA DE VIDA|微命何相亲|ЗАЧЕМ ТАК КРОТКО ЛЬНЁТ КО МНЕ
+chen:2|LA POLILLA ANSÍA ABRAZAR EL CALOR|飞蛾欲拥暖|МОТЫЛЁК ЖАЖДЕТ ОБЪЯТИЙ ЖАРА;chen:3|EN REPOSO EL DRAGÓN GUARDA SU ESPÍRITU|卧龙守神|ДРАКОНЫ ДРЕМЛЮТ БЕРЕГУТ СВОЙ ДУХ
+chen:4|PUEDES TOMAR PRESTADA LA LUZ SIN MENGUAR SU BRILLO|借灯光不减|СВЕТОМ ДЕЛИШЬСЯ НЕ УБЫВАЯ;chen:5|SUBE UN HILO DE HUMO AZUL|一缕青烟升|ТЯНЕТСЯ СИНЯЯ НИТОЧКА ДЫМА
+chen:6|CHOCAN Y CAEN LAS ALAS EN JIRONES|相撞翅零落|БЬЮТСЯ И ПАДАЮТ КРЫЛЬЯ В КЛОЧЬЯ;chen:7|PARECE HABLAR EL CIELO|天似有言|СЛОВНО НЕБО ГОВОРИТ
+chen:8|SIGUEN LAS RODADAS DEL CARRO VOLCADO|犹循覆车辙|ВНОВЬ ИДУТ ПО СЛЕДУ ПАВШЕЙ АРБЫ;chen:9|CAEN EN ESPIRAL AL VACÍO|旋入虚空|КРУЖАСЬ УХОДЯТ В ПУСТОТУ
+chen:10|SI ROZAS LA LLAMA HUMEANTE ARDES|拂烟焰自焚|КОСНУЛИСЬ ОГНЯ И СГОРЕЛИ;chen:11|AMO EL PARPADEO DE LA LUCIÉRNAGA EN EL AGUA|爱水上流萤|ЛЮБЛЮ МЕРЦАНЬЕ СВЕТЛЯКА НА ВОДЕ
+chen:12|SE ARROJAN AL FUEGO NI UNA SABE DESVIARSE|赴火无回顾|НИКТО НЕ ОТВЕДЁТ КРЫЛА;chen:13|CADA CUAL SABE A SU MODO|各得天真|У ВСЯКОЙ ТВАРИ МУДРОСТЬ СВОЯ
+chen:14|PARTE EN DOS LA LLAMA ROJA|划破红焰|ОН РАЗДВИНУЛ АЛЫЙ ПЛАМЕНЬ;chen:15|POR QUÉ VOLVERSE POLVO TAN DE PRISA|何以易成灰|ЗАЧЕМ ТАК ПРОСТО СТАТЬ ЗОЛОЙ
+chen:16|LA LLAMARADA DE FUERA NADA DICE DEL ARDOR DE DENTRO|外焰难知心热|ВНЕШНИЙ ОГОНЬ НЕ ВЫДАСТ ЖАРА;chen:17|EL CALDERO HIRVIENTE|沸釜|КИПЯЩИЙ КОТЁЛ
+attar-1:1|QUÉMAME A CADA INSTANTE DE OTRO MODO|换种火焚我|ЖГИ МЕНЯ ВСЯКИЙ РАЗ ИНАЧЕ;attar-2:1|QUÉ DULCE ARDER SI APRENDIERAS DE MÍ|学我甜甜地烧|УЧИСЬ КАК СЛАДКО МОЖНО СГОРЕТЬ
+attar-3:1|NADIE LAVA A UN MÁRTIR DIJO LA VELA|烛言殉者无须洗|МУЧЕНИКА НЕ ОМЫВАЮТ;attar-4:1|SEA YO TU OFRENDA|以我为祭|ПРИМИ МЕНЯ КАК ЖЕРТВУ
+attar-5:1|ENTRA EN EL CORAZÓN DEL FUEGO|走进火心|СТУПАЙ В САМОЕ СЕРДЦЕ ОГНЯ;attar-6:1|MORÍ A TUS PIES|我死于你足下|Я УМЕР У ТВОИХ НОГ
+attar-7:1|DICEN QUE EL FUEGO CAE EN LO QUEMADO|灰烬又逢火|ОГОНЬ ЛОЖИТСЯ НА ЗОЛУ;attar-8:1|LLEVÉ EN LA SIEN LA BRASA DE MI PECHO|头顶焚心火|Я НЁС НА ГОЛОВЕ ТОТ ЖГУЧИЙ ПЛАМЕНЬ
+attar-9:1|DE MI SIEN A MIS PIES LLORÓ EL FUEGO|火如泪落脚边|ОГОНЬ СТЕКАЛ СЛЕЗАМИ К НОГАМ;attar-10:1|UN DESTELLO Y YA TE LIBRASTE DE TI|一闪便脱凡身|ОДНА ЛИШЬ ВСПЫШКА И ТЫ СВОБОДЕН
+attar-11:1|ABJURA DEL FUEGO|舍火而去|ОТРЕКИСЬ ОТ ОГНЯ;attar-12:1|TODA LA NOCHE ARDO Y LLORO Y ALUMBRO|彻夜燃泣生辉|ВСЮ НОЧЬ ГОРЮ И ПЛАЧУ И СВЕЧУ
+attar-13:1|TODA LA NOCHE SOY POLILLA DE OTRA VELA|夜夜恋别支烛|ВСЮ НОЧЬ КРУЖУ У ЧУЖОЙ СВЕЧИ;attar-14:1|NO ME ENSEÑES A ARDER DIJO LA VELA|她说莫教我燃|НЕ УЧИ МЕНЯ ГОРЕТЬ
+attar-15:1|MI VIDA NO ES UN JUEGO|我命岂儿戏|МОЯ ЖИЗНЬ НЕ ИГРУШКА;attar-16:1|NI UN SUSPIRO GASTASTE EN PENSAR EN MÍ|你未曾念我|ТЫ ОБО МНЕ И ВЗДОХА ПОЖАЛЕЛА
+attar-17:1|EL AMOR LA ATÓ Y DESATÓ TODOS SUS NUDOS|爱缚他解千结|ЛЮБОВЬ СВЯЗАЛА И РАСПУТАЛА;attar-18:1|VENGO A SER TODA TÚ Y NO ME ATREVO|欲化作你又怯|Я СТАТЬ ТОБОЮ НЕ РЕШАЮСЬ
+ahli-1:1|COMO LA CERA NUTRE EL PABILO DE LA VELA|如蜡以身养命|КАК ВОСК ПИТАЕТ НИТЬ СВЕЧИ;ahli-1:2|DE SU LUZ NACIÓ EL FUEGO|他的光生火|ЕГО СИЯНЬЕ СТАЛО ПЛАМЕНЕМ
+ahli-1:3|EN CADA MOTA DE POLVO BRILLA SU LUZ|万尘映其光|ОН СВЕТИТ В КАЖДОЙ ПЫЛИНКЕ;ahli-1:4|LA POLILLA DEL PENSAMIENTO|思绪之蛾|МОТЫЛЁК МЫСЛИ
+ahli-1:5|SOY VELA ME LLUEVE FUEGO DE LA LENGUA|舌如烛洒火雨|С ЯЗЫКА ОГНЁМ СТРУЮСЬ КАК СВЕЧА;ahli-1:6|EL OJO ES EL ESPEJO DE SU PODER|眼映他神威|ГЛАЗ ЕСТЬ ЗЕРКАЛО ЕГО МОГУЩЕСТВА
+ahli-1:7|LA CASA DEL OJO Y EL CORAZÓN|心眼之屋|ОБИТЕЛЬ СЕРДЦА И ОЧЕЙ;ahli-1:8|DE UNA SOLA LÁMPARA BROTAN MIL LUCES|心灯一盏化千灯|ОТ ЛАМПЫ ТЫСЯЧА ОГНЕЙ
+ahli-1:9|SUS CELOS REDUCEN A NADA A LA POLILLA|蛾拜火惹妒成灰|РЕВНИВЫЙ ЖАР ИСПЕПЕЛИЛ ЕГО;ahli-1:10|HACE DE UNA LUCIÉRNAGA UNA JOYA|萤如宝珠|СВЕТЛЯЧОК САМОЦВЕТ
+ahli-1:11|VISTA LA VELA CÓMO DESCANSAR SIN ARDER|见烛不焚不休|КАК УСНУТЬ НЕ СГОРЕВ У СВЕЧИ;ahli-1:12|EL FAROL DE NUESTRA FANTASÍA|幻想的灯笼|ФОНАРЬ ВООБРАЖЕНЬЯ
+ahli-2:1|POR TU GRACIA DAME LUZ PARA ANDARLO|求赐灯火点亮|ДАЙ ЛАМПУ МНЕ ИЗ МИЛОСТИ СВОЕЙ;ahli-2:2|MURIÓ EN LA SOMBRA DEL CUERPO MI LÁMPARA|心灯灭于身夜|ВО МРАКЕ ТЕЛА СВЕТ ДУШИ УГАС
+ahli-2:3|DÉJAME ARDER Y ASÍ DAR LUZ|愿燃身发光|ДАЙ МНЕ ГОРЕТЬ И СВЕТ ДАРИТЬ;ahli-2:4|RASGUE LA SOMBRA EL RAYO DE UN SUSPIRO|一叹破长夜|ПУСТЬ ВСПЫХНЕТ ВЗДОХ И ТЬМУ РАССЕЧЁТ
+ahli-2:5|SACA A LA LUZ LO QUE YACE OCULTO|让隐秘见光|ВЫВЕДИ ТАЙНОЕ НА СВЕТ;ahli-2:6|ENSARTA MIS PALABRAS EN UN COLLAR DE PERLAS|串我明言成珠|СЛОЖИ СЛОВА МОИ В НИТЬ ЖЕМЧУГОВ
+ahli-2:7|QUE VIERTA AZÚCAR LA CAÑA DE MI PLUMA|芦笔流糖|ПУСТЬ С ПЕРА СТРУИТСЯ САХАР;ahli-2:8|POR TODA MEJILLA CORRA EL LLANTO COMO CERA|泪似蜡流双颊|СЛЁЗЫ ВОСКОМ ПОТЕКУТ ПО ЩЕКАМ
+ahli-3:1|DIOS MÍO POR LA PLENITUD DE TU REINO|主啊凭你王权|БОЖЕ ВСЕЙ ПОЛНОТОЮ ТВОЕЙ ВЛАСТИ;ahli-3:2|POR LA PRIMERA ROSA QUE NACE EN LA MEJILLA|凭颊上初蔷薇|ПЕРВОЙ РОЗОЙ НА ЩЕКЕ
+ahli-3:3|DÉJALO ENTRAR EN LA LUZ ETERNA|许他入永光|ВПУСТИ ЕГО В СИЯНЬЕ ВЕЧНОСТИ;ahli-4:1|MAHOMA LÁMPARA EN EL FESTÍN DE LA CREACIÓN|先知是创世灯|МУХАММАД СВЕТИЛЬНИК МИРОЗДАНЬЯ
+ahli-4:2|QUÉ SOMBRA DA LA LLAMA DE UNA VELA|烛焰何来影|КАКУЮ ТЕНЬ ОТБРОСИТ ПЛАМЯ;ahli-4:3|BURAQ CRUZÓ EL CIELO COMO UN RAYO|神驹掠天如电|БУРАК СВЕРКНУЛ ПО НЕБУ МОЛНИЕЙ
+ahli-4:4|POLILLA SIN ALAS NI PLUMAS|失翼之蛾|МОТЫЛЁК БЕЗ КРЫЛЬЕВ И БЕЗ ПУХА;ahli-4:5|LA LUZ DE DIOS ENCENDIÓ SU LÁMPARA|神火点万灯|СВЕТ БОЖИЙ ЗАЖЁГ ЕГО ЛАМПУ
+ahli-4:6|HASTA CUÁNDO VELADO COMO LA LUZ DEL OJO|眼底光藏多久|ДОКОЛЕ ПРЯТАТЬСЯ КАК СВЕТ В ГЛАЗАХ;ahli-4:7|TÚ DISTE LA VISTA A LAS ESTRELLAS|你赐星辰明眸|ТЫ ЗВЁЗДАМ ДАРОВАЛ ЗРЕНЬЕ
+ahli-4:8|QUÉ TE RETIENE EN EL FAROL VERDE DEL CIELO|何留碧天灯|ЗАЧЕМ МЕДЛИТЬ В НЕБЕСНОМ ФОНАРЕ;ahli-4:9|BRILLÓ TU LUZ EN EL ALBA DE LOS TIEMPOS|太初有你光|ТЫ ВОССИЯЛ НА ЗАРЕ ВРЕМЁН
+ahli-4:10|LA ESPADA SANGRIENTA DEL REY DE LA FE|信王血剑|ОКРОВАВЛЕННЫЙ МЕЧ ЦАРЯ ВЕРЫ;ahli-5:1|TODA LA NOCHE EL CIELO VELA COMO UN SIERVO|天为仆守夜|ВСЮ НОЧЬ НЕБО СТОИТ НА СТРАЖЕ
+ahli-5:2|UNA HOJA DE FUEGO|火焰之刃|КЛИНОК ОГНЯ;ahli-5:3|AGUDA COMO LENGUA DE SIERPE|蛇舌双锋|РАЗДВОЕН МЕЧ КАК ЗМЕИНЫЙ ЯЗЫК
+ahli-5:4|QUIÉN SE DEJARÍA CORTAR COMO UN PABILO|谁敢任敌剪芯|КТО ВРАГУ ДОВЕРИТ СРЕЗАТЬ ФИТИЛЬ;ahli-5:5|LLEVÓ EL PROFETA AL SANTO SOBRE SUS HOMBROS|先知肩负圣徒|ПРОРОК НЁС СВЯТОГО НА ПЛЕЧАХ
+ahli-5:6|ALÍ Y AHMAD DOS VELAS DE UNA SOLA LLAMA|双烛同焰|АЛИ И АХМАД ДВЕ СВЕЧИ ОТ ОГНЯ;ahli-5:7|MIRA CÓMO REVERDECE MI SUERTE|看我福运青青|КАК ЗЕЛЕНЕЕТ СЧАСТЬЕ МОЁ
+ahli-5:8|A LA LUZ DE UNA VELA EN LA CORTE DEL PERDÓN|慈悲庭中烛光|ПРИ СВЕЧАХ ВО ДВОРЕ МИЛОСЕРДЬЯ;ahli-6:1|COMO UN FAROL LLEVABA FUEGO BAJO LA CAMISA|衣中藏火如灯|Я НЁС ОГОНЬ ПОД РУБАХОЙ
+ahli-6:2|QUÉ ALTIVA LA LUNA A LOMOS DEL CIELO|月骑天马扬眉|ГОРДА ЛУНА НА ВОРОНОМ КОНЕ;ahli-6:3|YO ARDÍA COMO VELA MARCADO POR UNA ROSA|蔷薇烙我如烛|С КЛЕЙМОМ РОЗЫ Я ГОРЕЛ КАК СВЕЧА
+ahli-6:4|FULGURÓ LA VELA DEL SOL Y ME DEJÓ IR|日烛乍亮放行|ВСПЫХНУЛО СОЛНЦЕ И ОТПУСТИЛО;ahli-6:5|UNA ROSA AMARILLA EN UN JARDÍN|园中黄蔷薇|ЖЁЛТАЯ РОЗА В САДУ
+ahli-6:6|LA NOCHE SE OCULTÓ TRAS UN VELO DE ALCANFOR|夜披樟脑纱|НОЧЬ УКРЫЛАСЬ КАМФОРНОЙ ВУАЛЬЮ;ahli-6:7|LA NOCHE ECHÓ EL CERROJO AL DÍA|夜锁白昼门|НОЧЬ ЗАПЕРЛА ДВЕРЬ ДНЯ
+ahli-6:8|CIEN MIL ROSAS EN UN SOLO ALIENTO|一息采尽万花|НА ЗАРЕ СОБИРАЛИ РОЗЫ;ahli-6:9|DESDE LO INVISIBLE SE ABRIÓ UNA PUERTA|无形之门开|ИЗ НЕЗРИМОГО ДВЕРЬ РАСПАХНУЛАСЬ
+ahli-6:10|A LA LUZ DEL CORAZÓN ME GUIARON A LA VERDAD|心烛引向真理|СВЕЧА ДУШИ ВЕЛА МЕНЯ К ИСТИНЕ;ahli-6:11|A LABRAR UN FAROL QUE DESPERTARA SUEÑOS|制盏惊梦灯|СКОВАТЬ ФОНАРЬ БУДЯЩИЙ СНЫ
+ahli-6:12|EL REY DE REYES|万王之王|ЦАРЬ ЦАРЕЙ;ahli-7:1|LA LUZ DE DIOS LE DIO OJOS PARA VER|神光赐他明眸|СВЕТ БОЖИЙ ДАЛ ЕМУ ЗРЕНЬЕ
+ahli-7:2|EL AVE HUMA GIRÓ COMO POLILLA SOBRE SU SIEN|福鸟如蛾飞|ХУМА ЛЕТЕЛА МОТЫЛЬКОМ;ahli-7:3|UNA VELA QUE ENCIENDE CIEN VELAS|一烛燃百盏|СВЕЧА ЗАЖГЛА ЕЩЁ СОТНЮ СВЕЧЕЙ
+ahli-7:4|QUÉ VELA TEMERARIA PERDONA AL DÉBIL|狂烛何怜弱|КАКАЯ СВЕЧА ПОЖАЛЕЕТ СЛАБОГО;ahli-7:5|CON QUÉ PRIMOR DEVORA EL FUEGO A LA POLILLA|火细细品蛾|КАК ЛАКОМИТСЯ ПЛАМЯ МОТЫЛЬКОМ
+ahli-7:6|SU PUERTA ES LA KAABA|他门即天房|ЕГО ПОРОГ ЕСТЬ КААБА;ahli-7:7|COMO LA ALDABA DE LA KAABA CUMPLE SU DESEO|天房门环遂愿|КАК КОЛЬЦО НА ДВЕРИ КААБЫ
+ahli-7:8|EL MUNDO BRILLA COMO UN FAROL|世如灯笼明|МИР СИЯЕТ КАК ФОНАРЬ;ahli-7:9|QUÉ PÁLIDA ES LA VELA JUNTO AL SOL|日前烛光微|КАК ТУСКЛА СВЕЧА РЯДОМ С СОЛНЦЕМ
+ahli-7:10|PUEDE UN PINTOR PINTAR UNA VELA HERMOSA|画师巧绘佳烛|ХУДОЖНИК НАПИШЕТ ДИВНУЮ СВЕЧУ;ahli-7:11|DEL SUSTO HUMEA LA CABEZA DE LA VELA|烛惊头上生烟|ОТ СТРАХА ДЫМ НАД ГОЛОВОЙ СВЕЧИ
+ahli-7:12|UN PENACHO DE FUEGO|鸡冠花如火羽|ОГНЕННЫЙ ГРЕБЕНЬ ПЕТУХА;ahli-7:13|QUE SU SOMBRA NOS COBIJE|愿他荫庇我|ДА УКРОЕТ НАС ЕГО ТЕНЬ
+ahli-7:14|EN MI CAMINO ESTA LLAMA DE VENTURA|福焰照我路|ПЛАМЯ СЧАСТЬЯ НА МОЁМ ПУТИ;ahli-7:15|ÉL ME DIO LA VIDA SIN FIN DE KHIZR|他赐不死之生|ОН ДАЛ МНЕ БЕССМЕРТИЕ ХИЗРА
+ahli-8:1|LUZ DE LOS OJOS DEL MUNDO|世人眼中光|СВЕТ ОЧЕЙ ВСЕЛЕННОЙ;ahli-8:2|SU INGENIO BRILLA MÁS QUE EL SOL|心明胜日|УМ ЕГО СИЯЕТ ЯРЧЕ СОЛНЦА
+ahli-8:3|SU VELA ALUMBRA LA CARAVANA|他的烛照商队|ЕГО СВЕЧА ВЕДЁТ КАРАВАН;ahli-8:4|HASTA EL FUEGO Y EL ALGODÓN VIVEN EN PAZ|火与棉相安|В МИРЕ ЖИВУТ И ОГОНЬ И ХЛОПОК
+ahli-8:5|CON SU LICENCIA ARDE LA VELA DEL CIELO|天烛得令而燃|С ЕГО СОИЗВОЛЕНЬЯ СВЕТИТ НЕБО;ahli-8:6|LO ATRAVIESE UN PABILO DE PIES A CABEZA|愿敌穿芯作烛|ПУСТЬ ВРАГА ПРОНЗИТ ФИТИЛЬ
+ahli-8:7|AVIVE SU LLAMA EL FAVOR DEL REY|愿君恩续焰|ДА ХРАНИТ ЕГО ОГОНЬ МИЛОСТЬ ЦАРЯ;ahli-9:1|SU CORAZÓN POLILLA DE LA LUZ DE LA BELLEZA|痴心如蛾恋烛|У СВЕЧИ КРАСЫ ДУША МОТЫЛЬКОМ
+ahli-9:2|LA PENA LE RASGA EL ALMA ALA DE POLILLA|愁撕心如蛾翼|СКОРБЬ РВЁТ СЕРДЦЕ КАК КРЫЛО;ahli-9:3|DE QUÉ SIRVE UNA VELA SIN LUZ|无光烛何用|ЧТО ТОЛКУ В СВЕЧЕ БЕЗ СВЕТА
+ahli-9:4|DICHOSO EL AMANTE QUE ACOGE LA LLAMA|幸有情人迎火|СЧАСТЛИВ КТО РАД ОГНЮ ЛЮБВИ;ahli-9:5|ANTE TI ROSAS EN FUEGO FUEGO EN ROSAS|花变火火变花|ПРИ ТЕБЕ И РОЗА СТАНЕТ ПЛАМЕНЕМ
+ahli-9:6|QUÉ POLILLA VOLÓ AL FUEGO POR SU GUSTO|谁家蛾自愿焚|КТО ПО СВОЕЙ ВОЛЕ В ОГОНЬ ЛЕТИТ;ahli-9:7|LA VELA ES UN DRAGÓN DE COLMILLO DE FUEGO|烛龙生火牙|СВЕЧА ДРАКОН С ОГНЕННЫМ КЛЫКОМ
+ahli-9:8|APRENDE DE LA POLILLA EL ARTE DE AMAR|向蛾学相爱|УЧИСЬ ЛЮБВИ У МОТЫЛЬКА;ahli-10:1|MÁS FUEGO PARA EL ALMA|魂中添火|БОЛЬШЕ ПЛАМЕНИ ДУШЕ
+ahli-10:2|ARDE DE GOZO LA QUE AMA Y SE FUNDE LA AMADA|情燃两心同融|ОН ГОРИТ И ТАЕТ ВМЕСТЕ С НЕЙ;ahli-10:3|ENCIENDE AQUÍ TU LÁMPARA CORAZÓN|此火点你心灯|ЗАЖГИ ЗДЕСЬ СВЕТОЧ СЕРДЦА
+ahli-10:4|UN REY PLANTÓ SU TIENDA CUAL ROSA EN UN JARDÍN|王帐如园中花|ЦАРЬ РАСКИНУЛ ШАТЁР В САДУ;ahli-10:5|LA FAZ DE LA ROSA ARDÍA COMO UNA VELA|花容燃如烛|ЛИК РОЗЫ ПЛАМЕНЕЛ СВЕЧОЙ
+ahli-10:6|CORRÍA EL FUEGO POR LA RAMA DEL CICLAMOR|火走紫荆枝|ПО БАГРЯНИКУ ПРОБЕЖАЛ ОГОНЬ;ahli-10:7|MEDIA NARANJA POR COPA|半橙为盏|ПОЛАПЕЛЬСИНА ВМЕСТО ЧАШИ
+ahli-10:8|DE PENA ARDIÓ LA VIOLETA CUAL POLILLA|紫罗兰愁如蛾|ФИАЛКА КАК МОТЫЛЁК СГОРЕЛА;ahli-10:9|EN PIE ERGUIDO CUAL VELA EL COPERO|斟酒人直如烛|ВИНОЧЕРПИЙ ПРЯМ КАК СВЕЧА
+ahli-10:10|A CADA ALIENTO CANTABA LA JARRA DE VINO|酒壶声声唱|КУВШИН С ВИНОМ ПЕЛ С КАЖДЫМ ВЗДОХОМ;ahli-10:11|SOLTÓ LA NOCHE SU PELO DE ALMIZCLE|夜散麝香发|НОЧЬ РАСПУСТИЛА ПРЯДИ МУСКУСА
+ahli-10:12|CAÍDA LA NOCHE RENOVARON EL FESTÍN|夜来重开宴|К НОЧИ ВНОВЬ УСТРОИЛИ ПИР;ahli-11:1|UNA VELA ENTRA POR TU PUERTA|烛入君门|СВЕЧА ВСТУПАЕТ В ДВЕРИ
+ahli-11:2|ENTRÓ LA VELA CON EL ROSTRO EN LLAMAS|烛来满面光|ВОШЛА СВЕЧА ЛИЦОМ СИЯЯ;ahli-11:3|EN VERDAD ERA REINA DE LA NOCHE|她是长夜之王|ОНА ЦАРИЦА НОЧИ
+ahli-11:4|MAL DE OJO LEJOS DE ELLA|邪眼莫看|ДУРНОЙ ГЛАЗ ОТВЕДИ СВОЙ ВЗГЛЯД;ahli-11:5|EN LOS LABIOS UN RUBÍ ENCENDIDO|颊开榴花唇燃|ГРАНАТ НА СКУЛАХ НА ГУБАХ РУБИН
+ahli-11:6|CUÁNDO DIO ROSAS UN CIPRÉS|柏树何曾开花|НА КИПАРИСЕ РОЗА РАСЦВЕЛА;ahli-11:7|EL FUEGO LE TEÑÍA DE ROSA LAS MEJILLAS|火染双颊绯|РУМЯНЕЦ РОЗ ЗАЖЁГ ЕЙ ЩЁКИ
+ahli-11:8|DULCE CAÑA DE AZÚCAR RENDÍA CORAZONES|甜如蔗得人心|ВСЕХ ПОКОРИЛА СЛАДОСТЬЮ СВОЕЙ;ahli-12:1|LA DICHA A SU LADO|福在他身旁|СЧАСТЬЕ С НИМ РЯДОМ
+ahli-12:2|DE LEJOS VIO SU FUEGO UNA POLILLA|远蛾瞥见火|ВДАЛИ МОТЫЛЁК ЗАМЕТИЛ ОГОНЬ;ahli-12:3|LOCA COMO MAJNUN HASTA ADORAR EL FUEGO|醉狂拜火|ПЬЯН И БЕЗУМЕН КАК МЕДЖНУН
+ahli-12:4|AMAR ERA SU OFICIO SUFRIR SU SUERTE|以爱为业愁为命|ЛЮБОВЬ РЕМЕСЛО ЕГО ГОРЕ УДЕЛ;ahli-12:5|POR TAL ARROJO LA LLAMABAN LA POLILLA|因胆大名为蛾|ЗА ДЕРЗОСТЬ ПРОЗВАН МОТЫЛЬКОМ
+ahli-12:6|ENLOQUECIDA DE DESEO|相思成狂|ОБЕЗУМЕВ ОТ ТОСКИ;ahli-12:7|ESE FUEGO ROBÓ EL CORAZÓN A LA POLILLA|神火窃蛾心|СЛОВНО ОГОНЬ ЯВЛЕННЫЙ МОИСЕЮ
+ahli-12:8|LA PRENDIÓ EL ANZUELO DEL AMOR|爱钩住了他|ЛЮБОВЬ ПОЙМАЛА НА КРЮЧОК;ahli-12:9|ERA LA POLILLA PAJA FRÁGIL Y AMARILLA|蛾似枯草黄|МОТЫЛЁК БЫЛ ХРУПОК КАК СОЛОМИНКА
+ahli-12:10|PRIMERO VOLÓ SU LOCO CORAZÓN|痴心先飞|СЕРДЦЕ ЛЕТЕЛО ВПЕРЕДИ НЕГО;ahli-12:11|DEL PELO LA ARRASTRABA AL FUEGO LA VELA|烛牵他发赴火|СВЕЧА ВЛЕКЛА ЕГО ЗА КУДРИ В ЖАР
+ahli-12:12|A UN PASO ESTABA YA DE ARDER|再近一步便燃|ВСЕГО ОДИН ШАГ И ОН СГОРИТ;ahli-13:1|QUÉ LIBERTAD LA DE AMAR ASÍ|相爱何其自在|КАК ВОЛЬНО ТАК ЛЮБИТЬ
+ahli-13:2|EN LA COPA DEL AMOR EL VINO DE LA VIDA|爱杯盛命酒|В ЧАШЕ ЛЮБВИ ВИНО ЖИЗНИ;ahli-13:3|EL AMOR ES VENENO Y ES ANTÍDOTO|爱是毒也是药|ЛЮБОВЬ И ЯД И ИСЦЕЛЕНЬЕ
+ahli-13:4|EL ESPEJO DE UNA FLOR|花之镜|ЗЕРКАЛО ЦВЕТКА;ahli-13:5|LA HIRIÓ EN EL ALMA EL RAYO DE SU GRACIA|美如闪电击魂|КРАСА КАК МОЛНИЯ ПРОНЗИЛА ДУШУ
+ahli-13:6|SU CORAZÓN DE CERA SE PARTIÓ EN CIEN|蜡心碎百片|СЕРДЦЕ РАСКОЛОЛОСЬ КАК ВОСК;ahli-13:7|SU CORAZÓN SE ASABA EN AQUELLA HOGUERA|心在火上烤|НА ТОМ ОГНЕ ТОМИЛОСЬ СЕРДЦЕ
+ahli-13:8|PERDIDA DE AMOR ENTRE CIELO Y TIERRA|情迷悬天地|ОН ПОВИС МЕЖ НЕБОМ И ЗЕМЛЁЙ;ahli-13:9|GIRÓ EN TORNO A ELLA COMO UN DERVICHE|绕她旋舞|ВИЛСЯ В ПЛЯСКЕ ДЕРВИША НАД НЕЙ
+ahli-14:1|ALCANFOR EL UNO EL OTRO ÁMBAR|一名樟一名珀|ОДНА КАМФАРА ДРУГАЯ АМБРА;ahli-14:2|CON SU AMOR SE AMASÓ EL BARRO DE LA VELA|爱揉进烛泥|ЛЮБОВЬ К НИМ ЗАМЕШАНА В ГЛИНЕ
+ahli-14:3|EN UNO RESPIRABA AROMA DE LEALTAD|一人有忠香|ОДНОЙ ОНА ВДОХНУЛА ЗАПАХ ВЕРНОСТИ;ahli-14:4|LLEVAD A LA POLILLA ESTE RECADO|她命仆传话蛾|НЕСИТЕ ВЕСТЬ МОЮ МОТЫЛЬКУ
+ahli-14:5|HASTA CUÁNDO ESE IR Y VENIR SIN TREGUA|绕宴狂奔到几时|ДОКОЛЕ БУДЕШЬ ВИТЬСЯ НАД ПИРОМ;ahli-14:6|SOLO UNA LOCA JUEGA CON EL FUEGO|玩火唯狂人|ЛИШЬ БЕЗУМЕЦ ИГРАЕТ С ОГНЁМ
+ahli-14:7|EL OTRO LA ACONSEJÓ COMO A UNA AMIGA|一人以友相劝|ОДНА ДАЛА ЕМУ ДРУЖЕСКИЙ СОВЕТ;ahli-14:8|FRÍO ALCANFOR DULCE EL RUEGO DE ÁMBAR|樟冷珀软语|КАМФАРА ХОЛОДНА А АМБРА МОЛИТ
+ahli-15:1|EL HIERRO DE SU PECHO|心头烙印|КЛЕЙМО НА СЕРДЦЕ У НЕГО;ahli-15:2|DE AQUELLA ROSA JACINTOS|蔷薇生风信子|ИЗ РОЗЫ ГИАЦИНТЫ
+ahli-15:3|MIEL EN LUGAR DE LECHE|以蜜代乳|ВМЕСТО МОЛОКА МЁД;ahli-15:4|QUÉ FUEGO ES ESTE QUE GOTEA AGUA|何火竟滴水|ЧТО ЗА ОГОНЬ ЧТО КАПЛЕТ ВОДОЙ
+ahli-15:5|NINGÚN JARDÍN DIO LA ROSA DE TU CARA|谁园有此红颜|ТАКОЙ КАК ЩЁКИ РОЗЫ В САДУ НЕТ;ahli-15:6|DÉJAME MORIR ANTE TU FAZ DE TULIPÁN|愿死花容前|ДАЙ УМЕРЕТЬ ПРЕД ЛИКОМ ТЮЛЬПАНА
+ahli-15:7|EN CUERPO Y ALMA QUIÉN SE TE PARECE|身心美无双|НЕТ РАВНОЙ ТЕЛОМ И ДУШОЙ;ahli-15:8|SE ME APAGA EL CANDIL DE LA MIRADA|我眼灯渐暗|СВЕТИЛЬНИК ГЛАЗ МОИХ ПОМЕРК
+ahli-15:9|LUCE COMO LA VELA DE LOS CIELOS|长明如天烛|СИЯЙ КАК НЕБЕСНАЯ СВЕЧА;ahli-16:1|POR QUÉ BUSCAS LA MUERTE BAJO MI ESPADA|何向我刃求死|ЗАЧЕМ ИСКАТЬ НА ЛЕЗВИИ СМЕРТИ
+ahli-16:2|ARDE LA CARNE Y SE FUNDE EL ALMA|焚身又销魂|ПЛОТЬ СЖИГАЕТ ДУШУ ПЛАВИТ;ahli-16:3|SOLO SALIÓ CENIZA AL VIENTO|唯灰烬得还|ЛИШЬ ПЕПЕЛ ВЫШЕЛ ИЗ ОГНЯ
+ahli-16:4|QUÉ UNE A UNA MENDIGA Y UNA JOYA DE LUZ|乞儿何攀夜明珠|ЧТО НИЩЕМУ НОЧНОЙ АЛМАЗ;ahli-16:5|TÚ ERES UNA ESTRELLA Y YO SOY EL SOL|你是星我是日|ТЫ ЗВЕЗДА А Я СОЛНЦЕ
+ahli-16:6|CUANDO ME ENCUENTRES TÚ TE PERDERÁS|得我必失己|НАЙДЁШЬ МЕНЯ СЕБЯ УТРАТИШЬ;ahli-16:7|MI ÚNICA ROSA TE MARCARÁ A FUEGO|一花烙君心|МОЯ РОЗА ВЫЖЖЕТ ЗНАК НА СЕРДЦЕ
+ahli-16:8|NO TE QUEMES COCIENDO UN SUEÑO TAN CRUDO|莫为生愿自焚|НЕ ОБОЖГИСЬ СТРЯПАЯ МЕЧТУ;ahli-16:9|HASTA AQUÍ LLEGA TU MANO Y NO MÁS|伸手只及此|ДАЛЬШЕ НЕ ДОТЯНЕШЬСЯ РУКОЙ
+ahli-16:10|ARROJA TU DULCE VIDA AL VIENTO|甘将命付风|ПУСТИ ПО ВЕТРУ СЛАДОСТНУЮ ЖИЗНЬ;ahli-16:11|SU AFÁN HIZO HINCARSE DE RODILLAS AL MONTE|苦功令山低首|ОН ТРУДОМ ПОСТАВИЛ ГОРУ НА КОЛЕНИ
+ahli-16:12|QUÉ LABRÓ EN LA ROCA EL FIEL AMANTE|痴人刻石何言|ЧТО ВЫСЕК ОН В СКАЛЕ;ahli-16:13|SOÑANDO CON UN RUBÍ PARTIÓ UNA MONTAÑA|梦红宝而开山|В МЕЧТЕ О ЯХОНТЕ РАСКОЛОЛ ГОРУ
+ahli-16:14|QUÉ GANAS TÚ CON MORIR POCO A POCO|寸寸死何益|ЧТО ПОЛЬЗЫ УМИРАТЬ ПО КАПЛЕ;ahli-16:15|SI VUELVES YO MISMA TE HARÉ DAÑO|再来我亲伤你|ВЕРНИСЬ И Я САМА ТЕБЯ ПОРАНЮ
+ahli-17:1|TU AMOR CRUEL SE ESQUIVA|负心人远去|ТВОЯ ЛЮБОВЬ ЖЕСТОКО ОТСТУПАЕТ;ahli-17:2|ASÍ HUMILLÓ LA VELA A LA POLILLA|烛令蛾低头|СВЕЧА СМИРИЛА МОТЫЛЬКА
+ahli-17:3|QUÉ POCO SABES DEL FUEGO QUE ESCONDO|你岂知我暗火|ТЫ МАЛО ЗНАЕШЬ МОЙ ТАЙНЫЙ ОГОНЬ;ahli-17:4|UN SOPLO LEJOS DE TI Y ME APAGO|离你一息即暗|ВЗДОХ БЕЗ ТЕБЯ И Я ГАСНУ
+ahli-17:5|MIENTRAS TENGA ALIENTO NO DEJARÉ DE AMARTE|一息尚存仍爱你|ПОКА ДЫШУ ЛЮБИТЬ НЕ ПЕРЕСТАНУ;ahli-17:6|SI ENTRAS EN EL FUEGO ENTRARÉ CONTIGO|你赴火我相随|СТУПАЙ В ОГОНЬ И Я ЗА ТОБОЙ
+ahli-17:7|PIDO MORIR DELANTE DE TUS OJOS|愿死在你眼前|ХОЧУ СКОНЧАТЬСЯ НА ТВОИХ ГЛАЗАХ;ahli-17:8|NO ME ARROJES A LA HOGUERA DE LA PENA|莫掷我入愁火|НЕ БРОСАЙ МЕНЯ В ОГОНЬ ПЕЧАЛИ
+ahli-17:9|YO HAGO LLENA LA LUNA DE TU ROSTRO|我使君颜月满|Я ПОЛНЮ ЛУНУ ТВОЕЙ ЩЕКИ;ahli-17:10|DÓNDE LO QUE VALES TÚ Y DÓNDE LO QUE VALGO YO|你我身价几何|ГДЕ ТЫ И ГДЕ НИЧТОЖНЫЙ Я
+ahli-17:11|LO QUE ANHELA QUIEN AMA DESBORDA LA PALABRA|情愿远在言外|НАДЕЖДА ВЛЮБЛЁННЫХ ВЫШЕ СЛОВ;ahli-18:1|ÁMBAR NEGRO SOBRE BLANCO ALCANFOR|白樟覆黑香|ЧЁРНАЯ АМБРА НА БЕЛОЙ КАМФАРЕ
+ahli-18:2|JOSÉ ROSA DEL JARDÍN DE LA HERMOSURA|约瑟美园之花|ЮСУФ РОЗА САДА КРАСОТЫ;ahli-18:3|BUSCA EN LAS SALAS PINTADAS DE LA BELLEZA|遍寻丹青美殿|ИЩИ В РАСПИСНЫХ ЧЕРТОГАХ КРАСОТЫ
+ahli-18:4|EL TEJIDO DE LA CARNE DE JOSÉ|约瑟肌肤织纹|ЖИВАЯ ТКАНЬ ЮСУФА;ahli-18:5|ANTE SU FAZ DE LUZ LA LUNA SE SONROJABA|明颜羞月|ЛУНА ЗАРДЕЛАСЬ ПЕРЕД НИМ
+ahli-18:6|EN AQUEL ARDOR PRENDIÓ HASTA EL SOL|烈日也着火|САМО СВЕТИЛО ВСПЫХНУЛО ОТ ЖАРА;ahli-18:7|COMO LA LUNA NUEVA IBA CRECIENDO|如瘦月渐长|ОН РОС КАК МОЛОДОЙ МЕСЯЦ
+ahli-18:8|MALIK SI VENDES A JOSÉ YO TE LO COMPRO|约瑟若卖我买|Я КУПЛЮ ЮСУФА У ТЕБЯ;ahli-18:9|TOMA ESTE HILO Y DAME AQUELLA JOYA|拿线换明珠|ВОЗЬМИ МОЙ ЛЁН ОТДАЙ САМОЦВЕТ
+ahli-18:10|POBRE VIEJA ESCUCHA Y DIME SI TE BASTA|老妇且听我说|ПОСЛУШАЙ БЕДНАЯ СТАРУХА;ahli-18:11|QUÉ RED VAS A TEJER CON ESAS HEBRAS|这些线能结何网|КАКУЮ СЕТЬ СПЛЕТЁШЬ ИЗ ЭТИХ НИТЕЙ
+ahli-18:12|HAS VISTO UN POCO DEL FUEGO QUE OCULTO|你已窥我暗火|ТЫ ВИДЕЛ ИСКРУ ТАЙНОГО ОГНЯ;ahli-19:1|HERVÍA EL MAR DEL AMOR|情海沸腾|ВСКИПЕЛО МОРЕ ЛЮБВИ
+ahli-19:2|SU PROPIO FUEGO LA ABLANDÓ COMO CERA|心火融她如蜡|СВОЙ ЖАР СМЯГЧИЛ ЕЁ КАК ВОСК;ahli-19:3|LAYLA SE ENAMORÓ DE SU MAYNÚN|莱拉爱上痴郎|ЛЕЙЛА ВЛЮБИЛАСЬ В МЕДЖНУНА
+ahli-19:4|UN CORAZÓN ALUMBRA A OTRO CORAZÓN|两心各擎一灯|СЕРДЦЕ СВЕТИТ СЕРДЦУ;ahli-19:5|MIRAS AL FUEGO Y NO HUYES|直面火不回身|ТЫ ОТ ОГНЯ НЕ ОТСТУПАЕШЬ
+ahli-19:6|MOISÉS NO HUYÓ DEL FUEGO DEL FARAÓN|摩西立火中|МОИСЕЙ УСТОЯЛ В ОГНЕ ФАРАОНА;ahli-19:7|PONIENDO A PRUEBA TU AMOR|试你真心|ТВОЮ ЛЮБОВЬ ИСПЫТЫВАЯ
+ahli-19:8|A LA POLILLA LE SANGRA AÚN LA LLAGA|烙痕下蛾心未愈|ПОД КЛЕЙМОМ ЖИВАЯ РАНА;ahli-19:9|CUANDO UNA ARDE SE DERRITE LA OTRA|一燃一融|ОДИН ГОРИТ ДРУГАЯ ТАЕТ
+ahli-19:10|UNA FLECHA DA EN LA AMANTE|箭中情人|СТРЕЛА РАЗИТ ВЛЮБЛЁННОГО;ahli-19:11|CON FUEGO Y LLANTO ME ROBASTE EL CORAZÓN|醉蛾泪火夺我心|МЕНЯ ПЛЕНИЛИ ЖАР И СЛЁЗЫ
+ahli-19:12|DEL ALMA ME NACE UNA LLAMA|魂中火跃|ПЛАМЯ РВЁТСЯ ИЗ ДУШИ;ahli-19:13|QUE NUNCA ALUMBRE UNA FIESTA SIN TU ROSTRO|宁死不照无君宴|НЕ ДАЙ МНЕ ОЗАРЯТЬ ПИРЫ БЕЗ ВАС
+ahli-19:14|GUARDARÉ EN SECRETO EL FUEGO DE TU AUSENCIA|相思火暗藏|СКРОЮ ПЛАМЯ ТОСКИ ПО ТЕБЕ;ahli-19:15|MÁS VIVO ARDERÁ MI AMOR POR TI|我爱为你燃|К ТЕБЕ ЛЮБОВЬ МОЯ НЕ УГАСНЕТ
+ahli-19:16|ALMA CORAZÓN Y CUERPO SERÉ TUYA|身心魂皆归你|ДУШОЙ И ТЕЛОМ Я ТВОЯ;ahli-19:17|CEDIÓ LA CERA Y COBRÓ CALOR LA CHARLA|蜡心软情话暖|ОТТАЯЛ ВОСК И ПОТЕПЛЕЛА РЕЧЬ
+ahli-19:18|QUÉ AJENAS A LOS PLANES DEL VIENTO|谁知风有谋|НЕ ЗНАЛИ О ЗАМЫСЛАХ ВЕТРА;ahli-20:1|TAL ES LA LEY DEL CIELO EN SU GIRAR|天道如是转|ТАКОВ ОБЫЧАЙ КРУГОВЕРТИ ЗВЁЗД
+ahli-20:2|SIÉNTATE UN DÍA AL SOL DE SU CARIÑO|且坐天恩暖日下|ДЕНЬ ПОГРЕЙСЯ В ЛУЧАХ ЛЮБВИ НЕБЕС;ahli-20:3|A LOS OJOS EL CIELO ES UN SALAR|天如一原白盐|НЕБО КАК РАВНИНА СОЛИ
+ahli-20:4|A QUIÉN LE DEJÓ EL CORAZÓN SIN HERIDA|苍天何曾不伤心|ЧЬЁ СЕРДЦЕ НЕБО НЕ РАНИЛО;ahli-20:5|QUÉ ALMA SE ALEGRA AL GIRAR SU RUEDA|谁乐此轮回|КТО СЧАСТЛИВ В КОЛЕСЕ СУДЬБЫ
+ahli-20:6|DA LUZ Y AL FIN ABRASA EN SU LÁMPARA|为谁点灯终焚谁|ДАСТ СВЕТ И ИМ ЖЕ ОБОЖЖЁТ;ahli-20:7|RIVAL DE GENIO VIVO Y MALAS ARTES|性烈的情敌|СОПЕРНИК С НРАВОМ РЕЗКИМ
+ahli-20:8|SU ALIENTO FRÍO DEJABA HELADAS LAS ALMAS|冷气寒万魂|ОТ ВЗДОХА СТЫЛА КАЖДАЯ ДУША;ahli-20:9|SOPLABA CIEN CONJUROS|他吐百道咒|НАШЕПТАЛ ОН СОТНЮ ЧАР
+ahli-20:10|DE UN SOPLO BARRÍA MIL CASAS ENTERAS|横扫千家尽|ОПУСТОШИТЬ ТЫСЯЧУ ДОМОВ;ahli-20:11|CON SU CORONA DE RUBÍ ENCENDIDO|红宝火冠|КОРОНА ИЗ ПЫЛАЮЩИХ РУБИНОВ
+ahli-20:12|POR SU ROSTRO EL MUNDO RESPIRABA LUZ|世间呼吸她的光|МИР ДЫШАЛ СИЯНЬЕМ ЕЁ ЛИЦА;ahli-20:13|SE ENROSCABAN COMO VIRUTAS DE ORO|卷如金屑|ЗАВИТКИ ЗОЛОТЫХ ЧЕШУЕК
+ahli-20:14|EN TORNO A SU ROSTRO GIRABA LA POLILLA|蛾绕她容颜|ВСЁ ВИЛСЯ МОТЫЛЁК НАД НЕЙ;ahli-20:15|QUE SE LLEVE EL VIENTO AL MUNDO|任风卷去世界|ПУСКАЙ ВЕСЬ МИР УНОСИТ ВЕТЕР
+ahli-21:1|LOS ENVIDIOSOS PODRÍAN APAGARTE|嫉者恐吹灭你|ЗАВИСТНИК МОЖЕТ ПОГАСИТЬ ТЕБЯ;ahli-21:2|LA ENVIDIA HOJA CURVA DE ALACRÁN HIERE SIN MOTIVO|妒如蝎尾刃|У ЗАВИСТИ ЖАЛО СКОРПИОНА
+ahli-21:3|LA ENVIDIA QUEMA LA LEÑA VERDE Y LA SECA|妒焚枯荣木|ДЛЯ ЗАВИСТИ ГОРИТ И СЫРАЯ ВЕТВЬ;ahli-21:4|SE RETORCIÓ EL VIENTO SIERPE DE ENVIDIA|风妒扭如蛇|ВЕТЕР ИЗВИВАЛСЯ ОТ ЗАВИСТИ ЗМЕЁЙ
+ahli-21:5|SE LE ALZÓ DENTRO UNA RÁFAGA DE CELOS|妒风乍起|В НЁМ ПОДНЯЛСЯ ВИХРЬ РЕВНОСТИ;ahli-21:6|ARREMETIÓ UNA Y OTRA VEZ|他再三扑来|ОН НАЛЕТАЛ ОПЯТЬ И ВНОВЬ
+ahli-21:7|APENAS PUDO LADEARLE EL TOCADO|只吹歪月容帽|ЕДВА ОН СДВИНУЛ ЕЙ ВЕНЕЦ;ahli-21:8|POR ELLA SUBÍA HUMO DE CADA PECHO|万心起烟|ИЗ КАЖДОГО СЕРДЦА ПОВАЛИЛ ДЫМ
+ahli-21:9|APENAS SOPORTABA UNA BRISA|她不胜微风|ЕЙ ВЕТЕРОК И ТОТ БЫЛ ТЯЖЕК;ahli-21:10|SOLO PENSARON EN TENDER UNA CORTINA|救她者同心|ВСЕ СПЕШИЛИ С МЫСЛЬЮ ОБ ОДНОМ
+ahli-22:1|A ESA TIENDA LA LLAMABAN EL FAROL|其帐名灯笼|ШАТЁР ТОТ ЗВАЛИ ФОНАРЁМ;ahli-22:2|DE SEDA EL PAÑO LAS VARAS DE PLATA|丝帐银杆|ИЗ ШЁЛКА ОН НА СЕРЕБРЕ
+ahli-22:3|TOMÓ SU MANO Y LA LLEVÓ ADENTRO|有人携她入帐|ЗА РУКУ ВЗЯВ ЗАВЁЛ ЕЁ ПОД КРОВ;ahli-22:4|IBA COMO UNA HURÍ EN LITERA DE LUZ|光轿载仙姝|ГУРИЯ В НОСИЛКАХ ИЗ ЛУЧЕЙ
+ahli-22:5|CASA CLARA COMO UN OJO ABIERTO|帷内明如眼|ДОМ СВЕТЕЛ КАК РАСКРЫТОЕ ОКО;ahli-22:6|COMO EN PEREGRINACIÓN LA RONDABA EL VIENTO|风绕她如朝圣|ВЕТЕР ОБХОДИЛ ЕЁ КАК ПАЛОМНИК
+ahli-22:7|LOCA LA POLILLA PERDIDA LA ESPERANZA|蛾绝望成狂|В ОТЧАЯНЬЕ ОБЕЗУМЕЛ МОТЫЛЁК;ahli-22:8|POR QUÉ VOLVIÓ MI ROSA AL CAPULLO|蔷薇何故深藏|ЗАЧЕМ МОЯ РОЗА ОПЯТЬ УКРЫЛАСЬ
+ahli-22:9|TU CAMISA ME HA INCENDIADO EL ALMA|你衣点燃我魂|ТВОЯ РУБАШКА ПОДОЖГЛА МНЕ ДУШУ;ahli-22:10|QUE DIOS TE MARQUE EL PECHO COMO A MÍ|与我相同的烙印|КЛЕЙМО ПОД СТАТЬ МОЕМУ
+ahli-23:1|SE DESATA EL FUEGO DE QUIÉN ARDE LA MIES|电火焚谁的庄稼|ЧЕЙ ХЛЕБ СГОРАЕТ ОТ УДАРА МОЛНИИ;ahli-23:2|EL GOLPE DA EN LA QUE YA HA CAÍDO|倒下又遭击|УДАР ОБРУШИТСЯ НА ПАВШЕГО
+ahli-23:3|SOLO TE ESCUECE EL DEDO HERIDO|唯伤指知痛|ЛИШЬ РАНЕНЫЙ ПАЛЕЦ БОЛИТ;ahli-23:4|PRENDE LA CHISPA EN EL TRAPO QUEMADO|焦布又着火|ИСКРА ПРИСТАЛА К ПАЛЁНОЙ ТКАНИ
+ahli-23:5|LA ARROJÓ LLORANDO AL POLVO DEL CAMINO|含泪摔入路尘|ОТБРОСИЛ В ПЫЛЬ У ДОРОГИ;ahli-23:6|PERDÍA DE VISTA SU LUZ Y SEGUÍA|灯隐他独行|НЕ ВИДНО ЛАМПЫ А ОН ВСЁ ШЁЛ
+ahli-23:7|UNA HORMIGA EN LAS FAUCES DEL DRAGÓN|龙口蚁息息惊|МУРАВЕЙ В ПАСТИ ДРАКОНА;ahli-23:8|BATÍA LAS ALAS ENTRE POLVO Y SANGRE|血尘中振翼|ОН БИЛСЯ В ПЫЛИ И КРОВИ
+ahli-24:1|LA ARRASTRABA LA CADENA DEL DESTINO|命锁拖他去|ЦЕПЬ СУДЬБЫ УВЛЕКЛА ЕГО ПРОЧЬ;ahli-24:2|UNA GOTA DE LOCURA|一滴痴狂|КАПЛЯ БЕЗУМИЯ
+ahli-24:3|SE LE FUE DE LAS MANOS LA VELA DEL ALMA|心烛脱手|СВЕЧА ДУШИ ИЗ РУК УПАЛА;ahli-24:4|ENTRÓ EN EL VALLE DE LA LOCURA|落入痴狂谷|ВСТУПИЛ В ДОЛИНУ БЕЗУМИЯ
+ahli-24:5|HUYÓ COMO GACELA HACIA EL DESIERTO|如羚奔大漠|ГАЗЕЛЬЮ УБЕЖАЛ В ПУСТЫНЮ;ahli-24:6|A SU LADO EL INFIERNO ERA LA GLORIA|比此地狱如天|В СРАВНЕНЬЕ С НЕЙ И АД БЫЛ РАЕМ
+ahli-24:7|EN RIZOS DE MUJER|卷如美人发|В КУДРЯХ КАК ЛОКОНЫ КРАСАВИЦ;ahli-24:8|SU PICO SE TEÑÍA DE FLOR DE GRANADO|鸟啄地喙榴红|КЛЮВ ПТИЦЫ СТАНОВИЛСЯ АЛ ОТ ПЫЛИ
+ahli-24:9|ERA EL SARPULLIDO DEL CALOR EN LA TIERRA|大地生热疹|НА КОЖЕ ЗЕМЛИ ПРОСТУПИЛ ЖАР;ahli-24:10|EN EL PECHO DE CADA GACELA EBRIA|每只醉羚心中|ВНУТРИ КАЖДОЙ ПЬЯНОЙ ГАЗЕЛИ
+ahli-24:11|SOLO LE QUEDABA EL FUEGO EN QUE POSARSE|飞鸟唯有栖火|ГДЕ СЕСТЬ КОГДА КРУГОМ ОГОНЬ;ahli-24:12|LAS ROCAS LLORABAN PLATA FUNDIDA|石泣熔银|И КАМНИ ПЛАКАЛИ РАСПЛАВЛЕННЫМ СЕРЕБРОМ
+ahli-24:13|EN AQUEL VALLE LAS ROSAS HIJAS DEL FUEGO|谷中火生蔷薇|В ДОЛИНЕ РОЗЫ РОЖДЕНЫ ОГНЁМ;ahli-24:14|SE DERRETÍA LA POLILLA COMO UNA VELA|蛾身如烛融|КАК СВЕЧА ИСТАЯЛ МОТЫЛЁК
+ahli-24:15|NADIE LA VIO COMER NADIE DORMIR|谁见他食寝|НИКТО НЕ ВИДЕЛ КАК ОН ЕСТ И СПИТ;ahli-24:16|Y SI GRITABA QUIÉN IBA A OÍRLA|纵喊谁闻|КТО БЫ УСЛЫШАЛ ЕГО КРИК
+ahli-24:17|A GOLPES DE ALA LEVANTABA UNA POLVAREDA|叠翼扬尘|ВЗМАХ ЗА ВЗМАХОМ ПОДНИМАЛИ ПЫЛЬ;ahli-24:18|LE HERVÍA LA SANGRE CON CADA ALIENTO|息息热血沸|ОТ КАЖДОГО ВДОХА КРОВЬ ВСКИПАЛА
+ahli-24:19|TODA LA NOCHE LLORÓ COMO LA VELA|彻夜如烛泪没颈|ВСЮ НОЧЬ ПО ГОРЛО В СЛЕЗАХ;ahli-25:1|DEJA QUE GRITE EL CORAZÓN DOLIDO|让痛心呼喊|ДАЙТЕ КРИКНУТЬ БОЛЬНОМУ СЕРДЦУ
+ahli-25:2|SI CIERRA LA BOCA ESTALLA EL CORAZÓN|闭口心便裂|СОМКНИ УСТА И СЕРДЦЕ РАЗОРВЁТСЯ;ahli-25:3|SIEMPRE ESTÁ EN MENGUANTE MI ESTRELLA|我的星常暗|МОЯ ЗВЕЗДА ВСЕГДА НА УБЫЛИ
+ahli-25:4|QUÉ NOCHE ME ALUMBRÓ JAMÁS LA SUERTE|福星何夜照我|КОГДА МНЕ СЧАСТЬЕ ОЗАРЯЛО НОЧЬ;ahli-25:5|SI NO ARDO COMO LA VELA PARA QUÉ NACÍ|不燃如烛何用|К ЧЕМУ Я ЕСЛИ НЕ СГОРЮ СВЕЧОЙ
+ahli-25:6|QUIÉN SALUDARÁ A LA VELA DE MI PARTE|谁代我问候烛|КТО ПЕРЕДАСТ МОЙ ПРИВЕТ СВЕЧЕ;ahli-25:7|SOLO MI ALMA TIENE ALAS PARA IR A VERLA|唯魂有翼寻她|КРЫЛА ЕСТЬ ЛИШЬ У ДУШИ МОЕЙ
+ahli-25:8|QUE ME CONSUMA EL RAYO DE UN SUSPIRO|愿一叹焚我|ПУСТЬ ВСПЫШКА ВЗДОХА СОЖЖЁТ МЕНЯ;ahli-25:9|Y CÓMO HA DE INCLINARSE AQUEL CIPRÉS|高柏肯低头吗|СКЛОНИЛСЯ Б ЭТОТ КИПАРИС
+ahli-25:10|NO HIERA SU ROSTRO EL VIENTO DEL OTOÑO|愿秋风惜她面|ДА ПОЩАДИТ ЕЁ ОСЕННИЙ ВИХРЬ;ahli-25:11|EL RAYO DEL DOLOR PERDONA AL CIPRÉS|愁电饶过柏|ГРОЗА ПЕЧАЛИ ПОЩАДИТ КИПАРИС
+ahli-25:12|MI CORAZÓN ARDE EN SU PROPIO FUEGO|心焚于自火|Я СЕРДЦЕМ В ПЛАМЕНИ СВОЁМ ГОРЮ;ahli-25:13|LOS RUBÍES PRENDEN FUEGO BAJO MIS PIES|山巅足下宝石燃|ПОД НОГАМИ ВСПЫХНУТ РУБИНЫ
+ahli-25:14|BROTA EL FUEGO DE LA ARENA|沙里生火|ОГОНЬ ВСТАЁТ ИЗ ПЕСКА;ahli-25:15|LLEVO CONMIGO EL INFIERNO DE MI PECHO|心狱随身|Я НОШУ С СОБОЙ АД СЕРДЦА
+ahli-25:16|UN SOLO HIERRO NOS QUEMA A LAS DOS|一印灼我俩|ОДНО КЛЕЙМО СЖИГАЕТ НАС ДВОИХ;ahli-25:17|UNA NOCHE PRENDIÓ LA VELA DE MI DESEO|一夜愿烛亮|ОДНАЖДЫ НОЧЬЮ ВСПЫХНУЛА МЕЧТА
+ahli-25:18|DEBÍ DE VER A AQUELLA HADA EN SUEÑOS|梦里蜃景当流水|Я ПРИНЯЛ ЗА РУЧЕЙ МИРАЖ;ahli-25:19|UNA VISIÓN Y AL FIN TODO FUE VIENTO|幻景终成风|ВИДЕНЬЕ И В ИТОГЕ ТОЛЬКО ВЕТЕР
+ahli-25:20|QUÉ CUERDO CORRE TRAS UN FUEGO EN LA ARENA|谁夜逐沙上火|КТО НОЧЬЮ ГОНИТ ПЛАМЯ ПО ПЕСКАМ;ahli-25:21|SOY LA NIÑA QUE CREYÓ RUBÍ LA LLAMA|童认焰为红玉|ДИТЯ ЧТО ПРИНЯЛО ОГОНЬ ЗА ЯХОНТ
+ahli-25:22|DE TANTO LLORAR SE LE HIZO DE DÍA|泪尽愁夜成昼|СЛЕЗАМИ ВЫПЛАКАЛ ИЗ НОЧИ ДЕНЬ;ahli-26:1|QUÉ ESTRELLA ASOMA EN NOCHE DE AUSENCIA|别夜升何星|КАКАЯ ВЫЙДЕТ В НОЧЬ РАЗЛУКИ ЗВЕЗДА
+ahli-26:2|CON CADA ALIENTO ARDE EL AMANTE HERIDO|伤者息息燃|СО ВЗДОХОМ КАЖДЫМ РАНЕНЫЙ ГОРИТ;ahli-26:3|LARGA ES LA NOCHE DE AUSENCIA|别夜何其长|ДОЛГА В РАЗЛУКЕ НОЧЬ
+ahli-26:4|LA POLILLA SIN SU VELA|无烛的蛾|МОТЫЛЁК БЕЗ СВОЕЙ СВЕЧИ;ahli-26:5|LE TURBÓ LA PENA EL CORAZÓN CALLADO|哀愁摇静心|СКОРБЬ ПОТРЯСЛА ЕГО ТИХОЕ СЕРДЦЕ
+ahli-26:6|MI SUSPIRO HIZO CENIZA EL MUNDO ENTERO|今宵一叹世成灰|МОЙ ВЗДОХ СЖЁГ ЦЕЛЫЙ МИР ДОТЛА;ahli-26:7|POR QUÉ A ESOS MISMOS OJOS ROBAS LUZ|何夺双眸光|ЗАЧЕМ У ЭТИХ ГЛАЗ ПОХИТИТЬ СВЕТ
+ahli-26:8|NOCHE QUÉ PENA TE NUBLA LA CARA|夜为谁蒙愁|НОЧЬ ЧЬЯ ПЕЧАЛЬ ТУМАНИТ ЛИК ТВОЙ;ahli-26:9|QUÉ NEGRO CORAZÓN DE BEBER TANTA SANGRE|饮人血心何黑|ЧЕРНО ОТ КРОВИ СЕРДЦЕ У ТЕБЯ
+ahli-26:10|ERES YALDA LA NOCHE MÁS LARGA|你是冬至长夜|ТЫ ЯЛДА ДЛИННЕЙШАЯ ИЗ НОЧЕЙ;ahli-26:11|LE SANGRÓ EL CORAZÓN LA NOCHE ENTERA|长夜心滴血|ВСЮ НОЧЬ КРОВОТОЧИЛО СЕРДЦЕ
+ahli-27:1|POR DONDE EL GUSTO LO LLEVA|随欢愉所往|КУДА ВЛЕЧЁТ ЕГО УСЛАДА;ahli-27:2|UN GRITO UNA PENA QUE LO DERRITE|一哭一痛便融|ОДИН ЛИШЬ КРИК ОДНА ЛИШЬ МУКА
+ahli-27:3|EL MUNDO CERRÓ LOS LABIOS|天地抿唇|МИР СОМКНУЛ УСТА;ahli-27:4|MOISÉS EN EL SINAÍ DE SU PECHO|摩西登心山|МОИСЕЙ НА СИНАЕ СЕРДЦА
+ahli-27:5|POR EL SOLLOZO SIN FIN DE LOS QUE LLORAN|凭泣者声声咽|РЫДАНИЯМИ ВСЕХ КТО ПЛАЧЕТ;ahli-27:6|POR EL LLANTO DEL NIÑO QUE CALLA SU PENA|凭童心暗痛泪|СЛЕЗОЙ РЕБЁНКА О ТАЙНОЙ БОЛИ
+ahli-27:7|POR EL LLANTO DEL FORASTERO AL CAER LA TARDE|凭客子黄昏泪|ВЕЧЕРНИМ ПЛАЧЕМ ЧУЖЕСТРАНЦА;ahli-27:8|POR QUIEN ESTÁ SOLO EN EL FONDO DE UN POZO|凭深井独身人|ТЕМ КТО ОДИН НА ДНЕ КОЛОДЦА
+ahli-27:9|POR LAS NOCHES EN VELA DEL CORAZÓN ROTO|凭碎心不眠夜|БЕССОННИЦЕЙ РАЗБИТЫХ СЕРДЕЦ;ahli-27:10|POR SU FUEGO MÁS VIVO AÚN QUE EL MÍO|凭胜我烈烛火|ОГНЁМ СВЕЧИ ЧТО МОЕГО СИЛЬНЕЙ
+ahli-27:11|QUE LA LUZ DE MI VELA ME GUÍE A CASA|赐我烛光引归|СВЕТОМ СВЕЧИ УКАЖИ МНЕ ПУТЬ ДОМОЙ;ahli-28:1|QUIÉN CONOCE EL DESEO OCULTO|谁知暗愿|КТО ЗНАЕТ ТАЙНОЕ ЖЕЛАНЬЕ
+ahli-28:2|UN SÚBITO RELÁMPAGO|电光忽闪|ВНЕЗАПНАЯ ВСПЫШКА МОЛНИИ;ahli-28:3|LLOVIÓ PIEDAD SOBRE LOS LABIOS SEDIENTOS|慈雨落渴唇|НА ЖАЖДУЩИЕ ГУБЫ ДОЖДЬ МИЛОСТИ
+ahli-28:4|VUELVE A BRILLAR LA LÁMPARA DE TUS OJOS|你眼灯又亮|ТВОИ ГЛАЗА ОПЯТЬ СИЯЮТ;ahli-28:5|DE ESTA MISMA NOCHE NACERÁ TU ALBA|此夜将生曙光|ИЗ ЭТОЙ НОЧИ ВСТАНЕТ ТВОЙ РАССВЕТ
+ahli-28:6|MIENTRAS VELABAS VELAMOS POR TI|我们守你彻夜|МЫ БДЕЛИ НАД ТОБОЙ ВСЮ НОЧЬ;ahli-28:7|NOS DARÍA RUBOR UN OJO ABIERTO|清醒眼使我羞|НАС УСТЫДИТ НЕДРЕМЛЮЩЕЕ ОКО
+ahli-28:8|QUÉ HA DE VER UN OJO EBRIO DE SUEÑO|睡眼何所见|ЧТО ВИДИТ ГЛАЗ ОПЬЯНЁННЫЙ СНОМ;ahli-28:9|LA BUENA ESTRELLA DE LA DICHA|幸福的吉星|ЗАВЕТНАЯ ЗВЕЗДА УДАЧИ
+ahli-28:10|HAY OTRA VIDA ENTERA EN CADA NOCHE|夜藏第二生|ВНУТРИ НОЧИ ВТОРАЯ ЖИЗНЬ;ahli-28:11|HASTA QUE HUMEE EL CANDIL|直到灯冒烟|ПОКА НЕ ЗАДЫМИТ СВЕТИЛЬНИК
+ahli-28:12|LOS EBRIOS DE SUEÑO|沉醉梦中人|ТЕ КТО СНОМ ПЬЯНЫ;ahli-28:13|BASTANTE HA PENADO YA LA POBRE POLILLA|蛾心愁融已久|ДОВОЛЬНО ТАЯТЬ СЕРДЦУ МОТЫЛЬКА
+ahli-28:14|DÉJAME DEVOLVERLA A SU LADO|让我送他归她|ПОЗВОЛЬ ВЕРНУТЬ ЕГО К ЛЮБИМОЙ;ahli-29:1|A SOLAS CUÁNTO DURA LA PACIENCIA|独忍到几时|НАДОЛГО ЛЬ ХВАТИТ СИЛ В РАЗЛУКЕ
+ahli-29:2|A SOLAS SE LE INCENDIÓ EL CORAZÓN|独处心生火|В ОДИНОЧЕСТВЕ ВСПЫХНУЛО СЕРДЦЕ;ahli-29:3|EL VIENTO LE COSIÓ LOS OJOS A LA AMADA|风缝双眼隔情郎|ВЕТЕР ЗАШИЛ ЕЙ ВЕКИ
+ahli-29:4|APENAS LE QUEDABA UN HILO DE VIDA|命仅余一丝|ЕДВА ОСТАЛАСЬ ЖИЗНИ НИТЬ;ahli-29:5|TRAS EL VELO NADIE OÍA SU LLANTO|帘后泣无闻|ЗА ПОЛОГОМ НИКТО НЕ СЛЫШАЛ СЛЁЗ
+ahli-29:6|SE FUNDÍA EN EL FAROL AQUEL ROSTRO DE HADA|仙颜消融|РАСТАЯЛ ЭТОТ ДИВНЫЙ ЛИК;ahli-29:7|GOTA A GOTA SE ENLAZARON LAS LÁGRIMAS|泪珠牵手成行|СЛЕЗИНКИ ЗА РУКИ СПЛЕЛИСЬ
+ahli-29:8|SE RETORCÍA SIN HALLAR REPOSO|辗转不安|МЕТАЛАСЬ НЕ БЫЛО ПОКОЯ;ahli-29:9|ESTA ALCOBA SE HA VUELTO MI PRISIÓN|深闺已成牢|МОЙ ТАЙНЫЙ ПОКОЙ СТАЛ ТЕМНИЦЕЙ
+ahli-29:10|UN ALIENTO MÁS Y MORIRÉ|再一息便死|ЕЩЁ ВЗДОХ И Я УМРУ;ahli-29:11|SÁCAME DE ESTE POZO DE FUEGO|救我出火坑|ПОДНИМИ ИЗ ОГНЕННОЙ ЯМЫ
+ahli-29:12|LOS PIES EN HIERROS EL CORAZÓN EN PENA|铁锁困我到几时|ДОКОЛЕ МНЕ ЗДЕСЬ БЫТЬ В ОКОВАХ;ahli-30:1|CUÁNTO AGUANTA UN CORAZÓN EL FUEGO DE AMOR|心堪情火几时|КАК ДОЛГО СЕРДЦЕ ВЫНЕСЕТ ОГОНЬ
+ahli-30:2|LE PRENDIÓ LA FIEBRE EN LA PIEL Y LAS VENAS|热病燃遍百脉|В КАЖДОЙ ЖИЛКЕ ВСПЫХНУЛ ЖАР;ahli-30:3|SE DERRETÍA DE FIEBRE COMO CERA|病身流如蜡|В ГОРЯЧКЕ ТЕЛО ПОТЕКЛО КАК ВОСК
+ahli-30:4|EL FUEGO DEL PECHO FUNDIÓ LA PLATA EN RÍOS|心火化银溪|СЕРЕБРО РУЧЬЯМИ ПОТЕКЛО;ahli-30:5|COMO LA LUNA TRAS EL PLENILUNIO MENGUABA|望后月渐瘦|КАК ПОЛНАЯ ЛУНА ПОШЛА НА УБЫЛЬ
+ahli-30:6|QUÉ QUEDABA DE AQUELLA LUNA|月还剩几分|ЧТО ОТ ЛУНЫ ОСТАЛОСЬ;ahli-30:7|HABLÓ DESDE EL CORAZÓN DE LA HOGUERA|她从火心言|ИЗ СЕРДЦА ПЛАМЕНИ СКАЗАЛА
+ahli-30:8|ME ARRANCASTE DE MI AMOR Y A MI AMOR DE MÍ|你拆散我和他|ТЫ ОТНЯЛ У МЕНЯ МОЮ ЛЮБОВЬ;ahli-30:9|VEO MENGUAR MI LARGA VIDA PALMO A PALMO|此生寸寸融|Я ТАЮ УБЫВАЯ ПОНЕМНОГУ
+ahli-30:10|TU LÁMPARA QUERIDA EL SOL|你爱日如灯|ЛЮБИМАЯ ЛАМПА ТВОЯ СОЛНЦЕ;ahli-30:11|EL HIERRO DEL DESENGAÑO|破灭的烙印|КЛЕЙМО РАЗБИТЫХ НАДЕЖД
+ahli-30:12|NO ENCIENDES CANDIL QUE NO CONSUMAS|点灯必耗灯|ВСЯКУЮ ЛАМПУ СЖИГАЕШЬ ДОТЛА;ahli-30:13|A QUIÉN DEJAS CON VIDA AL ALBA|谁伴你能活到晨|КТО ПОСЛЕ НОЧИ ДОЖИВЁТ ДО ЗОРЬКИ
+ahli-30:14|EN UN ABRIR Y CERRAR DE OJOS YA NO EXISTE|眨眼他便远去|НЕ УСПЕЕШЬ И МОРГНУТЬ ОН СГИНУЛ;ahli-30:15|POR QUÉ CRIARME CON MIEL PARA DARME MUERTE|何用蜜养刀下身|ЗАЧЕМ МЕНЯ РАСТИЛИ НА МЕДУ
+ahli-30:16|NO HAY COMPÁS QUE MIDA TUS CÍRCULOS|你绕圈无规|КРУГИ ТВОИ НЕ ВЕДАЮТ ЦИРКУЛЯ;ahli-30:17|AQUÍ HAN MUERTO LOS DE CORAZÓN TIERNO|柔心尽死此园|В САДУ ПОГИБЛИ НЕЖНЫЕ СЕРДЦА
+ahli-30:18|SI MUERO QUIÉN OIRÁ MI GRITO|我死谁闻哭|КТО МОЙ ПРЕДСМЕРТНЫЙ КРИК УСЛЫШИТ;ahli-30:19|AL VIENTO DISTE A QUIEN ME DIO CALOR|暖友被你付风|ТЫ ВЕТРУ ОТДАЛ МИЛОГО МНЕ ДРУГА
+ahli-30:20|DIOS TE PONGA ALGÚN DÍA EN MI LUGAR|且坐我座一日|ПОБУДЬ ХОТЬ ДЕНЬ НА МЕСТЕ МОЁМ;ahli-31:1|DONDEQUIERA QUE PASE EL CIERVO ALMIZCLERO|麝鹿所至|КУДА НИ СТУПИТ КАБАРГА
+ahli-31:2|YA LA VELA NO PUDO CON SU FUEGO|烛痛仆难安|СЛУЖАНКАМ НЕТ ПОКОЯ ОТ ОГНЯ;ahli-31:3|ÁMBAR AL FIN OLIÓ SU SECRETO|琥珀嗅出秘密|НАКОНЕЦ АМБРА УЧУЯЛА ТАЙНУ
+ahli-31:4|COMPAÑERA DE QUIENES VIVEN SOLOS|独坐者之友|ДРУГ ОДИНОКИХ;ahli-31:5|POR QUÉ TE FUNDES EN LLANTO DÍA TRAS DÍA|何苦日日泪融|ЗАЧЕМ ИЗО ДНЯ В ДЕНЬ ТАЯТЬ В СЛЕЗАХ
+ahli-31:6|QUIÉN HA LLORADO CON EL CORAZÓN FRÍO|心若冷谁还哭|КТО ПЛАКАЛ С ОСТЫВШИМ СЕРДЦЕМ;ahli-31:7|POR QUÉ ARDES DENTRO Y VELAS TODA LA NOCHE|何事心焚不眠|ЗАЧЕМ ГОРЕТЬ И НОЧЬ НЕ СПАТЬ
+ahli-31:8|QUÉ SUEÑO CUECES EN FUEGO Y LLANTO|泪火酿何梦|ЧТО ВАРИШЬ В ПЛАМЕНИ И СЛЕЗАХ;ahli-31:9|DE SABER TU MAL CURARÍAMOS TU ALMA|知你病便能医|УЗНАВ НЕДУГ МЫ Б ИСЦЕЛИЛИ ДУШУ
+ahli-32:1|A QUIEN NO HA DE REPETIRLO|守口如瓶者|КТО ДВАЖДЫ НЕ РАССКАЖЕТ;ahli-32:2|HABLÓ DESDE EL CORAZÓN DE LA HOGUERA|她自焰心开口|ИЗ САМОЙ ГЛУБИНЫ ОГНЯ СКАЗАЛА
+ahli-32:3|AMOR PRENDIÓ UNA LUMBRE EN MI PECHO|爱点胸中火|ЛЮБОВЬ ЗАЖГЛА ОГОНЬ В ГРУДИ МОЕЙ;ahli-32:4|FIEL DE CORAZÓN LOCA DE AMOR COMO YO|他和我一样痴|ОН ТАК ЖЕ БЕЗУМЕН ОТ ЛЮБВИ
+ahli-32:5|LAS CHISPAS DE SU VOZ PRENDIERON EN MI PECHO|他言如星火燎心|ИЗ СЛОВ ЕГО ЛЕТЕЛИ ИСКРЫ;ahli-32:6|QUÉ DULCE CONVERSACIÓN QUÉ SAL LA SUYA|他谈吐何甜|КАК СЛАДОК БЫЛ ЕГО ЖИВОЙ РАССКАЗ
+ahli-32:7|MI ÚNICO GOZO SE LO LLEVÓ EL VIENTO|世间独欢随风去|МОЮ ОТРАДУ ВЕТЕР УНЁС;ahli-32:8|QUIÉN ME DARÁ RAZÓN DE MI ERRANTE AMIGA|谁知游子信|КТО СКАЖЕТ О МОЁМ СКИТАЛЬЦЕ
+ahli-32:9|ANTES DE CAER VOLVERÉ A VER SU ROSTRO|沉没前能再见否|УВИЖУ ЛЬ ДО ЗАКАТА ЛИК ЕГО;ahli-33:1|ARDIERON SUS BUENOS CONSEJOS|良言付之一炬|СОВЕТ СГОРЕЛ В ОГНЕ
+ahli-33:2|HASTA CUÁNDO ARDER POR UNA MOTA DE POLVO|何苦久为尘燃|ДОЛГО ЛИ ГОРЕТЬ РАДИ ПЫЛИНКИ;ahli-33:3|SE RETUERCE EN LAS GARRAS DEL VIENTO|风掌中挣扎|ОН БЬЁТСЯ В ЛАПАХ ВЕТРА
+ahli-33:4|DARÁS COMO LA ROSA TU BELLEZA AL VIENTO|何将花容付风|ЗАЧЕМ КАК РОЗА ДАРИШЬ ВЕТРУ КРАСОТУ;ahli-33:5|NO VIERTAS MÁS PLATA POR LOS OJOS|莫再眼中泻银|НЕ ЛЕЙ ИЗ ГЛАЗ СВОИХ СЕРЕБРО
+ahli-33:6|UNA CHISPA MUERTA DE TU FUEGO|你火中一粒死灰|ОДНА ИЗ ИСКР ТВОИХ ПОГАСЛА;ahli-33:7|UN POCO DE GRASA EN LOS COSTADOS|肋旁少许脂|ЧУТОК ЖИРКА НА РЁБРАХ
+ahli-33:8|ESCUCHA A TUS MAYORES MIENTRAS PUEDAS|趁早听长者|СЛУШАЙ СТАРШИХ ПОКА НЕ ПОЗДНО;ahli-34:1|LA LÁMPARA DEL DESEO DE QUIEN AMA|情人相思灯|СВЕТИЛЬНИК ТОСКИ ВЛЮБЛЁННОГО
+ahli-34:2|CADA PALABRA QUE CAE|每句落下的话|КАЖДОЕ УПАВШЕЕ СЛОВО;ahli-34:3|CON RAZÓN TE CAE HIELO DE LOS LABIOS|难怪口吐冰|НЕ ЗРЯ С ТВОИХ УСТ ПАДАЕТ ЛЁД
+ahli-34:4|ME VA A MATAR EL FRÍO DE TU ALIENTO|你气冷得杀我|ОТ ХОЛОДА ДЫХАНЬЯ Я УМРУ;ahli-34:5|QUÉ POCO CALOR EN TANTA BLANCURA|如此白岂有暖|КАК МАЛО В ЭТОЙ БЕЛИЗНЕ ТЕПЛА
+ahli-34:6|ME ATA LOS PIES EL FUEGO DE MI PECHO|双足缚于心火|МНЕ НОГИ СКОВАЛ ОГОНЬ СЕРДЦА;ahli-34:7|PASE LO QUE PASE HE DE ARDER|无论如何须燃|БУДЬ ЧТО БУДЕТ МНЕ ГОРЕТЬ
+ahli-34:8|SI UN FUEGO ME QUEMA AHÓRRAME EL OTRO|救不得莫添火|СПАСИ ХОТЬ ОТ ВТОРОГО ОГНЯ;ahli-34:9|ÉCHALE AGUA Y VERÁS CÓMO SE AVIVA|泼水火更盛|ВОДЫ ПЛЕСНИ И ЖАР СИЛЬНЕЙ
+ahli-34:10|ARDO DE LA CABEZA A LOS PIES|我从头燃到脚|Я ВСЯ ГОРЮ ОТ ГОЛОВЫ ДО НОГ;ahli-34:11|TAL VEZ LE TOQUE A ÁMBAR DESATAR ESTE NUDO|琥珀或能解结|БЫТЬ МОЖЕТ АМБРА РАЗВЯЖЕТ УЗЕЛ
+ahli-35:1|UN CANDIL AL CAER LA NOCHE DEL DUELO|愁暮一盏灯|СВЕТИЛЬНИК В СУМЕРКАХ ПЕЧАЛИ;ahli-35:2|SIN TASA ARDÍA Y LLORABA LA VELA|烛泣而燃|СВЕЧА ГОРЕЛА И ПЛАКАЛА
+ahli-35:3|TU ROSTRO ALUMBRA EL NEGRO DE MIS OJOS|君颜照我眼底暗|ТВОЙ ЛИК СВЕТИТ ВО МРАКЕ ГЛАЗ МОИХ;ahli-35:4|A CADA ALIENTO ME DAS CALOR|你息息暖我|ТЫ ГРЕЕШЬ КАЖДЫМ ВЗДОХОМ
+ahli-35:5|QUEMADME Y SOLO SE ALZARÁ PERFUME DE AMOR|焚我唯生爱香|СОЖГИ МЕНЯ И ЗАПАХНЕТ ЛЮБОВЬЮ;ahli-35:6|POR TI TENGO EL ALMA EN ASCUAS|为你魂已赴火|ЗА ТЕБЯ ДУША МОЯ В ОГНЕ
+ahli-35:7|DEJA QUE ARDA YO Y TE FLOREZCA EL ROSTRO|我燃愿你笑如花|ПУСТЬ Я СГОРЮ А ТЫ ЦВЕТИ КАК РОЗА;ahli-35:8|CONOZCO EL OLOR DE LOS HECHIZOS|我识符咒香|МНЕ ЗНАКОМ ЗАПАХ КОЛДОВСТВА
+ahli-35:9|EL ENCANTO ES MI PAN DE CADA DÍA|妖术是我家传|КОЛДОВСТВО МОЁ НАСЛЕДСТВО;ahli-35:10|ME CIÑO AMULETOS|我以咒裹身|Я ЧАРАМИ СЕБЯ ОКУТАЮ
+ahli-35:11|AL OLOR ACUDE A MÍ UN HADA|仙闻香来细说|НА ЗАПАХ ПРИЛЕТАЕТ ФЕЯ;ahli-35:12|ECHARÉ INCIENSO EN LAS BRASAS|我将香覆炭|Я ЛАДАН ПОЛОЖУ НА УГЛИ
+ahli-35:13|TE CONTARÉ SUS PENAS UNA A UNA|细数他的苦|ПОВЕДАЙ ВСЕ ЕГО ПЕЧАЛИ;ahli-36:1|DICHOSO EL PECHO HERIDO|愿伤心人有福|БЛАЖЕННО РАНЕНОЕ СЕРДЦЕ
+ahli-36:2|ÁMBAR ECHÓ INCIENSO EN LAS BRASAS|琥珀见烛愁焚香|АМБРА ПОЛОЖИЛА ЛАДАН НА УГЛИ;ahli-36:3|LA VEO TEMBLAR DE ANGUSTIA|见他愁中颤|Я ВИЖУ КАК ДРОЖИТ ОН ОТ ТОСКИ
+ahli-36:4|Y UN HILO LA SEPARA DE LA MUERTE|离死一线间|НА ВОЛОСОК ОТ СМЕРТИ ОН;ahli-36:5|HUYE COMO PRESA EN UN DESIERTO|如猎物走荒野|БРЕДЁТ КАК ЗАГНАННАЯ ДИЧЬ
+ahli-36:6|NO HAY CONJURO QUE LA VUELVA A CASA|痴远咒难归|НИКАКИМ ЗАКЛЯТИЕМ НЕ ВЕРНУТЬ;ahli-36:7|LA LÁMPARA DE SU SUERTE|他的命灯|ЛАМПА ЕГО УДАЧИ
+ahli-36:8|EN TIERRA OSCURA AL CONFÍN DE LA NOCHE EN SHAM|沙姆夜尽处|ВО МРАКЕ НА КРАЮ СИРИЙСКОЙ НОЧИ;ahli-36:9|POR TI SOLA PADECE|他只为你苦|ЛИШЬ РАДИ ТЕБЯ ОН СТРАДАЕТ
+ahli-36:10|DOS CUERPOS HECHOS DE UNA SOLA ALMA|一魂化双身|ИЗ ОДНОЙ ДУШИ ДВА ТЕЛА;ahli-36:11|TIÉNDANSE CIEN DESIERTOS ENTRE EL ESPEJO Y EL SOL|任沙海隔镜与日|ПУСТЬ МЕЖДУ НИМИ СТО ПУСТЫНЬ
+ahli-36:12|LA AUSENCIA TE ABRASÓ EL ALMA|离别灼你魂|РАЗЛУКА ДУШУ ОПАЛИЛА;ahli-36:13|POR LEJANA QUE PAREZCA LA HORA ESTÁ CERCA|看似遥而时近|КАК НИ ДАЛЁК А БЛИЗОК ЧАС
+ahli-37:1|AMOR Y PENA HUMILLAN AL MÁS ALTO|爱痛折高枝|КАК НИЗКО БОЛЬ РОНЯЕТ ГОРДЫХ;ahli-37:2|RESPIRO EL PERFUME DEL AMOR|我吸爱之香|ВДЫХАЮ АРОМАТ ЛЮБВИ
+ahli-37:3|ERES EL NEGRO VIVO DE MIS OJOS|你是我亮黑瞳|ТЫ СВЕТЛЫЙ МРАК МОИХ ЗРАЧКОВ;ahli-37:4|TRAES OLOR DE AMIGO ANTIGUO|你带故人香|ТЫ ПАХНЕШЬ ДАВНИМ ДРУГОМ
+ahli-37:5|AMIGO LLENAS CADA MOTA DE MI SER|你满我身心|ТЫ В КАЖДОЙ КЛЕТОЧКЕ МОЕЙ;ahli-37:6|COMO EL ALBA AGUARDO TU SOL|如曙待君日|КАК ЗОРЬКА ЖДУ Я СОЛНЦА ТВОЕГО
+ahli-37:7|TE DEBO HASTA EL BARRO DE QUE ESTOY HECHA|此身泥亦蒙赐|Я И СВОЕЙ ЗЕМЛЁЙ ТЕБЕ ОБЯЗАН;ahli-37:8|DEVUÉLVEME A MI ERRANTE|带我游子归|ВЕРНИ МНЕ МОЕГО СКИТАЛЬЦА
+ahli-37:9|BÚSCAME UN RASTRO DE LA POLILLA|为我觅蛾踪|СЫЩИ МНЕ СЛЕД МОТЫЛЬКА;ahli-37:10|ESCRÍBELE UN RENGLÓN CON LETRA DE ÁMBAR|以琥珀代问安|НАПИШИ ЕМУ ПОЧЕРКОМ АМБРЫ
+ahli-37:11|LO MANDARÉ CORRER COMO MIS LÁGRIMAS|遣他如泪奔|ПУЩУ ЕГО БЕЖАТЬ КАК СЛЁЗЫ;ahli-37:12|QUE NI EL VIENTO ALCANCE SU POLVO|要风追不上的人|ПУСТЬ ВЕТЕР НЕ ДОГОНИТ И ПЫЛИ
+ahli-37:13|IRÁ COMO EL AGUA VOLVERÁ COMO EL FUEGO|去如水返如火|ПОТЕЧЁТ ВОДОЙ ВЕРНЁТСЯ ПЛАМЕНЕМ;ahli-37:14|QUIÉN SINO TU PROPIA LUZ|除了你自己的光|КТО ЕСЛИ НЕ ТВОЙ СОБСТВЕННЫЙ СВЕТ
+ahli-38:1|SABÍA DE MEMORIA EL SECRETO NUNCA ESCRITO|谁知未书的秘密|ОН ЗНАЛ НА ПАМЯТЬ ТАЙНУ БЕЗ ПИСЬМА;ahli-38:2|TAL CLARIDAD LLEVABA QUE LA LLAMARON LUZ|内明故名为光|СИЯЛ ДУШОЙ И ЗВАЛИ ЕГО СВЕТ
+ahli-38:3|DEJABA ATRÁS EL GALOPE DEL VIENTO|疾如电越长风|МОЛНИЕЙ ОБОГНАЛ ОН ВЕТЕР;ahli-38:4|CLARA SU VISTA COMO EL ROMPER DEL DÍA|目清如破晓|БЫЛ ВЗОР ЕГО КАК УТРО ЯСЕН
+ahli-38:5|LA VELA LA LLAMÓ CON DULZURA|烛亲唤光近前|СВЕЧА ПО ДРУЖБЕ ПОДОЗВАЛА СВЕТ;ahli-38:6|DE AMIGA A AMIGA CARGA CON MI PENA|以友之名担我愁|КАК ДРУГ ВОЗЬМИ МОЮ ПЕЧАЛЬ
+ahli-38:7|DILE QUÉ FIEL HAS SIDO A TU ABANDONO|你偏忠于薄情|КАК ВЕРЕН БЫЛ ТЫ НЕВЕРНОСТИ;ahli-38:8|PREGUNTASTE UNA VEZ SI VIVO O MUERO|可问过我生死|СПРОСИЛ ХОТЬ РАЗ ЖИВА ЛИ Я
+ahli-38:9|LA PALMA ESBELTA QUE FUI SE HA QUEBRADO|我这高棕已折|Я ПАЛЬМОЙ СЛОМЛЕННОЙ СТОЮ;ahli-38:10|EL HUMO TIZNA EL TULIPÁN DE MI CARA|烟染花容|ДЫМ ЧЕРНИТ ТЮЛЬПАН ЛИЦА
+ahli-38:11|EL AGUA DE ROSAS DE MI LLANTO MOJA MI FALDA|泪如花露湿裙|ПОДОЛ ПРОПИТАН РОЗОВОЙ СЛЕЗОЙ;ahli-38:12|DE ESPERAR TENGO YA EL ALMA EN LOS LABIOS|等到魂临唇|ДУША НА ГУБАХ ОТ ОЖИДАНЬЯ
+ahli-38:13|A LA VOZ DE LA VELA SALTÓ LA LUZ COMO UN RAYO|烛令光飞如电|СВЕТ С МЕСТА МОЛНИЕЙ ВЗМЕТНУЛСЯ;ahli-38:14|QUE SIGA BRILLANDO EL SOL DE TU ROSTRO|愿君颜如日长明|ДА СВЕТИТ СОЛНЦЕ ТВОЕГО ЛИЦА
+ahli-38:15|POR MIS OJOS CON QUÉ GOZO VOY|凭双眼我乐往|КЛЯНУСЬ ГЛАЗАМИ С РАДОСТЬЮ ИДУ;ahli-38:16|MÁNDAME FLUIR COMO EL VINO A LA COPA|命我如酒流|ВЕЛИ МНЕ ЛИТЬСЯ КАК ВИНО
+ahli-38:17|QUE TU FRENTE ME DESPEJE EL CAMINO|愿君眉照路|ПУСТЬ ЛОБ ТВОЙ ОЗАРИТ ДОРОГУ;ahli-38:18|CON TU PROPIA LUZ MUÉSTRAME EL CAMINO|以你的光引路|СВОИМ СИЯНЬЕМ УКАЖИ МНЕ ПУТЬ
+ahli-39:1|SE ESCAPAN SIN QUE NADIE LOS LLAME|不召自出|СКОЛЬЗЯТ НАРУЖУ БЕЗ ЗОВА;ahli-39:2|A SU ANTOJO DEL CAPULLO BROTÓ LA ROSA|她意动花自开|ЛИШЬ ВОЛЕЙ РОЗУ ИЗ БУТОНА ВЫЗВАЛА
+ahli-39:3|CON SU PROPIA LUZ ALUMBRÓ EL MUNDO|烛揭面纱照世|СВЕЧА СОРВАЛА СВОЙ ПОКРОВ;ahli-39:4|COMO EL RAYO PARTIÓ LA LUZ|光如电闪|СВЕТ МОЛНИЕЙ СВЕРКНУЛ
+ahli-39:5|CRUZÓ LA SOMBRA CON EL PECHO EN PAZ|背暖烛光度夜|С ТЕПЛОМ СВЕЧИ ПРОШЁЛ СКВОЗЬ ТЬМУ;ahli-39:6|ENCENDÍA OJOS DE FIERAS Y DEMONIOS|过窗点亮魔兽眼|ЗАЖЁГ ГЛАЗА И ЗВЕРЮ И БЕСУ
+ahli-39:7|EN EL BUSCAR ESTÁ EL HALLAZGO|寻即是得|КТО ИЩЕТ ТОТ НАХОДИТ;ahli-40:1|LA LUZ HALLÓ A LA POLILLA EBRIA DE AMOR|光寻到醉蛾|И СВЕТ НАШЁЛ ХМЕЛЬНОГО МОТЫЛЬКА
+ahli-40:2|CERRADO EL LIBRO YACÍA UNA SOLA HOJA|落翅合书余一叶|КРЫЛО К КРЫЛУ КАК СОМКНУТАЯ КНИГА;ahli-40:3|LE LLORABA LA CARNE COMO LOS OJOS|身与眼同泣|ВСЁ ТЕЛО ПЛАКАЛО КАК ОЧИ
+ahli-40:4|LA SENTÓ SOBRE SUS OJOS CLAROS|温言请坐明眸上|УСАДИЛ НА СВЕТЛЫЕ ГЛАЗА;ahli-40:5|SE LE DESHILÓ EL ALMA COMO LA MECHA|魂丝如烛芯散|РАСКРУТИЛАСЬ НИТЬ ЕГО ДУШИ
+ahli-40:6|HÁBLAME DE LA VELA DE CÓMO LUCE|告我烛明否|СКАЖИ МНЕ КАК СИЯЕТ СВЕЧА;ahli-40:7|QUIÉN COMPARTE SU ALIENTO|谁与她同呼吸|С КЕМ ДЕЛИТ СВОЙ ВЗДОХ
+ahli-40:8|PRIMERO EL SABOR DE LA DICHA LUEGO EL VENENO|先尝欢后饮愁毒|ЗА ВКУСОМ СЧАСТЬЯ ЯД ПЕЧАЛИ;ahli-40:9|UNA HERIDA SE LE VOLVIÓ CIEN HERIDAS|一伤化百伤|ИЗ РАНЫ СТАЛО СОТНЯ РАН
+ahli-40:10|LA MECHA DE MI ALMA|我魂之芯|ФИТИЛЬ ДУШИ МОЕЙ;ahli-40:11|VEN CURA ESTE CORAZÓN ENFERMO|来医我病心|ПРИДИ И ИСЦЕЛИ БОЛЬНОЕ СЕРДЦЕ
+ahli-40:12|GUÍAME HASTA LA KAABA DE MI PECHO|开门指我心天房|ОТКРОЙ МНЕ ПУТЬ К КААБЕ СЕРДЦА;ahli-41:1|ARRANCA UNA LLAMA AL PEDERNAL|为乞儿击石取火|ИЗ КАМНЯ ИСКРУ ВЫСЕЧЕТ ДЛЯ НИЩЕГО
+ahli-41:2|LA FORTUNA ALZÓ DEL POLVO AQUELLA MOTA|福眼垂怜扶微尘|СУДЬБА ПЫЛИНКУ ПОДНЯЛА ИЗ ПРАХА;ahli-41:3|NO QUEDÓ EN ELLA TRAZA DE VIDA|思她思到气息绝|ТОСКА СТЁРЛА ВСЕ СЛЕДЫ ЖИЗНИ
+ahli-41:4|VIO ALBOREAR LA DICHA EN AQUEL ROSTRO|福晓自烛面升|С ЛИЦА СВЕЧИ ЗАРЯ УДАЧИ ВСТАЛА;ahli-41:5|A LA LUZ DE LA VELA VOLVIÓ A LA VELA|借烛光飞回烛畔|ЗА СВЕТОМ СВЕЧИ ОН ЛЕТЕЛ К СВЕЧЕ
+ahli-41:6|AÚN GUARDABA SU ASIENTO EL CALOR|旧座尚温|ЕЩЁ НЕ ОСТЫЛО ЕГО МЕСТО;ahli-41:7|CON SU PERFUME LA LLAMÓ A SU LADO|甜烛焚香唤他来|СВЕЧА ЗВАЛА ЕГО ДЫМКОМ ЛАДАНА
+ahli-41:8|CORRIÓ AZOTANDO EL CAMINO|他踏路奔来|ОН МЧАЛСЯ ВЫБИВАЯ ПЫЛЬ;ahli-41:9|SU EMPEÑO LA TRAJO A LA PUERTA DE LA DICHA|意志送他到福门|ДОШЁЛ ОН ДО ПОРОГА СЧАСТЬЯ
+ahli-42:1|DIRÍAS QUE HA PRENDIDO FUEGO EL MUNDO|天地起火|МИР ЗАГОРЕЛСЯ;ahli-42:2|UNA SOLA MIRADA TROCARON LAS DOS|两人只一眼|ОНИ ВЗГЛЯНУЛИ ДРУГ НА ДРУГА
+ahli-42:3|EL AVE DE SU ALMA ALZABA EL VUELO|她的魂鸟振翼|ДУША ЕЁ ВСПОРХНУЛА ПТИЦЕЙ;ahli-42:4|LA AUSENCIA LE HABÍA SUBIDO EL ALMA A LOS LABIOS|别离逼魂到唇|РАЗЛУКА ДОВЕЛА ЕЁ ДО КРАЯ
+ahli-42:5|NI EL ENCUENTRO CURÓ TANTO VENENO|别毒深相见难医|И ВСТРЕЧА НЕ ИЗЛЕЧИТ ОТ РАЗЛУКИ;ahli-42:6|HASTA VOLVER A VERSE PUEDE DAR MUERTE|重逢也可致命|И ВСТРЕЧА МОЖЕТ УБИТЬ
+ahli-42:7|AL VERLA LE ARDIÓ MÁS EL CORAZÓN|见他心火更烈|УВИДЕВ МИЛОГО СИЛЬНЕЙ ЗАЖГЛАСЬ;ahli-42:8|LA POLILLA GIRÓ Y LE OFRENDÓ LA VIDA|蛾绕病烛献身|ОН КРУЖИЛ НАД НЕЙ ДАРУЯ ЖИЗНЬ
+ahli-42:9|MI FRENTE ES POLVO A TUS PIES LE DIJO|我头是君足下尘|МОЯ ГЛАВА ЕСТЬ ПРАХ У НОГ ТВОИХ;ahli-42:10|CUANDO TE VAYAS QUÉ ROSTRO VERÉ|你去后我看谁|ЧЕЙ ЛИК УВИЖУ БЕЗ ТЕБЯ
+ahli-42:11|SU PROPIO PECHO ANSIOSO LA LLEVÓ A LA LLAMA|热心引他入火|СЕРДЦЕ ПОВЕЛО ЕГО В ОГОНЬ;ahli-42:12|SALVE POLILLA QUE PRENDISTE FUEGO AL ALMA|赞蛾燃魂明灯|ХВАЛА ТЕБЕ ЗАЖЁГШИЙ ДУШУ МОТЫЛЁК
+ahli-42:13|SALVE OJO Y CANDIL DE CUANTOS ARDEN|赞焚者眼中灯|СЛАВА ТЕБЕ СВЕТОЧ ГОРЯЩИХ;ahli-42:14|DIO LA VIDA A SU AMOR|他为爱献命|ОН ЖИЗНЬ ЛЮБИМОЙ ОТДАЛ
+ahli-42:15|CORAZÓN COMO LA POLILLA DALO TODO|我心当如蛾献尽|СЕРДЦЕ ОТДАЙ СЕБЯ ЛЮБВИ;ahli-42:16|JUÉGATE LA VIDA POR LA AMADA|为所爱押上性命|ЗА МИЛУЮ ПОСТАВЬ НА КОН ВСЮ ЖИЗНЬ
+ahli-42:17|SE HACE UN NOMBRE NOMBRANDO AL AMOR|慎信轻誓情人|НЕ ВЕРЬ ВЛЮБЛЁННОМУ НА КЛЯТВЫ;ahli-42:18|VUELVA YO AL HILO DE MI CUENTO|且说烛多苦|ВЕРНУСЬ К ПЕЧАЛЯМ БЕДНОЙ СВЕЧИ
+ahli-43:1|COMPAÑEROS EN VIDA COMPAÑEROS EN MUERTE|生死相伴|ВМЕСТЕ ПРИ ЖИЗНИ ВМЕСТЕ В СМЕРТИ;ahli-43:2|TAL ES LA SENDA Y EL CREDO DE QUIEN AMA|情路情法如是|ТАКОВ ПУТЬ И ВЕРА ВЛЮБЛЁННЫХ
+ahli-43:3|DIO UN GRITO DE DOLOR EL PECHO DE LA VELA|烛心哀号|СЕРДЦЕ СВЕЧИ ВСКРИКНУЛО ОТ ГОРЯ;ahli-43:4|TEMBLÓ SU CUERPO SE ESTREMECIÓ SU ALMA|身魂俱颤|ЗАДРОЖАЛА ПЛОТЬ ДУША ДРОГНУЛА
+ahli-43:5|ARDÍA MI ALMA DE LLORAR MI PROPIA SUERTE|我自伤而魂燃|Я ПЛАКАЛ О СЕБЕ ДУШОЙ ГОРЯ;ahli-43:6|LA VIO MUERTA Y LA LAVÓ CON SUS LÁGRIMAS|她以泪洗他遗身|СЛЕЗАМИ МЁРТВОГО ОМЫЛА
+ahli-43:7|DE HUMO NEGRO SE CIÑÓ LA CABEZA|头上黑烟绕|ЧЁРНЫЙ ДЫМ ВОКРУГ ЧЕЛА;ahli-43:8|CON HUMO DE SU PECHO LE ALZÓ UN DOSEL|心烟作他灵帐|НАД НИМ ШАТЁР ИЗ ДЫМА СЕРДЦА
+ahli-43:9|LLEGÓ AL ÚLTIMO ALIENTO|她只剩一息|ОСТАЛОСЬ ЕЙ ОДНО ДЫХАНЬЕ;ahli-43:10|DEL FONDO LE SUBIÓ UN ÚLTIMO SUSPIRO|深处最后一叹|ПОСЛЕДНИЙ ВЗДОХ ПОДНЯЛСЯ ИЗ ГЛУБИН
+ahli-43:11|SE PUSO EL SOL DE SU ROSTRO|她脸上日落|ЗАШЛО СВЕТИЛО ЕЁ ЛИЦА;ahli-43:12|TRAS ELLA IBA EL HUMO DE SU PECHO|心烟随去|ДЫМ СЕРДЦА СТЛАЛСЯ ПО СЛЕДАМ
+ahli-43:13|ASÍ SE ANDA LA SENDA DE LOS PUROS|莫扰清白人|ИДИ ПУТЁМ ЧИСТЫХ ИЛИ ОТСТУПИ;ahli-43:14|EL AMOR ES EL VALLE DE QUIENES SUFREN|爱是受苦之谷|ЛЮБОВЬ ДОЛИНА СТРАЖДУЩИХ
+ahli-43:15|NO LLAMES EMBRIAGUEZ DE AMOR AL DESEO|莫唤欲为情醉|НЕ ПУТАЙ СТРАСТЬ С ВИНОМ ЛЮБВИ;ahli-43:16|SU AMOR DE TIERRA SE VUELVE VERDAD PURA|尘爱化真|ЛЮБОВЬ ЗЕМНАЯ СТАНЕТ ИСТИНОЙ
+ahli-43:17|QUE LA LUZ COLME EL ALMA DE LAS DOS|愿双魂满光|ДА БУДЕТ СВЕТ В ОБЕИХ ДУШАХ;ahli-44:1|LOADO SEA DIOS ACABÉ LO QUE EMPECÉ|赞主功成|ХВАЛА ТВОРЦУ ОКОНЧЕН ТРУД
+ahli-44:2|PRENDIÓ MI LÁMPARA EN LA LLAMA QUE GUÍA|引路火点我灯|ЗАЖЁГ СВЕТИЛЬНИК ОТ ПУТЕВОДНОГО ОГНЯ;ahli-44:3|COMO UN PISTACHO SE ME ABRE EL PECHO DE GOZO|心如果实喜裂|ОТ СЧАСТЬЯ СЕРДЦЕ ЛОПНУЛО ФИСТАШКОЙ
+ahli-44:4|HAS DE HORADAR ESTA PERLA|须穿此珠|ПРОНЗИ ЖЕМЧУЖИНУ НАСКВОЗЬ;ahli-44:5|SI MI PLUMA ERRÓ EL BLANCO DIOS ME PERDONE|笔箭若偏求主恕|ПРОСТИ МНЕ БОЖЕ ПРОМАХИ ПЕРА
+ahli-44:6|MI VERSO UNA GOTA DEL MAR DE NEZAMÍ|我诗是大海一滴|МОЙ СТИХ ЛИШЬ КАПЛЯ В МОРЕ НИЗАМИ;ahli-44:7|PERO MIRAD LO QUE AQUÍ HA HECHO EL AMOR|且看爱有何为|ГЛЯДИ ЧТО СДЕЛАЛА ЛЮБОВЬ
+ahli-44:8|MIL Y UNO EN EL NOMBRE DE DIOS|奉主名一千零一|ВО ИМЯ БОГА ТЫСЯЧА И ОДИН;ahli-44:9|GASTÉ MI PROPIO FUEGO MI PROPIO LLANTO|我尽自身火与泪|Я ТРАТИЛ ПЛАМЯ И СЛЁЗЫ СВОИ
+ahli-44:10|VAMOS AHLI BASTA YA DE ALARDES|阿赫利莫再夸|АХЛИ ДОВОЛЬНО ПОХВАЛЬБЫ;ahli-44:11|QUIEN TENGA CORAZÓN QUE EN ÉL LO GUARDE|有心人当铭心|КТО С СЕРДЦЕМ ТОТ ПУСТЬ СЕРДЦЕМ ПРИМЕТ
+i-go-barefoot|VOY DESCALZA|我赤足走|ИДУ БОСОЙ;all-six-feet|DE LOS SEIS PIES|六足皆赤|НА ВСЕХ ШЕСТИ
+the-gate-is-shut|LA VERJA CERRADA|门紧闭|КАЛИТКА ЗАПЕРТА;a-rusty-hinge|UN GOZNE OXIDADO|一枚锈铰链|РЖАВАЯ ПЕТЛЯ
+lets-out-a-note|DEJA ESCAPAR UNA NOTA|漏出一声|РОНЯЕТ ЗВУК;thin-as-a-pin|FINA COMO UN ALFILER|细如针|ТОНКИЙ КАК ИГЛА
+i-slip-inside-it|ME CUELO EN ELLA|我钻进声中|В НЕГО СКОЛЬЖУ;and-come-out|Y SALGO|再钻出来|И ВЫХОЖУ
+smelling-of-mint|OLIENDO A MENTA|满身薄荷香|ПРОПАХШИЙ МЯТОЙ;on-the-other-side|POR EL OTRO LADO|已在门那边|ПО ТУ СТОРОНУ
+a-drop-of-dew|UNA GOTA DE ROCÍO|一滴露|КАПЛЯ РОСЫ;bends-the-grass|DOBLA LA HIERBA|弯了草|ГНЁТ ТРАВИНКУ
+inside-the-drop|DENTRO DE LA GOTA|露珠里|ВНУТРИ РОСИНКИ;a-second-garden|OTRO JARDÍN|另一座花园|ДРУГОЙ САД
+grows-head-down|CRECE CABEZA ABAJO|倒着生长|РАСТЁТ ВНИЗ ГОЛОВОЙ;i-bend-to-drink|ME INCLINO A BEBER|我低头饮|СКЛОНЯЮСЬ ПИТЬ
+my-twin-rises|MI GEMELA SE ALZA|影子昂首|ДВОЙНИК ВСТАЁТ;we-meet-at-last|POR FIN NOS VEMOS|我们终于相逢|ВОТ И ВСТРЕТИЛИСЬ
+mouth-to-mouth|BOCA CON BOCA|唇贴着唇|ГУБЫ В ГУБЫ;then-i-am-alone|Y VUELVO A ESTAR SOLA|又剩我独自|И ВНОВЬ Я ОДИН
+on-the-third-rose|EN LA TERCERA ROSA|第三朵蔷薇上|НА ТРЕТЬЕЙ РОЗЕ;an-earwig-keeps|UNA TIJERETA REGENTA|耳夹虫开了间|УХОВЁРТКА ДЕРЖИТ
+a-little-inn|UNA POSADA DIMINUTA|小小客栈|МАЛЕНЬКИЙ ТРАКТИР;the-beds-are-red|LAS CAMAS SON ROJAS|床铺红红|ПОСТЕЛИ АЛЫ
+the-beds-are-deep|LAS CAMAS SON HONDAS|床铺深深|ПОСТЕЛИ ГЛУБОКИ;the-cost-is-one|EL PRECIO ES UN|住一夜只要|ЦЕНА ОДНА
+good-tale-of-fire|BUEN CUENTO DE FUEGO|动人的火故事|БЫЛЬ ОБ ОГНЕ;i-tell-her-mine|LE CUENTO EL MÍO|我讲我的|СВОЮ РАССКАЗЫВАЮ
+she-lets-me-stay|ME DEJA QUEDARME|她让我住下|МНЕ МОЖНО ЖИТЬ;till-all-is-ash|HASTA QUE TODO ES CENIZA|直至万物成灰|ПОКА ВСЁ НЕ ЗОЛА
+dear-snail|QUERIDO CARACOL|亲爱的蜗牛|МИЛАЯ УЛИТКА;i-read-your-trail|LEO TU RASTRO|我读你的路|ЧИТАЮ СЛЕД ТВОЙ
+in-silver-ink|EN TINTA DE PLATA|银墨写就|СЕРЕБРОМ ПИСАЛА;past-the-sage|TRAS LA SALVIA|绕过鼠尾草|МИМО ШАЛФЕЯ
+across-a-brick|SOBRE UN LADRILLO|横越砖面|ПО КИРПИЧУ;up-the-blue-pot|MACETA AZUL ARRIBA|爬上蓝盆|НА СИНИЙ ГОРШОК
+and-at-the-rim|Y AL LLEGAR AL BORDE|在盆沿|А У КРАЯ;a-long-pause|UNA PAUSA LARGA|停顿好久|ДОЛГАЯ ПАУЗА
+did-you-forget|SE TE OLVIDÓ|你忘了么|ТЫ ЗАБЫЛА;or-change-your-mind|O CAMBIASTE DE PARECER|还是改了心意|ИЛИ ПЕРЕДУМАЛА
+a-boy-of-stone|UN NIÑO DE PIEDRA|石头男孩|КАМЕННЫЙ МАЛЬЧИК;holds-up-a-fish|SOSTIENE UN PEZ|托起一尾鱼|ЧИТАЮ ТВОЙ СЛЕД
+the-fish-lets-fall|EL PEZ DEJA CAER|鱼放落|РЫБА РОНЯЕТ;a-glassy-bone|UN HUESO DE CRISTAL|一根琉璃骨|СТЕКЛЯННУЮ КОСТЬ
+it-breaks|SE QUIEBRA|碎了|ОНА РАЗБИЛАСЬ;it-mends|SE RECOMPONE|又合拢|И ВНОВЬ ЦЕЛА
+i-count-the-years|CUENTO LOS AÑOS|我细数流年|СЧИТАЮ ГОДЫ;by-how-much-moss|POR EL MUSGO|看有多少青苔|ПО ТОМУ СКОЛЬКО МХА
+the-boy-has-grown|QUE AL NIÑO LE CRECE|长在男孩下巴|МАЛЬЧИК ОТРАСТИЛ;for-a-beard|A MODO DE BARBA|当作胡须|ВМЕСТО БОРОДЫ
+white-trumpets|TROMPETAS BLANCAS|雪白喇叭花|БЕЛЫЕ ТРУБЫ;open-at-dusk|SE ABREN AL OCASO|黄昏开放|РАСКРЫЛИСЬ В СУМЕРКАХ
+one-for-each-star|UNA POR ESTRELLA|一星一朵|КАЖДОЙ ЗВЕЗДЕ ПО ОДНОЙ;one-left-over|Y SOBRA UNA|还余一朵|ОДНА ОСТАЛАСЬ
+i-unroll|DESENROLLO|我慢慢舒开|РАЗВОРАЧИВАЮ;my-little-tongue|MI PEQUEÑA LENGUA|小小舌头|СВОЙ ЯЗЫЧОК
+to-taste-the-note|PARA PROBAR LA NOTA|尝那一声|ОТВЕДАТЬ НОТУ;too-low-to-hear|TAN GRAVE QUE NO SE OYE|低得听不见|НИЖЕ ПОРОГА СЛУХА
+it-is-honey|ES MIEL|是蜜|ЭТО МЁД;with-a-green-edge|CON UN FILO VERDE|带一点青|С ЗЕЛЁНОЙ КАЙМОЙ
+what-did-i-catch|QUÉ ATRAPÉ|我网住了什么|ЧТО Я ПОЙМАЛА;asks-the-spider|PREGUNTA LA ARAÑA|蜘蛛问|СПРОСИЛА ПАУЧИХА
+a-bit-of-white|UNA PIZCA DE BLANCO|一点白|КЛОЧОК БЕЛИЗНЫ;a-thread-of-gold|UNA HEBRA DE ORO|一缕金|ЗОЛОТУЮ НИТЬ
+is-it-enough|BASTARÁ|可够|ХВАТИТ ЛИ ЭТОГО;to-make-a-moth|PARA HACER UNA POLILLA|拼出一只蛾|НА МОТЫЛЬКА
+i-fold-my-wings|PLIEGO LAS ALAS|我收起翅膀|СЛОЖУ КРЫЛЬЯ;out-of-her-sight|LEJOS DE SU VISTA|藏到她看不见|ПОДАЛЬШЕ ОТ ГЛАЗ
+and-leave-her|Y DEJO QUE|留她独自|ПУСТЬ ТЕПЕРЬ;to-guess-my-size|ADIVINE MI TAMAÑO|猜我多大|ГАДАЕТ КАКОВ Я
+the-hive-is-warm|LA COLMENA ESTÁ TIBIA|蜂巢暖暖|УЛЕЙ ТЁПЛЫЙ;i-rest-against-it|ME APOYO EN ELLA|我贴着歇脚|ПРИЖМУСЬ К НЕМУ
+a-hum-gets-in|UN ZUMBIDO SE CUELA|嗡声钻入|ГУДЕНЬЕ ВХОДИТ;among-my-bones|ENTRE MIS HUESOS|我的骨缝|В МОИ КОСТИ
+if-i-had-bones|SI TUVIERA HUESOS|若我有骨头|БУДЬ У МЕНЯ КОСТИ;i-would-keep-it|LO GUARDARÍA|我会藏好它|Я Б ЕГО СПРЯТАЛ
+in-the-smallest|EN EL MÁS PEQUEÑO|就藏在最小那根|В САМОЙ МАЛОЙ;and-take-it-out|Y LO SACARÍA|再取出来|И ДОСТАВАЛ БЫ
+in-winter|EN INVIERNO|趁冬天|ЗИМОЮ;to-heat-my-feet|PARA ENTIBIARME LOS PIES|暖我的脚|ГРЕТЬ ЛАПКИ
+one-pear|UNA PERA|一只梨|ОДНА ГРУША;touches-the-wall|ROZA EL MURO|贴着墙|КАСАЕТСЯ СТЕНЫ
+the-wall-is-warm|EL MURO AÚN GUARDA|墙还温热|СТЕНА ТЕПЛА;from-the-sun|EL CALOR DEL SOL|因为日光|ОТ СОЛНЦА
+all-night-the-pear|TODA LA NOCHE LA PERA|整夜这梨|ВСЮ НОЧЬ ГРУША;takes-in-the-heat|ABSORBE ESE CALOR|吸着暖意|ВБИРАЕТ ТЕПЛО
+by-morning|AL ALBA|等到天明|К УТРУ;one-gold-cheek|UNA MEJILLA DE ORO|半边金颊|ЗОЛОТАЯ ЩЁЧКА
+will-know-summer|CONOCERÁ EL VERANO|便懂了夏|ПОЗНАЕТ ЛЕТО;the-other-autumn|LA OTRA EL OTOÑO|另半边懂秋|ДРУГАЯ ОСЕНЬ
+in-a-fallen-apple|EN UNA MANZANA CAÍDA|落地苹果里|В УПАВШЕМ ЯБЛОКЕ;a-small-brown-door|UNA PUERTITA PARDA|一扇褐色小门|БУРАЯ ДВЕРЦА
+i-knock-once|LLAMO UNA VEZ|我敲一下|СТУКНУ РАЗОК;a-grub-looks-out|ASOMA UN GUSANO|小虫探出头|ВЫГЛЯНЕТ ЧЕРВЯК
+his-head-is-red|SU CABEZA ES ROJA|他的头红红|ГОЛОВКА КРАСНАЯ;his-house-is-sweet|SU CASA ES DULCE|他屋子甜|ДОМ ЕГО СЛАДОК
+he-says-the-tree|DICE QUE EL ÁRBOL|他说那树|ГОВОРИТ ЯБЛОНЯ;was-getting-old|SE HACÍA VIEJO|渐渐老去|СТАЛА СТАРЕТЬ
+so-he-came-down|POR ESO BAJÓ|他就下来了|ВОТ ОН И СПУСТИЛСЯ;to-plant-another|A PLANTAR OTRO|再种一棵|САЖАТЬ ДРУГУЮ
+someone-has-left|ALGUIEN HA DEJADO|有人留下|НЕКТО ОСТАВИЛ;a-ladder-here|AQUÍ UNA ESCALERA|一架梯子|ТУТ ЛЕСТНИЦУ
+the-last-rung|EL ÚLTIMO PELDAÑO|最高那一格|ВЕРХНЯЯ СТУПЕНЬ;is-level-with|ESTÁ A LA ALTURA DE|恰好齐平|КАК РАЗ ВРОВЕНЬ
+a-pair-of-shoes|UN PAR DE ZAPATOS|一双鞋|С ПАРОЙ БАШМАКОВ;tied-by-the-laces|ATADOS POR LOS CORDONES|鞋带系在一起|СВЯЗАННЫХ ШНУРКАМИ
+high-in-the-plum|EN LO ALTO DEL CIRUELO|高挂李树间|НА МАКУШКЕ СЛИВЫ;i-try-to-picture|INTENTO IMAGINAR|我试着想象|ПРОБУЮ ПРЕДСТАВИТЬ
+the-rest-of-him|EL RESTO DEL DUEÑO|余下的他|КАК САМ ОН;still-climbing|TODAVÍA TREPANDO|还在攀登|ВСЁ ЛЕЗЕТ ВВЕРХ
+a-bat-cuts-loose|UN MURCIÉLAGO SE SUELTA|蝙蝠忽然松爪|НОЧНАЯ МЫШЬ;from-the-rafters|DE LAS VIGAS|从屋梁上|СОРВАЛАСЬ СО СТРОПИЛ
+his-call-goes-out|SU GRITO SALE|他的叫声飞去|ЛЕТИТ ЕЁ КРИК;and-comes-back|Y VUELVE|又飞回|И ВОЗВРАЩАЕТСЯ
+in-the-shape-of-me|CON MI FORMA|带着我的形状|В МОЁМ ОБЛИЧЬЕ;i-drop-like-fruit|CAIGO COMO FRUTA|我如果子坠落|Я ПАДАЮ ПЛОДОМ
+he-bites-the-air|MUERDE EL AIRE|他咬一口空气|ОНА КУСАЕТ ВОЗДУХ;for-one-beat|POR UN LATIDO|一拍之间|НА МИГ
+there-are-two-moths|HAY DOS POLILLAS|有两只蛾|ДВА МОТЫЛЬКА;both-of-us-safe|LAS DOS A SALVO|我俩都平安|ОБА ЖИВЫ
+beyond-the-fence|TRAS LA CERCA|篱笆外|ЗА ОГРАДОЙ;the-wild-guava|LA GUAYABA SILVESTRE|野番石榴|ДИКАЯ ГУАВА
+has-split-its-lip|SE HA PARTIDO EL LABIO|咧开了嘴|РАССЕКЛА ГУБУ;pink-seeds-spill|CAEN SEMILLAS ROSAS|粉红籽撒进|РОЗОВЫЕ СЕМЕНА
+into-the-weeds|EN LA MALEZA|野草丛里|СЫПЛЮТСЯ В ТРАВЫ;the-weeds-grow-fat|LA MALEZA ENGORDA|野草长胖了|ТРАВЫ ЖИРЕЮТ
+on-what-they-find|CON LO QUE ENCUENTRA|靠着拾来的食粮|НА ДАРОВЫХ ХАРЧАХ;and-soon-i-walk|Y PRONTO RECORRO A PIE|不久我走到|И ВСКОРЕ ИДУ ПЕШКОМ
+the-last-few-feet|LOS ÚLTIMOS PASOS|那最后几步|ПОСЛЕДНИЕ ШАГИ;of-any-path|DE CUALQUIER SENDERO|每条路的尽头|ЛЮБОЙ ТРОПЫ
+high-in-a-fork|ARRIBA EN UNA HORQUETA|高高的树杈|ВЫСОКО В РАЗВИЛКЕ;an-orchid-lives|UNA ORQUÍDEA VIVE|一株兰花|ЖИВЁТ ОРХИДЕЯ
+on-mist-and-air|DE NIEBLA Y AIRE|靠雾和风活|ТУМАНОМ И ВОЗДУХОМ;its-roots-hang-out|CUELGAN SUS RAÍCES|根垂在外|КОРНИ СВИСАЮТ
+like-pale-fingers|COMO DEDOS PÁLIDOS|像苍白的指头|КАК БЛЕДНЫЕ ПАЛЬЦЫ;i-land-on-one|ME POSO EN UNO|我落上一根|НА ОДИН Я САЖУСЬ
+it-holds-me-up|ME SOSTIENE|它托住了我|ОН ДЕРЖИТ МЕНЯ;the-way-a-branch|COMO UNA RAMA|就如树枝|КАК ВЕТКА
+can-hold-the-weight|SOSTIENE EL PESO|也能托起|ВЫНОСИТ ТЯЖЕСТЬ;of-a-birdsong|DEL CANTO DE UN AVE|一声鸟鸣|ПТИЧЬЕЙ ПЕСНИ
+gecko-on-bark|GECO EN LA CORTEZA|树皮上的壁虎|ГЕККОН НА КОРЕ;bark-on-gecko|CORTEZA EN EL GECO|壁虎上的树皮|КОРА НА ГЕККОНЕ
+which-is-the-tree|CUÁL ES EL ÁRBOL|哪个才是树|ГДЕ ЖЕ ДЕРЕВО;a-gold-slit|UNA RENDIJA DE ORO|一道金缝|ЗОЛОТАЯ ЩЁЛКА
+in-a-patch-of-grey|EN UNA MANCHA GRIS|藏在灰里|В СЕРОМ ПЯТНЕ;closes|SE CIERRA|合上了|ЗАКРЫЛАСЬ
+i-move|ME MUEVO|我一动|Я ШЕВЕЛЮСЬ;it-opens-again|SE ABRE DE NUEVO|它又张开|ОПЯТЬ ОТКРЫЛАСЬ
+now-i-am-sure|AHORA LO SÉ|这下我确信|ТЕПЕРЬ Я ЗНАЮ;the-tree-can-see|EL ÁRBOL VE|树有眼睛|ДЕРЕВО ВИДИТ
+under-the-ferns|BAJO LOS HELECHOS|蕨叶底下|ПОД ПАПОРОТНИКОМ;the-green-sails|LAS VELAS VERDES|碧绿的帆|ЗЕЛЁНЫЕ ПАРУСА
+of-a-tiny-fleet|DE UNA FLOTA DIMINUTA|小小的船队|КРОШЕЧНОЙ ФЛОТИЛИИ;tack-up-a-hill|REMONTAN LA CUESTA|逆风绕上山|ЛАВИРУЮТ В ГОРУ
+each-cut-to-fit|CADA UNA A LA MEDIDA|每帆恰好容下|КАЖДЫЙ ПО МЕРКЕ;a-single-ant|DE UNA SOLA HORMIGA|一只蚂蚁|ОДНОГО МУРАВЬЯ
+each-ant-bent|CADA HORMIGA EMPEÑADA|蚂蚁一心|КАЖДЫЙ РЕШИЛ;on-bringing-home|EN LLEVAR A CASA|要带回家|ПРИНЕСТИ ДОМОЙ
+its-own-small-piece|SU PROPIO RETAZO|自己那小小一块|СВОЙ КУСОЧЕК;of-the-high-roof|DEL ALTO TECHO|高处的屋顶|ВЫСОКОЙ КРЫШИ
+rain-caller|TÚ QUE LLAMAS LA LLUVIA|唤雨者|ЗОВУЩИЙ ДОЖДЬ;throat-of-glass|GARGANTA DE CRISTAL|琉璃嗓|ХРУСТАЛЬНОЕ ГОРЛО
+sing-me-a-way|CÁNTAME UNA SALIDA|给我唱条路|ВЫПОЙ МНЕ ПУТЬ;out-of-this-heat|DE ESTE CALOR|逃离暑热|ИЗ ЭТОЙ ЖАРЫ
+the-frog-swells-up|LA RANA SE HINCHA|蛙把身子鼓起|ЛЯГУШОНОК НАДУЛСЯ;to-twice-his-size|HASTA SER DOS|胀到原来两倍|СТАЛ ВДВОЕ БОЛЬШЕ
+a-clear-bell|UNA CAMPANA CLARA|一声清铃|ЧИСТЫЙ ЗВОН;falls-from-his-lips|CAE DE SUS LABIOS|从他唇边落下|УПАЛ С ЕГО ГУБ
+another-rings|OTRA SUENA|又一声响起|ДРУГОЙ ОТОЗВАЛСЯ;a-mile-away|A LO LEJOS|在几里之外|ЗА ВЕРСТУ
+i-enter-a-tree|ENTRO EN UN ÁRBOL|我钻进一棵树|ВХОЖУ В ДЕРЕВО;where-a-tree-was|DONDE HUBO UN ÁRBOL|在旧树原处|ГДЕ БЫЛО ДЕРЕВО
+the-fig-has-woven|LA HIGUERA HA TEJIDO|榕树织了间|СМОКОВНИЦА СПЛЕЛА;a-room-of-roots|UN CUARTO DE RAÍCES|树根屋|ПОКОЙ ИЗ КОРНЕЙ
+around-the-air|EN TORNO AL AIRE|围着一团空气|ВОКРУГ ВОЗДУХА;that-used-to-be|QUE ANTES FUE|那里曾有|ГДЕ ПРЕЖДЕ БЫЛ
+a-solid-trunk|UN TRONCO MACIZO|结实的树干|КРЕПКИЙ СТВОЛ;it-takes-me-ages|ME LLEVA SIGLOS|我飞了好久|ЦЕЛУЮ ВЕЧНОСТЬ
+to-fly-the-length|RECORRER EN VUELO|才飞完|ЛЕЧУ ВДОЛЬ ТОГО;of-what-is-gone|LO QUE YA NO ESTÁ|那不在了的树|ЧЕГО УЖЕ НЕТ
+in-a-leaf-seam|EN EL PLIEGUE DE UNA HOJA|一道叶缝里|В ШВЕ ЛИСТА;two-beaks-sleep|DUERMEN DOS PICOS|两枚喙熟睡|СПЯТ ДВА КЛЮВА
+the-tailor-bird|EL PÁJARO SASTRE|裁缝鸟|ПТИЦА ПОРТНИХА;has-stitched-a-bed|HA COSIDO UNA CAMA|缝了张床|СШИЛА ПОСТЕЛЬ
+with-stolen-silk|CON SEDA ROBADA|用偷来的丝|КРАДЕНЫМ ШЁЛКОМ;she-pulls-one-end|TIRA DE UNA PUNTA|她一扯线头|ТЯНЕТ ЗА КРАЙ
+the-leaf-curls-in|LA HOJA SE ENROLLA|叶子便卷起|СВЕРНУЛСЯ ЛИСТОК;the-stars-go-out|SE APAGAN LAS ESTRELLAS|星星熄灭|ЗВЁЗДЫ ПОГАСЛИ
+for-two-small-birds|PARA DOS PAJARITOS|只为两只雏鸟|ДЛЯ ДВУХ ПТЕНЦОВ;before-the-rest|ANTES QUE PARA NADIE|比谁都早|РАНЬШЕ ДРУГИХ
+first-a-tap|PRIMERO UN GOLPECITO|起初一声轻叩|СПЕРВА СТУК;on-a-broad-leaf|EN UNA HOJA ANCHA|落在阔叶上|ПО ШИРОКОМУ ЛИСТУ
+then-a-hand|LUEGO UNA MANO|接着一只手|ПОТОМ ЛАДОНЬ;then-many-hands|LUEGO MUCHAS MANOS|又是许多手|ПОТОМ СОТНИ РУК
+the-whole-forest|EL BOSQUE ENTERO|整座森林|ВЕСЬ ЛЕС;is-clapping|ESTÁ APLAUDIENDO|都在鼓掌|РУКОПЛЕЩЕТ
+and-the-frog|Y LA RANA|而那青蛙|А ЛЯГУШОНОК;who-called-for-rain|QUE LLAMÓ LA LLUVIA|唤来雨水|ЧТО ЗВАЛ ДОЖДЬ
+has-left-the-stage|HA DEJADO LA ESCENA|早已退场|УШЁЛ СО СЦЕНЫ;to-take-a-bath|PARA DARSE UN BAÑO|去洗澡了|ИСКУПАТЬСЯ
+a-cup-of-leaves|UNA TAZA DE HOJAS|一盏叶杯|ЧАША ЛИСТЬЕВ;brims-over|SE DESBORDA|水满溢出|ЛЬЁТ ЧЕРЕЗ КРАЙ
+my-refuge-tips|MI REFUGIO SE INCLINA|藏身处倾斜|МОЙ КРОВ КЛОНИТСЯ;i-grip-the-edge|ME AFERRO AL BORDE|我紧抓杯沿|ЦЕПЛЯЮСЬ ЗА КРАЙ
+the-water-leaps|EL AGUA SALTA|水纵身一跃|ВОДА ПРЫГАЕТ;in-one-long-rope|EN UNA LARGA CUERDA|化作一根长绳|ДЛИННОЙ ВЕРЁВКОЙ
+to-a-lower-cup|A OTRA TAZA MÁS ABAJO|落入下一盏|В ЧАШУ ПОНИЖЕ;then-down-again|Y DE NUEVO CAE|再往下落|И СНОВА ВНИЗ
+the-trees-are-busy|LOS ÁRBOLES SE AFANAN|树木都忙着|ДЕРЕВЬЯ ЗАНЯТЫ;pouring-tea|SIRVIENDO EL TÉ|斟茶|РАЗЛИВАЮТ ЧАЙ
+where-roots-part|DONDE SE ABREN LAS RAÍCES|树根分岔处|МЕЖ ДВУХ КОРНЕЙ;a-thread-runs-out|CORRE UN HILO|流出一根细线|СТРУИТСЯ НИТКА
+carrying-sand|CARGADO DE ARENA|挟着沙粒|УНОСИТ ПЕСОК;it-takes-a-turn|DA UNA VUELTA|它拐了个弯|ОГИБАЕТ
+around-a-stone|EN TORNO A UNA PIEDRA|绕过石头|ГЛАДКИЙ КАМЕНЬ;another-thread|OTRO HILO|另一根线|ДРУГАЯ НИТЬ
+ties-on|SE LE ANUDA|结上来|ВЯЖЕТСЯ С НЕЙ;a-brook-is-born|NACE UN ARROYO|一条小溪诞生|РОДИЛСЯ РУЧЕЙ
+with-just-enough|CON SITIO APENAS|宽窄刚刚好|МЕСТА КАК РАЗ;room-for-a-leaf|PARA UNA HOJA|容下一片叶|ДЛЯ ЛИСТОЧКА
+i-sign-on|ME ENROLO|我签名上船|НАНИМАЮСЬ;as-captain|COMO CAPITANA|当了船长|КАПИТАНОМ
+of-a-leaf-of-teak|DE UNA HOJA DE TECA|船是一叶柚木|НА ТИКОВЫЙ ЛИСТ;my-cargo|MI CARGAMENTO|我的货物|МОЙ ГРУЗ
+one-wet-moth|UNA POLILLA MOJADA|一只湿蛾|МОКРЫЙ МОТЫЛЁК;my-chart|MI CARTA DE NAVEGAR|我的航图|МОЯ КАРТА
+a-map-of-veins|UN MAPA DE VENAS|满纸叶脉|СЕТЬ ПРОЖИЛОК;that-all-lead-back|QUE VUELVEN TODAS|条条通回|ВСЕ ВЕДУТ НАЗАД
+to-a-single-stem|A UN SOLO TALLO|同一根叶柄|К ОДНОМУ ЧЕРЕШКУ;i-steer-by-ear|ME GUÍO DE OÍDO|我凭耳朵掌舵|ПРАВЛЮ НА СЛУХ
+below-the-keel|BAJO LA QUILLA|船底下|ПОД КИЛЕМ;a-silver-fish|UN PEZ DE PLATA|一尾银鱼|СЕРЕБРЯНАЯ РЫБКА
+matches-my-pace|SIGUE MI PASO|与我并行|ПЛЫВЁТ ВРОВЕНЬ;where-are-you-bound|ADÓNDE VAS|你要去哪里|КУДА ПУТЬ ДЕРЖИШЬ
+i-ask-her|LE PREGUNTO|我问她|СПРАШИВАЮ Я;she-flicks-a-fin|AGITA UNA ALETA|她一摆鳍|ВЗМАХ ПЛАВНИКА
+the-river-turns|EL RÍO GIRA|河转了弯|РЕКА ПОВОРАЧИВАЕТ;a-hundred-fish|CIEN PECES|上百尾鱼|СОТНЯ РЫБ
+all-point-one-way|SEÑALAN EL MISMO RUMBO|齐指一方|СМОТРИТ В ОДНУ СТОРОНУ;i-take-the-hint|CAPTO LA INDIRECTA|我懂了|НАМЁК ПОНЯТЕН
+the-river-stops|EL RÍO SE DETIENE|河停住了|РЕКА ЗАМЕРЛА;at-a-white-line|EN UNA RAYA BLANCA|停在一道白线前|У БЕЛОЙ ЧЕРТЫ
+i-hear-it-go-on|LO OIGO SEGUIR|我听它继续流|СЛЫШУ КАК БЕЖИТ;far-below-me|MUY POR DEBAJO DE MÍ|远在我下方|ДАЛЕКО ВНИЗУ
+goodbye-old-ship|ADIÓS VIEJO BARCO|再会老船|ПРОЩАЙ КОРАБЛИК;i-lift-my-wings|ALZO LAS ALAS|我扬起双翅|ВСКИНУ КРЫЛЬЯ
+the-leaf-goes-first|LA HOJA VA PRIMERO|叶先行|ЛИСТ ЛЕТИТ ПЕРВЫМ;for-half-a-breath|POR MEDIO SUSPIRO|有半口气的工夫|НА ПОЛВЗДОХА
+we-both-have|LAS DOS TENEMOS|我俩都有|НАМ ОБОИМ ДАН;the-gift-of-flight|EL DON DEL VUELO|飞翔的天赋|ДАР ПОЛЁТА
+under-the-falls|BAJO LA CASCADA|瀑布底下|ПОД ВОДОПАДОМ;a-red-canoe|UNA CANOA ROJA|红色独木舟|КРАСНОЕ КАНОЭ
+a-lamp-in-its-bow|UN FAROL EN LA PROA|船头一灯|ЛАМПА НА НОСУ;a-girl-in-its-stern|UNA NIÑA EN LA POPA|船尾一姑娘|ДЕВУШКА НА КОРМЕ
+her-paddle-dips|SU REMO SE HUNDE|桨尖入水|ВЕСЛО НЫРЯЕТ;the-lamp-writes|EL FAROL ESCRIBE|灯写下|ЛАМПА ПИШЕТ
+a-fiery-name|UN NOMBRE DE FUEGO|一个火红的名字|ОГНЕННОЕ ИМЯ;the-girl-reaches|LA NIÑA VUELVE|姑娘伸手|ДЕВУШКА ВЕДЁТ
+back-with-her-blade|LA PALA HACIA ATRÁS|用桨往回一划|ВЕСЛОМ НАЗАД;to-cross-the-t|PARA CRUZAR LA TE|补上最后一横|ПЕРЕЧЕРКНУТЬ БУКВУ
+round-the-bend|AL DOBLAR EL RECODO|绕过河湾|ЗА ПОВОРОТОМ;the-rain-lets-up|CESA LA LLUVIA|雨停了|ДОЖДЬ УТИХАЕТ
+i-wear-the-last|LLEVO SUS ÚLTIMAS|我戴着最后|НОШУ ПОСЛЕДНИЕ;three-drops-of-it|TRES GOTAS|三滴雨|ТРИ ЕГО КАПЛИ
+two-on-my-back|DOS EN LA ESPALDA|两滴在背上|ДВЕ НА СПИНЕ;one-in-my-eye|UNA EN EL OJO|一滴在眼里|ОДНУ В ГЛАЗУ
+through-that-one|A TRAVÉS DE ESA GOTA|透过这一滴|В НЕЙ ВИДНА;the-farthest-star|LA ESTRELLA MÁS LEJANA|最远的星|ДАЛЬНЯЯ ЗВЕЗДА
+is-close-enough|ESTÁ TAN CERCA|近得只要|ТАК БЛИЗКО;to-blink-away|QUE UN PARPADEO LA BORRA|眨眼便消失|МОРГНУ И НЕТ
+the-ferryman|EL BARQUERO|摆渡人|ПЕРЕВОЗЧИК;has-lost-a-coin|PERDIÓ UNA MONEDA|丢了一枚硬币|ОБРОНИЛ МОНЕТУ
+he-holds-his-light|SOSTIENE EL FAROL|他举着灯|ОН ДЕРЖИТ СВЕТ;close-to-the-deck|A RAS DE CUBIERTA|贴近甲板|У САМОЙ ПАЛУБЫ
+i-land-beside-it|ME POSO A SU LADO|我在灯旁落下|САЖУСЬ РЯДОМ;and-spread-my-wings|Y DESPLIEGO LAS ALAS|摊开双翅|РАСПРАВЛЮ КРЫЛЬЯ
+two-copper-rings|DOS AROS DE COBRE|两个铜圈|ДВА МЕДНЫХ КОЛЬЦА;he-laughs-at-me|SE RÍE DE MÍ|他冲我笑|ОН СМЕЁТСЯ
+keep-the-change|QUÉDATE CON EL CAMBIO|零钱归你|СДАЧУ ОСТАВЬ;he-says-softly|ME DICE EN VOZ BAJA|他轻声说|ШЕПЧЕТ ОН
+beneath-an-arch|BAJO UN ARCO|一道拱桥下|ПОД АРКОЙ;the-river-wears|EL RÍO LLEVA|河水系着|РЕКА НАДЕЛА
+a-belt-of-dark|UN CINTO DE SOMBRA|一条黑腰带|ПОЯС ТЬМЫ;above-my-head|SOBRE MI CABEZA|我的头顶|НАД ГОЛОВОЙ
+a-train-goes-by|PASA UN TREN|火车驶过|ПРОХОДИТ ПОЕЗД;i-feel-the-wheels|SIENTO LAS RUEDAS|我还能感到车轮|ЧУЮ КОЛЁСА
+through-the-stone|A TRAVÉS DE LA PIEDRA|隔着石头|СКВОЗЬ КАМЕНЬ;long-after|MUCHO DESPUÉS|那是许久以后|ДОЛГО ЕЩЁ
+the-last-red-eye|DE QUE EL ÚLTIMO OJO ROJO|最后一只红眼|КАК КРАСНЫЙ ГЛАЗ;has-fallen-shut|SE HAYA CERRADO|早已闭上|СОМКНУЛСЯ ВДАЛИ
+reeds-give-way|LOS JUNCOS DAN PASO|芦苇退让|ВМЕСТО КАМЫШЕЙ;to-fields-of-salt|A CAMPOS DE SAL|给一片盐田|СОЛЯНЫЕ ПОЛЯ
+a-curlew-stands|UN ZARAPITO SE SOSTIENE|长嘴鸟立着|КРОНШНЕП СТОИТ;on-a-single-leg|SOBRE UNA SOLA PATA|只用一条腿|НА ОДНОЙ НОГЕ
+the-tide-comes-in|SUBE LA MAREA|潮水来了|ПРИЛИВ ПОДХОДИТ;inch-after-inch|PALMO A PALMO|一寸又一寸|ЗА ПЯДЬЮ ПЯДЬ
+at-last-he-lowers|POR FIN BAJA|他终于放下|ВОТ ОПУСКАЕТ ОН;his-other-foot|LA OTRA PATA|另一只脚|ДРУГУЮ НОГУ
+and-steps-into|Y DA UN PASO|一步踏进|И СТУПАЕТ;a-different-sea|HACIA OTRO MAR|另一片海|В ИНОЕ МОРЕ
+the-harbor-dawn|PARA QUE AMANEZCA EN EL PUERTO|港口的天明|ДО ЗАРИ В ГАВАНИ;is-hours-away|FALTAN HORAS|还要几个钟头|ЕЩЁ ЧАСЫ
+but-on-the-pier|PERO EN EL MUELLE|可在码头上|НО НА ПРИЧАЛЕ;the-men-in-blue|LOS HOMBRES DE AZUL|蓝衣人|ЛЮДИ В СИНЕМ
+are-shaking-stars|SACUDEN ESTRELLAS|正把星星|ВЫТРЯХИВАЮТ ЗВЁЗДЫ;out-of-a-net|DE UNA RED|从网里抖出来|ИЗ СЕТИ
+one-shivers|UNA TIEMBLA|一颗在打颤|ОДНА ДРОЖИТ;on-the-wet-boards|SOBRE TABLAS MOJADAS|在湿木板上|НА МОКРЫХ ДОСКАХ
+a-boy-kicks-it|DE UNA PATADA UN NIÑO LA DEVUELVE|男孩一脚踢它|МАЛЬЧИК ПНУЛ ЕЁ;back-to-the-deep|AL FONDO DEL MAR|回到深海|НАЗАД В ПУЧИНУ
+the-tower-sweeps|LA TORRE EXTIENDE|灯塔挥动|МАЯК ВЕДЁТ;a-long-white-arm|UN LARGO BRAZO BLANCO|一条长长白臂|БЕЛОЙ РУКОЙ
+across-the-bay|SOBRE LA BAHÍA|扫过海湾|НАД БУХТОЙ;it-passes-over|PASA POR ENCIMA DE|从上面掠过|СКОЛЬЗИТ ПО
+a-stack-of-crates|UNA PILA DE CAJAS|一摞木箱|ГРУДЕ ЯЩИКОВ;a-sleeping-dog|UN PERRO DORMIDO|一条睡狗|СОННОМУ ПСУ
+a-coil-of-rope|UN ROLLO DE SOGA|一盘缆绳|БУХТЕ КАНАТА;each-time-it-comes|CADA VEZ QUE VUELVE|每当它转来|С КАЖДЫМ ВЗМАХОМ
+the-dog-is-nearer|EL PERRO ESTÁ MÁS CERCA|狗就更靠近|ПЁС ВСЁ БЛИЖЕ;to-the-fish|DEL PESCADO|那些鱼|К РЫБЕ
+one-window-lit|UNA VENTANA ENCENDIDA|一扇窗亮起|ЗАЖГЛОСЬ ОКНО;then-two|LUEGO DOS|接着两扇|ПОТОМ ДВА
+then-twenty|LUEGO VEINTE|接着二十扇|ПОТОМ ДВАДЦАТЬ;each-with-its-own|CADA UNA CON SU|每扇都自有|У КАЖДОГО СВОЯ
+small-weather|PEQUEÑO CLIMA|一小方天气|МАЛАЯ ПОГОДА;steam-on-glass|VAHO EN EL CRISTAL|玻璃上的雾|ПАР НА СТЕКЛЕ
+a-curtain-stirred|UNA CORTINA QUE SE AGITA|微动的帘|ДРОЖЬ ЗАНАВЕСКИ;a-snow-of-flour|UNA NEVADA DE HARINA|面粉的雪|СНЕГ МУКИ
+i-follow-the-scent|SIGO EL OLOR|我追着香气|ЛЕЧУ НА ЗАПАХ;of-bread-from-shore|A PAN DE LA ORILLA|岸上面包的香|ХЛЕБА С БЕРЕГА
+at-the-quay|EN EL MUELLE|在码头|У ПРИЧАЛА;the-river-ends|EL RÍO ACABA|河流终结|РЕКА КОНЧАЕТСЯ
+in-knots|EN NUDOS|于绳结|УЗЛАМИ;hemp-as-thick|CÁÑAMO TAN GRUESO|麻绳粗得|ПЕНЬКА ТОЛЩИНОЙ
+as-a-man|COMO UN HOMBRE|像一个人|С ЧЕЛОВЕКА;sings-under-load|CANTA BAJO EL PESO|负重而歌|ПОД ГРУЗОМ ПОЁТ
+and-in-one-strand|Y EN UNA HEBRA|其中一股里|А В ОДНОЙ ПРЯДИ;a-spider|UNA ARAÑA|一只蜘蛛|ПАУЧИХА
+mends-her-bridge|REMIENDA SU PUENTE|正修她的桥|ЧИНИТ СВОЙ МОСТ;to-the-ship|HASTA EL BARCO|通往大船|К КОРАБЛЮ
+below-the-pier|BAJO EL MUELLE|栈桥之下|ПОД ПРИЧАЛОМ;a-second-town|OTRA CIUDAD|第二座城|ДРУГОЙ ГОРОД
+keeps-its-lamps|GUARDA SUS LÁMPARAS|把灯盏藏在|ДЕРЖИТ ОГНИ;in-the-tide|EN LA MAREA|潮水里|В ВОЛНАХ ПРИЛИВА
+an-oar-dips|UN REMO SE HUNDE|一桨入水|ВЕСЛО НЫРЯЕТ;through-a-roof|A TRAVÉS DE UN TEJADO|穿过屋顶|СКВОЗЬ КРЫШУ
+one-gold-room|UN CUARTO DE ORO|一间金屋|ЗОЛОТАЯ КОМНАТА;breaks-into-ten|SE ROMPE EN DIEZ|碎成十间|БЬЁТСЯ НА ДЕСЯТЬ
+i-go-up|SUBO|我往上飞|ЛЕЧУ НАВЕРХ;to-find-the-door|A BUSCAR LA PUERTA|去找那扇门|ИСКАТЬ ДВЕРЬ
+a-sailor-runs|UN MARINERO CORRE|水手跑去|МАТРОС БЕЖИТ;for-shelter|A GUARECERSE|躲一躲雨|ПОД КРЫШУ
+i-ride-inside|VIAJO DENTRO|我搭个便车|Я ЕДУ ВНУТРИ;the-turned-edge|DEL ALA VUELTA|藏进卷起的边|ЗАГНУТОГО ПОЛЯ
+of-his-hat|DE SU SOMBRERO|他帽子的边|ЕГО ШЛЯПЫ;rain-beats|LA LLUVIA REDOBLA|雨敲出|ДОЖДЬ БАРАБАНИТ
+a-tin-march|UNA MARCHA DE LATA|铁皮进行曲|ЖЕСТЯНОЙ МАРШ;we-enter-dry|ENTRAMOS SECOS|进门时都干爽|МЫ ВХОДИМ СУХИМИ
+except-for-him|SALVO ÉL|除了他|КРОМЕ НЕГО;he-drips-for-two|QUE GOTEA POR DOS|他滴两人份的水|С НЕГО ЛЬЁТ ЗА ДВОИХ
+the-stove|LA ESTUFA|那只炉子|У ПЕЧКИ;has-four-feet|TIENE CUATRO PATAS|长着四只脚|ЧЕТЫРЕ НОГИ
+and-a-red-tongue|Y UNA LENGUA ROJA|和一条红舌|И КРАСНЫЙ ЯЗЫК;the-cook-feeds-it|LA COCINERA LE DA|厨娘喂它|КУХАРКА КОРМИТ ЕЁ
+split-pine|ASTILLAS DE PINO|劈开的松木|СОСНОВОЙ ЩЕПОЙ;i-know-that-tree|CONOZCO ESE ÁRBOL|我认得那棵树|Я ЗНАЮ ТУ СОСНУ
+its-sap|SU RESINA|它的松脂|ЕЁ СМОЛА;held-my-brother|ATRAPÓ A MI HERMANO|粘住过我兄弟|ДЕРЖАЛА БРАТА
+for-a-whole|DURANTE TODA|整整一个|ВЕСЬ ДОЛГИЙ;hot-afternoon|UNA TARDE DE CALOR|炎热的午后|ЗНОЙНЫЙ ПОЛДЕНЬ
+two-bowls|DOS CUENCOS|两只碗|ДВЕ МИСКИ;on-the-shelf|EN EL ESTANTE|在架子上|НА ПОЛКЕ
+one-in-her-hand|UNO EN SU MANO|一只在她手里|ОДНА В РУКЕ;the-cook-stirs|LA COCINERA REMUEVE|厨娘搅拌着|КУХАРКА МЕШАЕТ
+the-lentils|LAS LENTEJAS|小扁豆|ЧЕЧЕВИЦУ;and-tips-a-few|Y VIERTE UNAS POCAS|倒出几粒|И СЫПЛЕТ ЗЁРНА
+into-a-crack|EN UNA GRIETA|落进一道缝|В ЩЁЛКУ;in-the-step|DEL ESCALÓN|台阶的缝|НА СТУПЕНЬКЕ
+even-the-ants|HASTA LAS HORMIGAS|连蚂蚁|ДАЖЕ МУРАВЬИ;eat-here|COMEN AQUÍ|也在这儿吃饭|ЗДЕСЬ ОБЕДАЮТ
+upstairs|PISO ARRIBA|楼上|НАВЕРХУ;a-girl-sits|UNA NIÑA SENTADA|坐着个姑娘|СИДИТ ДЕВУШКА
+with-a-great-sea|CON UN INMENSO MAR|一大片海|С ЦЕЛЫМ МОРЕМ;of-green-silk|DE SEDA VERDE|碧绿的丝绸|ЗЕЛЁНОГО ШЁЛКА
+in-her-lap|EN EL REGAZO|铺在她膝头|НА КОЛЕНЯХ;each-time|CADA VEZ|每一次|ВСЯКИЙ РАЗ
+she-draws-breath|QUE TOMA ALIENTO|她吸一口气|КАК ОНА ВЗДЫХАЕТ;a-little-cape|UNA PEQUEÑA LENGUA|一小角海岬|МАЛЫЙ МЫС
+of-land|DE TIERRA|一角陆地|СУШИ;rises-and-sinks|SE ALZA Y SE HUNDE|便一起一伏|ВСТАЁТ И ТОНЕТ
+she-licks|SE HUMEDECE EN LA LENGUA|她舔了舔|ОНА СЛЮНИТ;the-end-of-a-thread|LA PUNTA DE UN HILO|一截线头|КОНЧИК НИТИ
+and-closes|Y CIERRA|又闭上|И ЗАКРЫВАЕТ;one-eye|UN OJO|一只眼|ОДИН ГЛАЗ
+for-a-moment|POR UN INSTANTE|有那么一刻|НА МГНОВЕНИЕ;it-is-the-needle|ES LA AGUJA|倒是那枚针|ЭТО ИГЛА
+that-looks|LA QUE MIRA|在注视|СМОТРИТ;at-the-girl|A LA NIÑA|那个姑娘|НА ДЕВУШКУ
+and-lets-her|Y LA DEJA|然后放她|И ПРОПУСКАЕТ ЕЁ;through|PASAR|穿过去|НАСКВОЗЬ
+in-a-rush-basket|EN UN CESTO DE JUNCOS|灯心草篮里|В КОРЗИНКЕ ИЗ СИТНИКА;a-hundred-beds|CIEN CAMAS|一百张床|СОТНЯ ПОСТЕЛЕЙ
+of-silk|DE SEDA|全用丝织成|ИЗ ШЁЛКА;i-tap-on-each|LLAMO EN CADA|我一一叩响|Я СТУЧУ В КАЖДУЮ
+soft-lid|TAPA SUAVE|柔软的盖子|МЯГКУЮ КРЫШКУ;someone-taps|ALGUIEN RESPONDE|有谁轻轻回叩|СЛЫШУ СТУК
+from-within|DESDE DENTRO|从里面|ИЗНУТРИ;the-girl-hides|LA NIÑA ESCONDE|姑娘悄悄藏起|ДЕВУШКА ПРЯЧЕТ
+this-one|ESTA|这一枚|ЭТУ ПОСТЕЛЬ;in-her-sleeve|EN LA MANGA|放进她袖里|В РУКАВЕ
+mulberry-leaf|HOJA DE MORERA|桑叶啊|ЛИСТ ШЕЛКОВИЦЫ;i-ate-you|TE COMÍ|我吃了你|Я СЪЕЛ ТЕБЯ
+edge-to-vein|DEL BORDE A LA VENA|从边到脉|ОТ КРАЯ ДО ЖИЛКИ;did-you-hear|OÍSTE|你可听见|ТЫ СЛЫШАЛ
+that-fine-rain|AQUELLA LLUVIA FINA|那一阵细雨|МЕЛКИЙ ДОЖДЬ;in-the-rafters|EN LAS VIGAS|在屋梁间|В СТРОПИЛАХ
+my-sisters|MIS HERMANAS|我的姐妹们|МОИ СЁСТРЫ;and-i|Y YO|还有我|И Я
+making-a-sky|HACIENDO UN CIELO|正做一片天|ШИЛИ НЕБО;out-of-your-skin|DE TU PIEL|用你的皮肤|ИЗ ТВОЕЙ КОЖИ
+at-her-loom|EN SU TELAR|坐在织机前|ЗА СТАНКОМ;the-old-woman|LA ANCIANA|老妇人|У СТАРУХИ
+has-two-hearts|TIENE DOS CORAZONES|有两颗心|ДВА СЕРДЦА;one-in-her-ribs|UNO ENTRE LAS COSTILLAS|一颗在胸膛|ОДНО ЗА РЁБРАМИ
+one-in-the-wood|OTRO EN LA MADERA|一颗在木里|ДРУГОЕ В ДЕРЕВЕ;her-feet-keep|SUS PIES LES MARCAN|她的双脚让|НОГИ ДЕРЖАТ
+them-in-time|EL COMPÁS|它们同拍|ОБЩИЙ РИТМ;when-she-laughs|CUANDO SE RÍE|当她笑时|КОГДА ОНА СМЕЁТСЯ
+the-wooden-one|EL DE MADERA|木头那一颗|ДЕРЕВЯННОЕ СЕРДЦЕ;misses-a-beat|SE SALTA UN LATIDO|漏跳了一拍|ПРОПУСКАЕТ УДАР
+a-thread-snaps|SE ROMPE UN HILO|一线忽断|ЛОПНУЛА НИТЬ;the-room-stops|EL CUARTO SE DETIENE|满室停住|КОМНАТА ЗАМЕРЛА
+a-fly|UNA MOSCA|一只苍蝇|МУХА;goes-on-buzzing|SIGUE ZUMBANDO|仍在嗡嗡|ВСЁ ЖУЖЖИТ
+the-girl-ties|LA NIÑA ATA|姑娘系上|ДЕВУШКА ВЯЖЕТ;red-to-red|ROJO CON ROJO|红线接红线|АЛОЕ К АЛОМУ
+cuts-the-ends|CORTA LAS PUNTAS|咬断线头|КУСАЕТ КОНЦЫ;with-her-teeth|CON LOS DIENTES|用她的牙|ЗУБАМИ
+and-spits-out|Y ESCUPE|再吐出|И ВЫПЛЁВЫВАЕТ;a-tiny-flame|UNA LLAMA DIMINUTA|一点火苗|КРОШЕЧНОЕ ПЛАМЯ
+who-ordered|QUIÉN ENCARGÓ|是谁订下|КТО ЗАКАЗАЛ;this-length|ESTA PIEZA|这么长一段|ЭТОТ ОТРЕЗ
+of-night|DE NOCHE|夜色|НОЧИ;black-on-black|NEGRO SOBRE NEGRO|黑叠着黑|ЧЁРНЫМ ПО ЧЁРНОМУ
+with-a-single|CON UN SOLO|只缀一道|С ОДНОЙ ЛИШЬ;scarlet-hem|DOBLADILLO ESCARLATA|鲜红的边|АЛОЙ КАЙМОЙ
+the-weaver-says|DICE LA TEJEDORA|织女说|ТКАЧИХА ГОВОРИТ;a-man-at-sea|UN HOMBRE EN ALTA MAR|海上的人|МУЖЧИНА В МОРЕ
+must-be-able|HA DE PODER|一定得看见|ДОЛЖЕН ВИДЕТЬ;to-see-her-wave|VERLA SALUDAR|她挥手|КАК МАШЕТ ОНА
+a-child-holds|UN NIÑO ME FIJA|一个孩子|ДИТЯ ПРИЖАЛО;me-to-the-wall|A LA PARED|把我按在墙上|МЕНЯ К СТЕНЕ
+with-a-candle|CON UNA VELA|用一支蜡烛|СВЕЧОЙ;now-i-am|AHORA SOY|这下我成了|ТЕПЕРЬ Я
+a-giant|UNA GIGANTA|一个巨人|ВЕЛИКАН;my-wings-reach|MIS ALAS LLEGAN|我的翅膀|МОИ КРЫЛЬЯ
+from-bed-to-door|DE LA CAMA A LA PUERTA|从床伸到门|ОТ ЛОЖА ДО ДВЕРИ;the-child-laughs|EL NIÑO SE RÍE|孩子笑了|МАЛЬЧИК СМЕЁТСЯ
+and-i-let-him|Y LE DEJO|我就让他|И Я ДАРЮ ЕМУ;keep-my-shape|MI SILUETA|留下我的形状|СВОЙ СИЛУЭТ
+he-has-a-ship|TIENE UN BARCO|他有条船|ЕСТЬ У НЕГО КОРАБЛЬ;of-pear-wood|DE MADERA DE PERAL|梨木做的|ИЗ ГРУШИ
+he-sails-it|LO HACE NAVEGAR|他驾船驶过|ОН ПЛЫВЁТ;over-the-quilt|SOBRE LA COLCHA|被子上面|ПО ОДЕЯЛУ
+at-the-far-end|ALLÁ A LOS PIES|在那遥远尽头|У ДАЛЬНЕГО КРАЯ;of-the-bed|DE LA CAMA|小床那头|КРОВАТИ
+a-pair-of-boots|UN PAR DE BOTAS|一双靴子|ДВА САПОГА;points-out|SEÑALA|正指向|УКАЗЫВАЮТ
+the-way|EL RUMBO|那条路|ПУТЬ;his-father-went|QUE TOMÓ SU PADRE|父亲走过的路|КУДА УШЁЛ ОТЕЦ
+inside-one-boot|DENTRO DE UNA BOTA|一只靴子里|В САПОГЕ;the-sea-remains|QUEDA EL MAR|海还在|ОСТАЛОСЬ МОРЕ
+in-a-white-seam|EN UNA COSTURA BLANCA|一条白缝里|БЕЛЫМ ШВОМ;of-salt|DE SAL|盐结的缝|СОЛИ
+the-child|EL NIÑO|那孩子|РЕБЁНОК;takes-a-flake|RECOGE UNA ESCAMA|取下一小片|БЕРЁТ КРУПИНКУ
+on-his-tongue|CON LA LENGUA|放上舌尖|НА ЯЗЫК;and-at-once|Y DE PRONTO|顿时|И ТОТЧАС
+the-room-tilts|EL CUARTO SE INCLINA|整间屋子倾向|КОМНАТА КРЕНИТСЯ;to-port|A BABOR|左舷|НА ЛЕВЫЙ БОРТ
+he-finds|ENCUENTRA|他找到|ОН НАХОДИТ;a-folded-note|UNA NOTA DOBLADA|一张折好的信笺|СЛОЖЕННУЮ ЗАПИСКУ
+in-the-lining|EN EL FORRO|藏在里衬里|В ПОДКЛАДКЕ;of-a-coat|DE UN ABRIGO|一件外套内|ПАЛЬТО
+the-paper|EL PAPEL|那张纸|БУМАГА;has-been-worn|SE HA GASTADO|已经磨得|ИСТЁРЛАСЬ
+so-thin|HASTA SER TAN FINO|这样薄|ТАК ТОНКО;i-can-read-it|QUE PUEDO LEERLO|我都能读到|Я ЧИТАЮ СТРОКИ
+from-the-other|DESDE EL OTRO|从另一头|С ОБРАТНОЙ;side|LADO|纸的背面|СТОРОНЫ
+on-the-seal|EN EL SELLO|封印上|НА ПЕЧАТИ;a-wax-bird|UN AVE DE CERA|一只蜡鸟|ВОСКОВАЯ ПТИЦА
+has-lost-a-wing|HA PERDIDO UN ALA|少了一只翅膀|ПОТЕРЯЛА КРЫЛО;the-boy|EL NIÑO|那男孩|МАЛЬЧИК
+sets-me-beside-it|ME PONE A SU LADO|把我放在它旁边|САЖАЕТ МЕНЯ РЯДОМ;the-sizes-match|SOMOS DEL MISMO TAMAÑO|大小正合|РАЗМЕР ОДИН
+he-breathes|ECHA EL ALIENTO|他呵了口气|ОН ДЫШИТ;on-the-wax|SOBRE LA CERA|在蜡上|НА ВОСК
+i-think|CREO|我想|ПОЖАЛУЙ;i-had-best-go|QUE MEJOR ME VOY|我还是走为妙|МНЕ ПОРА
+dear-son|QUERIDO HIJO|亲爱的儿子|СЫНОК РОДНОЙ;the-snow-here|AQUÍ LA NIEVE|这里的雪|СНЕГ ЗДЕСЬ
+falls-up|CAE HACIA ARRIBA|是往上飘的|ПАДАЕТ ВВЕРХ;off-the-sea|DESDE EL MAR|从海面上|С МОРЯ
+all-day|TODO EL DÍA|整整一天|ВЕСЬ ДЕНЬ;we-chip-the-ice|PICAMOS EL HIELO|我们都在凿冰|СКАЛЫВАЕМ ЛЁД
+from-the-rail|DE LA BORDA|从栏杆上|С ПЕРИЛ;at-night-i-sleep|DE NOCHE DUERMO|夜里我睡觉|НОЧЬЮ СПЛЮ
+in-both-shirts|CON LAS DOS CAMISAS|两件衬衣都穿|В ОБЕИХ РУБАШКАХ;even-the-good-one|HASTA LA BUENA|连那件好衣也穿|ДАЖЕ В ПАРАДНОЙ
+your-mother|TU MADRE|你母亲|ТВОЯ МАМА;will-ask|PREGUNTARÁ|准会问|СПРОСИТ
+about-my-cough|POR MI TOS|起我咳嗽的事|КАК МОЙ КАШЕЛЬ;tell-her|DILE QUE|告诉她|СКАЖИ ЕЙ
+the-gulls|LAS GAVIOTAS|海鸥们|ЧТО ЧАЙКИ;have-taken-it|SE LA HAN LLEVADO|把它带走了|ЕГО УНЕСЛИ
+you-can-hear-them|PUEDES OÍRLAS|你能听见它们|ИХ СЛЫШНО;from-the-dock|DESDE EL MUELLE|从码头上|ОТ ПРИЧАЛА
+trying-it-out|ENSAYÁNDOLA|正试着咳嗽|КАК ОНИ КАШЛЯЮТ;on-each-other|UNAS CON OTRAS|给彼此听|ДРУГ НА ДРУЖКУ
+the-last-line|LA ÚLTIMA LÍNEA|最后一行|ПОСЛЕДНЯЯ СТРОКА;trails-away|SE DESVANECE|越拖越远|СХОДИТ НА НЕТ
+a-long-stroke|UN LARGO TRAZO|长长一笔|ДОЛГИЙ РОСЧЕРК;of-blue|AZUL|蓝色|СИНЕВЫ
+i-have-seen|YA HE VISTO|我见过|Я ВИДЕЛ;that-hand-before|ESA LETRA ANTES|这样的笔迹|ЭТОТ ПОЧЕРК
+a-ship|UN BARCO|一艘船|КОРАБЛЬ;drawing-a-wake|TRAZANDO SU ESTELA|划出尾浪|ЧЕРТИТ СЛЕД
+until-the-ink|HASTA QUE LA TINTA|直到墨水|ПОКА ЧЕРНИЛА;gives-out|SE ACABA|耗尽|НЕ ИССЯКНУТ
+in-the-shop|EN EL TALLER|在铺子里|В ЛАВКЕ;across-the-lane|AL OTRO LADO DE LA CALLE|小巷对面|НАПРОТИВ
+a-printer|UN IMPRESOR|一个印刷匠|ПЕЧАТНИК;sets-the-news|COMPONE LAS NOTICIAS|正排新闻|НАБИРАЕТ ВЕСТИ
+back-to-front|AL REVÉS|反着排|ЗАДОМ НАПЕРЁД;all-the-lost|TODO LO PERDIDO|所有遗失的|ВСЕ ПРОПАВШИЕ
+and-all-the-found|Y TODO LO HALLADO|所有寻回的|И ВСЕ НАЙДЕННЫЕ;lie-side-by-side|YACE LADO A LADO|都并排躺着|ЛЕЖАТ РЯДОМ
+in-little-beds|EN PEQUEÑAS CAMAS|在一张张小床上|В КОЛЫБЕЛЬКАХ;of-lead|DE PLOMO|铅做的床|ИЗ СВИНЦА
+the-press-falls|BAJA LA PRENSA|印机落下|ПРЕСС ПАДАЕТ;the-press-lifts|SUBE LA PRENSA|印机抬起|ПРЕСС ВСТАЁТ
+a-wet-page|UNA PÁGINA HÚMEDA|一页湿纸|СЫРАЯ СТРАНИЦА;hangs-to-dry|CUELGA AL AIRE|挂起来晾干|СОХНЕТ НА ВЕСУ
+i-land|ME POSO|我落在|Я СЕЛ;beside-a-comma|JUNTO A UNA COMA|逗号旁边|У ЗАПЯТОЙ
+when-i-leave|CUANDO ME VOY|等我离开|УЛЕЧУ;there-are-two|HAY DOS|就有了两个|ИХ СТАНЕТ ДВЕ
+the-reader|EL LECTOR|读它的人|ЧИТАТЕЛЬ;rests-a-bit-longer|DESCANSA UN POCO MÁS|多歇了一会儿|ЧУТЬ ДОЛЬШЕ ОТДОХНЁТ
+at-the-bindery|EN EL TALLER DE ENCUADERNACIÓN|装订铺里|У ПЕРЕПЛЁТЧИКА;a-book-lies-open|UN LIBRO YACE ABIERTO|一本书摊开|КНИГА РАСКРЫТА
+on-its-face|BOCA ABAJO|脸朝下|ЛИЦОМ ВНИЗ;all-night|TODA LA NOCHE|一整夜|ВСЮ НОЧЬ
+the-map-inside|EL MAPA QUE LLEVA DENTRO|书里的地图|КАРТА ВНУТРИ;has-held|HA MANTENIDO|一直压着|ДЕРЖАЛА
+a-mountain-range|UNA CORDILLERA|一脉山峦|ГОРНУЮ ЦЕПЬ;as-flat|TAN PLANA|那样平|ПЛОСКОЙ
+as-a-pressed|COMO UNA VIOLETA|像压干的|КАК ЗАСУШЕННАЯ;violet|PRENSADA|一朵紫罗兰|ФИАЛКА
+i-walk|RECORRO A PIE|我走在|ИДУ;the-coast-road|EL CAMINO DE LA COSTA|沿海的路上|ВДОЛЬ БЕРЕГА
+in-the-margin|EN EL MARGEN|在页边空白里|НА ПОЛЯХ;at-the-fold|EN EL PLIEGUE|到了折痕处|У СГИБА
+a-whole-island|UNA ISLA ENTERA|整座岛|ЦЕЛЫЙ ОСТРОВ;disappears|DESAPARECE|消失了|ИСЧЕЗАЕТ
+i-slip-between|ME CUELO ENTRE|我钻进|СКОЛЬЖУ МЕЖДУ;the-pages|LAS PÁGINAS|两页之间|СТРАНИЦАМИ
+and-there-it-is|Y AHÍ ESTÁ|原来它就在|И ВОТ ОН;under-my-foot|BAJO MI PIE|我脚底下|У МЕНЯ ПОД НОГОЙ
+a-reader-left|UN LECTOR DEJÓ|有个读者|ЧИТАТЕЛЬ ОСТАВИЛ;a-name-here|UN NOMBRE AQUÍ|在此留下名字|ЗДЕСЬ ИМЯ
+in-lemon-juice|CON ZUMO DE LIMÓN|用柠檬汁|ЛИМОННЫМ СОКОМ;i-bring|ACERCO|我把灯|ПОДНОШУ
+the-lamp-near|LA LÁMPARA|移近一些|ЛАМПУ ПОБЛИЖЕ;and-the-letters|Y LAS LETRAS|那些字|И БУКВЫ
+rise-in-brown|SURGEN PARDAS|浮出褐色的影|БУРЕЯ ВСТАЮТ;a-row-of-deer|UNA HILERA DE CIERVOS|一排鹿|ЦЕПОЧКА ОЛЕНЕЙ
+at-the-edge|EN EL LINDERO|站在边缘|НА КРАЮ;of-a-field|DE UN CAMPO|田野的边缘|ПОЛЯ
+in-the-clock-shop|EN LA RELOJERÍA|钟表铺里|У ЧАСОВЩИКА;two-hands|DOS AGUJAS|两根指针|ДВЕ СТРЕЛКИ
+meet-at-twelve|SE DAN CITA A LAS DOCE|正午相逢|СХОДЯТСЯ В ПОЛДЕНЬ;i-step|PASO|我迈步|ШАГАЮ
+from-one|DE UNA|从这一根|С ОДНОЙ;to-the-other|A OTRA|到另一根|НА ДРУГУЮ
+before-they-part|ANTES DE QUE SE SEPAREN|趁它们还未分开|ДО РАЗЛУКИ;and-go-around|Y DOY LA VUELTA|再绕一圈|И ОБХОЖУ
+the-long-way|POR EL CAMINO LARGO|走远路|ДОЛГИЙ КРУГ;in-a-minute|EN UN MINUTO|只用一分钟|ЗА МИНУТУ
+an-old-man|UN ANCIANO|一位老人|СТАРИК;winds-the-spring|ENROLLA EL RESORTE|拧紧发条|ЗАВОДИТ ПРУЖИНУ
+back-into-a-coil|EN ESPIRAL|重新盘起|ВИТОК ЗА ВИТКОМ;i-once-slept|UNA VEZ DORMÍ|我曾这样睡过|Я ПРЕЖДЕ СПАЛ
+like-that|ASÍ|就像它|ВОТ ТАК;head-to-knee|CABEZA Y RODILLAS JUNTAS|头抵着膝|ЛБОМ В КОЛЕНИ
+carrying|LLEVANDO|怀里揣着|УМЕСТИВ;all-my-days|TODOS MIS DÍAS|我全部的日子|ВСЕ МОИ ДНИ
+in-the-turn|EN LA VUELTA|藏在一圈|В ВИТКЕ;of-a-single-thread|DE UN SOLO HILO|一根丝的回转里|ОДНОЙ НИТИ
+at-this-hour|A ESTA HORA|此时此刻|В ЭТОТ ЧАС;the-boy-dreams|EL NIÑO SUEÑA|男孩梦见|МАЛЬЧИКУ СНИТСЯ
+the-sea-is-gone|QUE EL MAR SE HA IDO|大海不见了|МОРЕ УШЛО;he-walks|CAMINA|他走着|ОН ИДЁТ
+across-the-mud|SOBRE EL BARRO|穿过泥滩|ЧЕРЕЗ ИЛ;with-his-lunch|CON SU ALMUERZO|带着午饭|С ОБЕДОМ
+in-a-tin|EN UNA LATA|装在铁盒里|В ЖЕСТЯНКЕ;to-meet-a-ship|AL ENCUENTRO DE UN BARCO|去迎一艘船|ВСТРЕЧАТЬ КОРАБЛЬ
+standing-tall|ERGUIDO|它高高站立|ЧТО ГОРДО СТОИТ;on-its-keel|SOBRE SU QUILLA|支在龙骨上|НА КИЛЕ
+his-mother|SU MADRE|他的母亲|ЕГО МАТЕРИ;dreams-of-a-mast|SUEÑA CON UN MÁSTIL|梦见一根桅杆|СНИТСЯ МАЧТА
+growing-leaves|AL QUE LE BROTAN HOJAS|长出叶子|ВСЯ В ЛИСТЬЯХ;and-pears|Y PERAS|又结了梨|И ГРУШАХ
+as-hard-as-bells|DURAS COMO CAMPANAS|硬得像钟|КРЕПКИХ КАК КОЛОКОЛА;she-shakes-it|LO SACUDE|她摇一摇|ОНА ТРЯСЁТ ЕЁ
+once|UNA VEZ|只一下|ОДИН РАЗ;and-every-house|Y CADA CASA|每一户人家|И КАЖДЫЙ ДОМ
+along-the-quay|A LO LARGO DEL MUELLE|沿着码头|НА НАБЕРЕЖНОЙ;wakes-ringing|DESPIERTA REPICANDO|都随钟声醒来|ПРОСЫПАЕТСЯ ЗВЕНЯ
+fog-in-the-lane|NIEBLA EN LA CALLEJA|巷子起雾|ТУМАН В ПЕРЕУЛКЕ;the-girl-opens|LA NIÑA ABRE|姑娘松开|ДЕВУШКА ОТКРЫВАЕТ
+her-sleeve|LA MANGA|她的衣袖|СВОЙ РУКАВ;a-pale-head|UNA CABEZA PÁLIDA|一颗白脑袋|БЛЕДНАЯ ГОЛОВКА
+two-wet-wings|DOS ALAS HÚMEDAS|两片湿翅膀|ДВА МОКРЫХ КРЫЛА;we-wait|ESPERAMOS|我们等着|МЫ ЖДЁМ
+until-the-silk|HASTA QUE LA SEDA|直到丝绸|ПОКА ШЁЛК;can-hold-the-air|SOSTENGA EL AIRE|能兜住风|УДЕРЖИТ ВОЗДУХ
+then-both-of-us|ENTONCES LAS DOS|然后我们俩|И ОБА;take-the-stairs|TOMAMOS LA ESCALERA|一起走楼梯|ИДЁМ ПО СТУПЕНЯМ
+the-tower|LA TORRE|灯塔|У БАШНИ;has-one-eye|TIENE UN OJO|只有一只眼|ОДИН ГЛАЗ
+it-shuts|SE CIERRA|它一闭|ЗАКРЫЛСЯ;the-town-is-gone|LA CIUDAD SE ESFUMA|小镇就消失|ГОРОДА НЕТ
+it-opens|SE ABRE|它一睁|ОТКРЫЛСЯ;every-drop|CADA GOTA|每一滴|У КАЖДОЙ КАПЛИ
+of-fog|DE NIEBLA|细雾|ТУМАНА;has-a-small|TIENE UNA PEQUEÑA|都有一座小小的|СВОЯ МАЛАЯ
+bright-tower|TORRE DE LUZ|发亮的塔|СВЕТЛАЯ БАШНЯ;of-its-own|PARA ELLA SOLA|只属于它|ВНУТРИ
+on-the-breakwater|EN EL ROMPEOLAS|防波堤上|НА ВОЛНОЛОМЕ;a-woman-waves|UNA MUJER AGITA|女人挥动|ЖЕНЩИНА МАШЕТ
+the-red-hem|EL BORDE ROJO|那道红边|АЛЫМ ПОДОЛОМ;of-her-cloak|DE SU CAPA|她斗篷上的|СВОЕГО ПЛАЩА
+a-pin-of-light|UN ALFILER DE LUZ|一点针尖的光|ИГОЛОЧКА СВЕТА;far-out|MAR ADENTRO|在极远处|ВДАЛИ
+rises|SE ALZA|升起|ВСТАЁТ;vanishes|DESAPARECE|消失|ИСЧЕЗАЕТ
+rises-again|VUELVE A ALZARSE|再升起|ВНОВЬ ВСТАЁТ;she-runs|ELLA CORRE|她跑起来|ОНА БЕЖИТ
+my-pale-cousin|MI PRIMA PÁLIDA|我苍白的表亲|МОЙ БЛЕДНЫЙ РОДИЧ;turns-for-home|VUELVE A CASA|转身回家|ЛЕТИТ ДОМОЙ
+i-take-the-beam|YO SIGO EL HAZ DE LUZ|我乘着光束|Я С ЛУЧОМ;out-past-the-bell|MÁS ALLÁ DE LA CAMPANA|飞过钟声|МИМО КОЛОКОЛА
+out-past|MÁS ALLÁ DE|还飞过|ДАЛЬШЕ ЗА;the-last-buoy|LA ÚLTIMA BOYA|越过最后的浮标|ПОСЛЕДНИЙ БУЙ
+behind-me|A MIS ESPALDAS|我的身后|ЗА МНОЙ;a-boy-is-running|UN NIÑO CORRE|男孩在奔跑|БЕЖИТ МАЛЬЧИК
+with-his-arms|CON LOS BRAZOS|一双臂膀|УЖЕ РАСКРЫВ;already-open|YA ABIERTOS|早已张开|ОБЪЯТЬЯ
+at-the-end-of-land|DONDE ACABA LA TIERRA|陆地尽头|НА КРАЮ СУШИ;a-white-tower|UNA TORRE BLANCA|一座白塔|БЕЛАЯ БАШНЯ
+turns-a-page|PASA UNA PÁGINA|翻过一页|ЛИСТАЕТ СТРАНИЦЫ;of-water|DE AGUA|水做的纸|ВОДЫ
+reads-me|ME LEE|读我|ЧИТАЕТ МЕНЯ;by-a-flash|EN UN DESTELLO|凭一瞬闪光|ВО ВСПЫШКЕ
+and-turns-again|Y VUELVE A GIRAR|再翻一页|И ЛИСТАЕТ ДАЛЬШЕ;on-the-next-page|EN LA PÁGINA SIGUIENTE|到了下一页|НА НОВОМ ЛИСТЕ
+i-am-already|YA ESTOY|我已经|Я УЖЕ;at-sea|EN ALTA MAR|身在海上|В МОРЕ
+the-tide-unpins|LA MAREA SUELTA|潮水解开|ОТЛИВ ОТВЯЗАЛ;the-little-boats|LAS BARQUITAS|小船们的别针|МАЛЫЕ ЛОДКИ
+one-by-one|UNA A UNA|一只又一只|ПО ОДНОЙ;i-let-go-too|YO TAMBIÉN ME SUELTO|我也松手|Я ТОЖЕ ОТПУСКАЮ
+on-the-receding-shore|EN LA COSTA QUE SE ALEJA|渐远的岸上|НА ДАЛЬНЕМ БЕРЕГУ;the-last-pine|EL ÚLTIMO PINO|最后一棵松|ПОСЛЕДНЯЯ СОСНА
+balances|SOSTIENE EN EQUILIBRIO|稳稳托着|ДЕРЖИТ В РАВНОВЕСИИ;a-drop-of-resin|UNA GOTA DE RESINA|一滴松脂|КАПЛЮ СМОЛЫ
+on-the-tip|EN LA PUNTA|恰在尖端|НА КОНЧИКЕ;of-a-needle|DE UNA AGUJA|一根松针上|ИГЛЫ
+in-the-lantern|EN LA LINTERNA|灯室里|В ФОНАРЕ;the-keeper|EL FARERO|守灯人|СМОТРИТЕЛЬ
+takes-a-rag|PASA UN TRAPO|拿一块布|ПОДНОСИТ ТРЯПКУ;to-a-speck-of-ash|POR UNA MOTA DE CENIZA|去擦一粒灰|К КРУПИНКЕ ЗОЛЫ
+the-speck-evades|LA MOTA ESQUIVA|灰粒躲开了|КРУПИНКА СКОЛЬЗИТ;his-thumb|SU PULGAR|他的拇指|МИМО ПАЛЬЦА
+outside-the-glass|AL OTRO LADO DEL VIDRIO|在玻璃外|ЗА СТЕКЛОМ;outside-his-reach|FUERA DE SU ALCANCE|在他够不到处|ВНЕ ДОСЯГАЕМОСТИ
+something-small|ALGO DIMINUTO|小小的什么|НЕЧТО КРОШЕЧНОЕ;has-taken-flight|HA ALZADO EL VUELO|已经起飞|ВЗЛЕТЕЛО
+a-gust-of-salt|UNA RÁFAGA DE SAL|一阵咸风|ПОРЫВ СОЛИ;my-tongue|MI LENGUA|我的舌头|МОЙ ЯЗЫК
+is-a-coil|ES UNA ESPIRAL|卷成一圈|ЗАВИТОК;of-dry-grass|DE HIERBA SECA|干枯的草|СУХОЙ ТРАВЫ
+i-unroll-it|LA DESENROLLO|我舒展开它|РАЗВЕРНУ ЕГО;for-one-bead|POR UNA PERLA|只为一滴|РАДИ БУСИНКИ
+of-sweet-rain|DE LLUVIA DULCE|甘甜的雨|СЛАДКОГО ДОЖДЯ;the-rest|EL RESTO|余下的|ОСТАЛЬНУЮ
+of-all-this-water|DE TODA ESTA AGUA|这无边的水|ВСЮ ЭТУ ВОДУ;i-cannot-drink|NO LO PUEDO BEBER|我都不能喝|МНЕ НЕ ВЫПИТЬ
+beneath-my-feet|BAJO MIS PIES|我脚下|ПОДО МНОЙ;a-herring-turns|GIRA UN ARENQUE|一条鲱鱼翻身|БЛЕСНУЛА СЕЛЬДЬ
+then-ten|LUEGO DIEZ|接着十条|ЗА НЕЮ ДЕСЯТОК;then-ten-acres|LUEGO DIEZ FANEGAS|转眼铺开十亩|А ТАМ ЦЕЛОЕ ПОЛЕ
+of-thin-silver|DE PLATA FINA|薄薄的白银|ТОНКОГО СЕРЕБРА;all-at-once|DE GOLPE|一瞬间|В ОДИН МИГ
+a-great-blade|UNA GRAN ESPADA|一柄巨刃|ОГРОМНЫЙ КЛИНОК;slips-back|SE DESLIZA DE NUEVO|悄悄滑回|СКОЛЬЗНУЛ НАЗАД
+into-the-sheath|EN LA VAINA|刀鞘之中|В НОЖНЫ;of-the-sea|DEL MAR|大海的鞘|МОРЯ
+red-buoy|BOYA ROJA|红浮标|КРАСНЫЙ БУЙ;tied-by-the-ankle|ATADA POR EL TOBILLO|脚踝系在|ЗА НОГУ ПРИВЯЗАН
+to-a-stone|A UNA PIEDRA|一块石头上|К КАМНЮ;i-hear-you-ring|TE OIGO SONAR|听你鸣响|СЛЫШУ ТВОЙ ЗВОН
+in-the-trough|EN EL SENO DE LA OLA|在浪谷里|ВО ВПАДИНЕ;i-see-you-toss|TE VEO SALTAR|见你颠簸|ВИЖУ ТВОЙ ВЗЛЁТ
+on-the-crest|EN LA CRESTA|在浪尖上|НА ГРЕБНЕ;what-would-you-do|QUÉ HARÍAS|你会怎样|ЧТО БЫ ТЫ СДЕЛАЛ
+if-i-could-bite|SI YO PUDIERA PARTIR|倘若我能|ПЕРЕКУСИ Я;the-chain-in-two|DE UN MORDISCO LA CADENA|一口咬断铁链|ТВОЮ ЦЕПЬ
+there-is-a-hill|HAY UNA COLINA|忽有一座山|ХОЛМ ВОЗНИК;where-no-hill-was|DONDE NO LA HABÍA|在无山处|ГДЕ НЕ БЫЛО ХОЛМА
+black-and-wet|NEGRA Y MOJADA|又黑又湿|ЧЁРНЫЙ И МОКРЫЙ;it-breathes|RESPIRA|它在呼吸|ОН ДЫШИТ
+a-garden-of-mist|UN JARDÍN DE BRUMA|一座雾花园|САД ТУМАНА;blooms-on-its-back|FLORECE EN SU LOMO|在它背上开花|ЦВЕТЁТ НА СПИНЕ
+i-fly-through-it|LO CRUZO EN VUELO|我穿雾而飞|ЛЕЧУ СКВОЗЬ НЕГО;and-for-a-mile|Y DURANTE UNA MILLA|飞出好几里|И ЦЕЛУЮ МИЛЮ
+i-smell|HUELO|我还带着|ПАХНУ;of-whale|A BALLENA|鲸的气味|КИТОМ
+my-sail-is-slack|MI VELA ESTÁ FLOJA|我的帆瘪着|ПАРУС ОБВИС;the-sailor-says|DICE EL MARINERO|水手说|ГОВОРИТ МОРЯК
+his-needle-waits|SU AGUJA ESPERA|他的针停在|ИГЛА ЗАМЕРЛА;halfway|A MITAD DE CAMINO|半途中|НА ПОЛПУТИ
+through-the-cloth|EN LA TELA|穿过一半的布|СКВОЗЬ ХОЛСТ;a-moth-goes-by|PASA UNA POLILLA|一只蛾飞过|ЛЕТИТ МОТЫЛЁК
+it-takes-so-little|HACE FALTA TAN POCO|只要那么一点|КАК МАЛО НУЖНО;wind-he-says|VIENTO DICE|风啊他说|ВЕТРА ГОВОРИТ ОН
+to-fill-a-sail|PARA HINCHAR UNA VELA|就能鼓起|ЧТОБ НАДУТЬ ПАРУС;that-size|DE ESE TAMAÑO|那么大的帆|ВЕЛИЧИНОЙ С НЕГО
+thunder-rips|EL TRUENO DESGARRA|雷声撕开|ГРОМ ПОРВАЛ;the-seam|LA COSTURA|一道缝|ШОВ
+all-the-rain|TODA LA LLUVIA|所有的雨|ВЕСЬ ДОЖДЬ;in-the-world|DEL MUNDO|全世界的|НА СВЕТЕ
+comes-through|ENTRA POR AHÍ|都涌进来|ХЛЫНУЛ ВНУТРЬ;i-take-shelter|ME COBIJO|我躲在|ПРЯЧУСЬ
+in-the-crook|EN EL RECODO|弯曲处|НА ИЗГИБЕ;of-a-cold|DE UNA FRÍA|冰冷的|ХОЛОДНОЙ
+blue-letter|LETRA AZUL|蓝色字母|СИНЕЙ БУКВЫ;of-lightning|DE RELÁMPAGO|闪电写的字|МОЛНИИ
+when-it-is-over|CUANDO TODO PASA|等一切过去|КОГДА ВСЁ СТИХЛО;the-water-sets|EL AGUA PONE|水面铺开|ВОДА ПОСТЕЛИЛА
+a-second-sky|OTRO CIELO|第二重天|ВТОРОЕ НЕБО;at-my-feet|A MIS PIES|在我脚边|К МОИМ НОГАМ
+one-star-above|UNA ESTRELLA ARRIBA|上面一颗星|ЗВЕЗДА ВВЕРХУ;one-star-below|OTRA ESTRELLA ABAJO|下面一颗星|ЗВЕЗДА ВНИЗУ
+i-choose-the-one|ELIJO LA QUE|我选那一颗|Я ВЫБРАЛ ТУ;a-passing-fin|UNA ALETA DE PASO|游过的鱼鳍|ЧТО ПЛАВНИК
+cannot|NO PUEDE|无法|НЕ СМОЖЕТ;break-in-two|PARTIR EN DOS|劈成两半的|РАССЕЧЬ НАДВОЕ
+up-the-long|POR LA LARGA|沿着漫长的|ПО ДЛИННОЙ;invisible-stair|ESCALERA INVISIBLE|看不见的阶梯|НЕЗРИМОЙ ЛЕСТНИЦЕ
+the-sea-had-made|QUE EL MAR HIZO|那是海造的|ЧТО МОРЕ СВИЛО;of-its-own-heat|CON SU PROPIO CALOR|用自身的热|ИЗ СВОЕГО ТЕПЛА
+i-climb|ASCIENDO|我向上爬|Я ПОДНИМАЮСЬ;each-time-i-look|CADA VEZ QUE MIRO|每当我看时|ВЗГЛЯНУ
+the-stair-is-gone|NO HAY ESCALERA|楼梯就消失|ЛЕСТНИЦЫ НЕТ;each-time-i-fall|CADA VEZ QUE CAIGO|每当我坠落|НАЧНУ ПАДАТЬ
+another-step|OTRO PELDAÑO|又一级台阶|НОВАЯ СТУПЕНЬ;is-there|ME ESPERA|就在那里|УЖЕ ТУТ
+a-cloud-lets-down|UNA NUBE DEJA CAER|一朵云垂下|ОБЛАКО ОПУСКАЕТ;its-roots|SUS RAÍCES|它的根|КОРНИ
+into-the-waves|ENTRE LAS OLAS|须尖伸入浪里|В ВОЛНЫ;i-rise-with-them|SUBO CON ELLAS|我随根上升|ПОДНИМАЮСЬ С НИМИ
+past-pale-seeds|MÁS ALLÁ DE PÁLIDAS SEMILLAS|飞过苍白的种子|МИМО БЛЕДНЫХ ЗЁРЕН;of-hail|DE GRANIZO|那是冰雹|ГРАДА
+past-the-last|MÁS ALLÁ DE LA ÚLTIMA|飞过最后|МИМО ПОСЛЕДНЕЙ;soft-beard|BARBA SUAVE|一绺柔须|МЯГКОЙ БОРОДКИ
+of-a-half-formed|DE UN COPO DE NIEVE|一朵初生的|ЕЩЁ НЕ ГОТОВОЙ;snowflake|A MEDIO HACER|雪花的须|СНЕЖИНКИ
+a-pilot-calls|UN PILOTO LLAMA|飞行员呼喊|ПИЛОТ КРИЧИТ;i-lost-a-star|PERDÍ UNA ESTRELLA|我丢了一颗星|Я ПОТЕРЯЛ ЗВЕЗДУ
+have-you-seen-it|LA HAS VISTO|你见过吗|ТЫ НЕ ВИДЕЛ;low-in-the-east|BAJA EN EL ESTE|低低挂在东方|НИЗКО НА ВОСТОКЕ
+a-little-green|ALGO VERDE|带一点绿|ЧУТЬ ЗЕЛЁНУЮ;i-need-it|LA NECESITO|我需要它|ОНА МНЕ НУЖНА
+to-get-home|PARA VOLVER A CASA|好回家|ЧТОБЫ ВЕРНУТЬСЯ;i-move-aside|ME HAGO A UN LADO|我让开身|Я ОТОДВИНУЛСЯ
+and-there|Y AHÍ|就在那里|И ВОТ;it-is|ESTÁ|它出现了|ОНА
+up-here|AQUÍ ARRIBA|在这高处|В ЭТОЙ ВЫСИ;the-sky-has-lost|EL CIELO HA PERDIDO|天空丢了|НЕБО ПОТЕРЯЛО
+its-thread|EL HILO|它的线|СВОЮ НИТЬ;the-stars-come-out|LAS ESTRELLAS SE SUELTAN|星星纷纷脱出|ЗВЁЗДЫ ВЫПАДАЮТ
+of-every-pattern|DE CADA DIBUJO|每一幅图案|ИЗ ВСЕХ УЗОРОВ;as-i-pass|CUANDO PASO|当我飞过|КОГДА Я ЛЕЧУ
+a-fish-is-free|UN PEZ ES LIBRE|一条鱼终于能|РЫБА ВОЛЬНА;to-leave-its-twin|DE DEJAR A SU GEMELO|游离它的孪生|ПОКИНУТЬ СЕСТРУ
+a-swan-to-rest|UN CISNE DE DESCANSAR|天鹅也能歇歇|ЛЕБЕДЬ РАССЛАБИТЬ;its-neck|EL CUELLO|它的长颈|ШЕЮ
+three-brass-studs|TRES TACHUELAS DE LATÓN|三枚铜钉|ТРИ МЕДНЫХ БЛЯШКИ;on-a-belt|EN UN CINTURÓN|在腰带上|НА ПОЯСЕ
+where-is-the-man|DÓNDE ESTÁ EL HOMBRE|那个人在哪儿|ГДЕ ЧЕЛОВЕК;who-wore-it|QUE LO LLEVABA|系着它|ЧТО ЕГО НОСИЛ
+out-all-night|LA NOCHE ENTERA|整夜在外|НОЧЬ НАПРОЛЁТ;the-hunter|EL CAZADOR|那位猎人|ОХОТНИК
+has-laid-aside|HA DEJADO A UN LADO|已放下|ОТЛОЖИЛ В СТОРОНУ;his-sword|LA ESPADA|他的剑|СВОЙ МЕЧ
+to-lift-a-moth|PARA QUITARSE UNA POLILLA|为托起一只蛾|ЧТОБЫ СНЯТЬ МОТЫЛЬКА;off-his-sleeve|DE LA MANGA|从他的袖上|С РУКАВА
+the-great-bear|LA OSA MAYOR|大熊星座|БОЛЬШАЯ МЕДВЕДИЦА;shakes-her-coat|SACUDE SU PELAJE|抖抖毛皮|ТРЯСЁТ ШУБОЙ
+a-fine-sleet|UNA FINA AGUANIEVE|一阵细雪|МЕЛКАЯ КРУПА;of-hot-sparks|DE CHISPAS ARDIENTES|是滚烫的火星|ГОРЯЧИХ ИСКР
+falls-on-my-head|CAE EN MI CABEZA|落在我头顶|ПАДАЕТ МНЕ НА ГОЛОВУ;she-wades-back-in|VUELVE A ENTRAR AL AGUA|她又涉水回去|ОНА ВХОДИТ В ВОДУ
+and-tests-the-ice|Y TANTEA EL HIELO|试探冰层|И ПРОБУЕТ ЛЁД;around-the-pole|EN TORNO AL POLO|围绕北极的冰|У ПОЛЮСА
+with-one|CON UNA|只用一只|ОДНОЙ;enormous-paw|ZARPA ENORME|巨大的脚掌|ОГРОМНОЙ ЛАПОЙ
+that-pale-road|AQUEL CAMINO PÁLIDO|那条苍白的路|СВЕТЛАЯ ДОРОГА;across-the-dark|QUE CRUZA LA SOMBRA|穿过黑暗|ЧЕРЕЗ МРАК
+is-all-windows|ES TODO VENTANAS|满是窗户|ВСЯ ИЗ ОКОН;lit-from-within|ENCENDIDAS POR DENTRO|从里面亮起|СВЕТЯЩИХСЯ ИЗНУТРИ
+how-many-hands|CUÁNTAS MANOS|多少双手|СКОЛЬКО ЛАДОНЕЙ;on-that-road|EN ESE CAMINO|在那条路上|НА ТОЙ ДОРОГЕ
+are-cupped|SE AHUECAN|正合成杯状|СЛОЖЕНЫ ЧАШЕЙ;around-a-match|EN TORNO A UN FÓSFORO|护着一根火柴|ВОКРУГ СПИЧКИ
+to-keep-the-draft|PARA QUE EL VIENTO|只为挡住|ЧТОБЫ НЕ ПРОНИК;from-getting-in|NO ENTRE|钻进来的风|СКВОЗНЯК
+the-moon-at-last|LA LUNA POR FIN|终于是月亮|НАКОНЕЦ ЛУНА;a-white-bowl|UN CUENCO BLANCO|一只白碗|БЕЛАЯ МИСКА
+full-of-dents|LLENO DE ABOLLADURAS|满身凹痕|ВСЯ ВО ВМЯТИНАХ;i-search-the-rim|BUSCO EN EL BORDE|我沿碗口|ИЩУ НА КРАЮ
+for-a-chip|UNA MUESCA|寻找一处缺口|ЩЕРБИНКУ;i-used-to-see|QUE ANTES VEÍA|那是我从前|ЧТО Я ВИДЕЛ
+from-the-garden|DESDE EL JARDÍN|常在花园看见的|ИЗ САДА;it-takes-me-half|ME LLEVA LA MITAD|我要花上整整|ТРАЧУ ПОЛЖИЗНИ
+a-lifetime|DE UNA VIDA|半辈子|ТОЛЬКО НА ТО;to-cross-it|CRUZARLA|才飞过它|ЧТОБ ПЕРЕСЕЧЬ ЕЁ
+ice-and-grit|HIELO Y ARENA|冰和沙砾|ЛЁД И ПЕСОК;a-comet-drags|UN COMETA ARRASTRA|彗星拖着|КОМЕТА ВЛАЧИТ
+its-tattered-hem|SU BORDE DESHILACHADO|破碎的衣摆|РВАНЫЙ ПОДОЛ;across-my-path|POR MI CAMINO|横过我的路|ПОПЕРЁК ПУТИ
+once-it-passed|UNA VEZ PASÓ|它曾经掠过|ОДНАЖДЫ ПРОШЛА;above-a-child|SOBRE UN NIÑO|一个孩子头顶|НАД РЕБЁНКОМ
+that-child-is-old|ESE NIÑO ES VIEJO|孩子已老|ДИТЯ СОСТАРИЛОСЬ;and-at-the-gate|Y SIGUE EN LA VERJA|却还在门边|А У ВОРОТ
+still-looking-up|MIRANDO AL CIELO|依然仰着头|ВСЁ ГЛЯДИТ В НЕБО;for-it|POR SI VUELVE|等它|ИЩЕТ ЕЁ
+here-is-a-world|AQUÍ HAY UN MUNDO|这里有颗星|ВОТ МИР;with-rings|CON ANILLOS|戴着圆环|В КОЛЬЦАХ
+they-seem-so-fine|PARECEN TAN FINOS|看来那么纤细|КАК ОНИ ТОНКИ;until-i-find|HASTA QUE ENCUENTRO|直到我发现|ПОКА НЕ ВСТРЕЧУ
+a-chunk-of-ice|UN TÉMPANO|一块冰|ГЛЫБУ ЛЬДА;as-big-as-home|TAN GRANDE COMO MI CASA|大得像家|ВЕЛИЧИНОЙ С ДОМ
+i-touch-it|LO TOCO|我轻轻一碰|КАСАЮСЬ ЛЬДА;it-turns|GIRA|它转过身|ОНА ПОВОРАЧИВАЕТСЯ
+and-shows-me|Y ME MUESTRA|给我看|И ПОКАЗЫВАЕТ МНЕ;the-sun-in-pieces|EL SOL EN PEDAZOS|碎成片的太阳|ОСКОЛКИ СОЛНЦА
+farther-still|MÁS LEJOS AÚN|再远一些|ЕЩЁ ДАЛЬШЕ;no-scent|NI UN OLOR|没有气味|НЕТ ЗАПАХА
+no-breath-of-air|NI UN SOPLO DE AIRE|没有一丝风|НИ ДУНОВЕНИЯ;i-beat-my-wings|BATO LAS ALAS|我拍打双翅|БЬЮ КРЫЛЬЯМИ
+against-nothing|CONTRA LA NADA|拍向虚无|О ПУСТОТУ;and-the-nothing|Y LA NADA|而那虚无|А ПУСТОТА
+lets-me-go|ME DEJA IR|任我前行|ОТПУСКАЕТ МЕНЯ;at-the-same-speed|A LA MISMA VELOCIDAD|以同样的速度|С ТОЙ ЖЕ СКОРОСТЬЮ
+in-the-same|EN LA MISMA|沿同一个|В ТОМ ЖЕ;direction|DIRECCIÓN|方向|НАПРАВЛЕНИИ
+i-turn-my-head|VUELVO LA CABEZA|我转过头|ЧУТЬ ПОВЕРНУ ГОЛОВУ;a-little|UN POCO|一点点|ЕДВА ЗАМЕТНО
+and-the-whole|Y TODA|于是整个|И ВСЁ;of-creation|LA CREACIÓN|大千世界|МИРОЗДАНИЕ
+slides-across|SE DESLIZA POR|便滑过|СКОЛЬЗИТ ПО;my-eye|MI OJO|我的眼睛|МОЕМУ ГЛАЗУ
+i-never-knew|NUNCA SUPE|我从不知道|Я И НЕ ЗНАЛ;how-much-could-fit|CUÁNTO CABÍA|可以装下这么多|СКОЛЬКО ВМЕСТИТСЯ
+on-the-head|EN LA CABEZA|在小小的|НА ГОЛОВКЕ;of-a-pin|DE UN ALFILER|针尖上|БУЛАВКИ
+a-pulse-of-light|UN PULSO DE LUZ|光跳了一下|ВСПЫШКА СВЕТА;a-pause|UNA PAUSA|停一停|ПАУЗА
+two-quick-beats|DOS LATIDOS RÁPIDOS|又急促地跳两下|ДВА БЫСТРЫХ УДАРА;i-know-that-knock|CONOZCO ESA LLAMADA|我认得这叩声|ЗНАКОМЫЙ СТУК
+the-branch|LA RAMA|那根树枝|ВЕТКА;of-the-old-pear|DEL VIEJO PERAL|老梨树的枝|СТАРОЙ ГРУШИ
+on-the-pane|EN EL CRISTAL|轻叩窗玻璃|В СТЕКЛО;when-the-wind|CUANDO EL VIENTO|每当风|КОГДА У ВЕТРА
+has-news|TRAE NOTICIAS|有了消息|ЕСТЬ ВЕСТИ;from-the-east|DEL ESTE|从东方带来|С ВОСТОКА
+which-way-is-east|POR DÓNDE QUEDA EL ESTE|哪边是东|ГДЕ ВОСТОК;i-ask-the-dark|PREGUNTO A LA SOMBRA|我问黑暗|СПРАШИВАЮ ТЬМУ
+the-dark-gives-me|LA SOMBRA ME DA|黑暗给了我|ТЬМА ДАЁТ МНЕ;a-thousand|MIL|一千个|ТЫСЯЧУ
+right-answers|RESPUESTAS CIERTAS|正确答案|ВЕРНЫХ ОТВЕТОВ;i-cup-my-wings|AHUECO LAS ALAS|我拢起翅膀|СЛАГАЮ КРЫЛЬЯ
+and-listen|Y ESCUCHO|静静倾听|И СЛУШАЮ;for-the-one|BUSCANDO LA QUE TIENE|要找到那一个|В КАКОМ ИЗ НИХ
+with-a-pear-tree|UN PERAL|有一棵梨树|РАСТЁТ ГРУША;at-the-end|AL FINAL|在尽头的|НА САМОМ КОНЦЕ
+a-blue-seed|UNA SEMILLA AZUL|一粒蓝种子|СИНЕЕ ЗЁРНЫШКО;in-a-crease|EN UN PLIEGUE|藏在褶皱里|В СКЛАДКЕ
+of-the-night|DE LA NOCHE|夜的褶皱|НОЧИ;i-bend-my-course|CURVO MI RUMBO|我弯过航线|МОЙ ПУТЬ ОГИБАЕТ
+around-its-weight|EN TORNO A SU PESO|绕着它的重量|ЕГО ТЯЖЕСТЬ;the-closer-i-get|CUANTO MÁS ME ACERCO|我越靠近|ЧЕМ БЛИЖЕ Я
+the-less-i-see|MENOS VEO|越看不见|ТЕМ МЕНЬШЕ ВИЖУ;of-the-stars|LAS ESTRELLAS|满天星光|ЗВЁЗД
+the-more-i-feel|MÁS SIENTO|却越能感到|ТЕМ СИЛЬНЕЕ ЧУЮ;the-pull|SU TIRÓN|那股牵引|ПРИТЯЖЕНЬЕ
+at-the-edge-of-air|AL FILO DEL AIRE|在空气边缘|НА КРАЮ ВОЗДУХА;i-open-my-wings|ABRO LAS ALAS|我张开翅膀|РАСКРОЮ КРЫЛЬЯ
+the-first-thin|EL PRIMER HILO|最初纤细的|ПЕРВЫЙ ТОНКИЙ;shred-of-wind|DE VIENTO|一缕风|КЛОЧОК ВЕТРА
+catches-in-them|SE PRENDE EN ELLAS|挂在翅上|ЦЕПЛЯЕТСЯ ЗА НИХ;like-a-nail|COMO UNA UÑA|像一枚钉子|КАК ГВОЗДЬ
+in-lace|EN EL ENCAJE|钩住花边|ЗА КРУЖЕВО;and-i-remember|Y RECUERDO|我又记起|И Я ВСПОМИНАЮ
+the-old-art|EL VIEJO ARTE|那门老手艺|ДРЕВНЕЕ ИСКУССТВО;of-a-slow-fall|DE CAER DESPACIO|缓缓飘落|МЕДЛЕННО ПАДАТЬ
+the-ocean|EL OCÉANO|海洋|ОКЕАН;is-still-there|SIGUE AHÍ|依然在那里|ВСЁ НА МЕСТЕ
+mending-the-tear|REMENDANDO EL DESGARRÓN|缝补那道裂口|ШТОПАЕТ ПРОРЕХУ;the-storm-made|QUE ABRIÓ LA TORMENTA|暴风留下的|ПОСЛЕ БУРИ
+its-busy-needles|SUS AGUJAS AFANOSAS|它忙碌的针|ПРОВОРНЫЕ ИГЛЫ;dip-and-rise|SE HUNDEN Y SUBEN|忽下忽上|НЫРЯЮТ И ВСПЛЫВАЮТ
+the-fishing-boats|LOS BARCOS DE PESCA|那些渔船|РЫБАЦКИЕ ЛОДКИ;have-changed|HAN CAMBIADO|已调换|ПОМЕНЯЛИСЬ
+their-places|DE LUGAR|彼此的位置|МЕСТАМИ;in-the-cloth|EN LA TELA|在这匹布上|В ПОЛОТНЕ
+a-familiar-flash|UN DESTELLO FAMILIAR|熟悉的一闪|ЗНАКОМАЯ ВСПЫШКА;then-darkness|LUEGO LA SOMBRA|接着黑暗|ПОТОМ ТЕМНОТА
+then-the-flash|LUEGO EL DESTELLO|又是一闪|И СНОВА ВСПЫШКА;the-keeper-stands|EL FARERO ESTÁ DE PIE|守灯人站着|СМОТРИТЕЛЬ СТОИТ
+with-his-coat-on|CON EL ABRIGO PUESTO|正披上外套|НАДЕВАЯ ПАЛЬТО;one-arm-in|UN BRAZO DENTRO|一臂已穿进|РУКА В РУКАВЕ
+one-arm-out|UN BRAZO FUERA|一臂还在外|ДРУГАЯ СНАРУЖИ;i-have-been-gone|HE TARDADO EN VOLVER|我离开了|Я ОТСУТСТВОВАЛ
+the-time-it-takes|LO QUE SE TARDA|刚好这么久|РОВНО СТОЛЬКО;to-find-a-sleeve|EN HALLAR UNA MANGA|够找一只衣袖|ЧТОБ НАЙТИ РУКАВ
+the-pear-tree|EL PERAL|那棵梨树|ГРУША;is-in-flower|ESTÁ EN FLOR|正开着花|В ЦВЕТУ
+one-white-petal|UN PÉTALO BLANCO|一片白花瓣|БЕЛЫЙ ЛЕПЕСТОК;is-trying-to-fly|INTENTA VOLAR|努力想要飞|ПРОБУЕТ ЛЕТЕТЬ
+against-the-wind|CONTRA EL VIENTO|逆着风|ПРОТИВ ВЕТРА;the-child-inside|EL NIÑO DESDE DENTRO|屋里的孩子|МАЛЬЧИК В ДОМЕ
+unlatches|ABRE EL PESTILLO|拔开窗闩|ОТПИРАЕТ;the-lower-pane|DEL VIDRIO DE ABAJO|推开下半扇窗|НИЖНЮЮ СТВОРКУ
+to-let|PARA DEJAR|好让|ЧТОБЫ ВПУСТИТЬ;the-petal-in|ENTRAR AL PÉTALO|那花瓣进来|ЛЕПЕСТОК
+beside-the-bed|JUNTO A LA CAMA|床边|У КРОВАТИ;a-lamp-is-lit|ARDE UNA LÁMPARA|一盏灯亮着|ГОРИТ ЛАМПА
+the-last-inch|EL ÚLTIMO TRECHO|最后一寸|ПОСЛЕДНИЙ ВЕРШОК;of-its-wick|DE SU MECHA|小小的灯芯|ЕЁ ФИТИЛЯ
+leans-toward-me|SE INCLINA HACIA MÍ|向我倾身|КЛОНИТСЯ КО МНЕ;little-traveller|PEQUEÑA VIAJERA|小旅人|МАЛЕНЬКИЙ СТРАННИК
+was-the-sun|QUEDABA EL SOL|是太阳|РАЗВЕ СОЛНЦЕ;too-far|DEMASIADO LEJOS|太远了吗|СЛИШКОМ ДАЛЕКО
+was-the-moon|ERA LA LUNA|是月亮|РАЗВЕ ЛУНА;too-cold|DEMASIADO FRÍA|太冷了吗|СЛИШКОМ ХОЛОДНА
+i-have-crossed|HE CRUZADO|我穿越了|Я ПЕРЕСЁК;the-great-dark|LA INMENSA NOCHE|辽阔的黑暗|ВЕЛИКУЮ ТЬМУ
+to-tell-you-this|PARA DECIRTE ESTO|只为告诉你|ЧТОБЫ СКАЗАТЬ ТЕБЕ;neither-light|NINGUNA DE ESAS LUCES|那两道光|НИ ТО НИ ДРУГОЕ
+ever-needed-me|NECESITÓ JAMÁS|从不曾需要我|НЕ НУЖДАЛОСЬ ВО МНЕ;to-shelter-it|QUE YO LA AMPARASE|为它们挡风|ЧТОБ Я УКРЫЛ ИХ
+see-how-still|MIRA QUÉ QUIETAS|你看多么安静|СМОТРИ КАК ТИХО;i-hold-my-wings|TENGO LAS ALAS|我双翅纹丝不动|ДЕРЖУ Я КРЫЛЬЯ
+when-the-door|CUANDO LA PUERTA|当那扇门|КОГДА ДВЕРЬ;swings-wide|SE ABRE DE PAR EN PAR|迎风敞开|РАСПАХНУТА НАСТЕЖЬ
+the-child-stirs|EL NIÑO SE MUEVE|孩子动了动|ДИТЯ ШЕВЕЛЬНУЛОСЬ;a-bird-tries-out|UN PÁJARO ENSAYA|鸟儿试唱|ПТИЦА ПРОБУЕТ
+a-single-note|UNA SOLA NOTA|一声清音|ОДНУ НОТУ;the-room|EL CUARTO|这间屋子|КОМНАТА
+comes-back|VUELVE|又回来了|ВОЗВРАЩАЕТСЯ;one-thing-at-a-time|COSA POR COSA|一件接一件|ВЕЩЬ ЗА ВЕЩЬЮ
+a-chair|UNA SILLA|一把椅子|СТУЛ;a-basin|UNA PALANGANA|一只脸盆|ТАЗ
+a-blue-shoe|UN ZAPATO AZUL|一只蓝鞋|СИНИЙ БАШМАК;beneath-the-chair|BAJO LA SILLA|在椅子底下|ПОД СТУЛОМ
+the-sun-comes-in|EL SOL ENTRA|阳光进来|СОЛНЦЕ ВХОДИТ;without-a-sound|SIN HACER RUIDO|悄然无声|БЕЗЗВУЧНО
+the-lamp-goes-out|LA LÁMPARA SE APAGA|灯熄了|ЛАМПА ГАСНЕТ;one-thread|UN HILO|一根细线|ОДНА НИТЬ
+of-smoke|DE HUMO|青烟的线|ДЫМА;stitches-the-two|LOS COSE|把它们俩|СШИВАЕТ ИХ
+together|EL UNO AL OTRO|缝在一起|ВМЕСТЕ;then-slips|LUEGO SE CUELA|随后溜过|ПОТОМ СКОЛЬЗИТ
+through-the-eye|POR EL OJO|那枚针眼|СКВОЗЬ УШКО;of-morning|DE LA MAÑANA|清晨的针眼|УТРА
+on-the-curtain|EN LA CORTINA|窗帘上|НА ЗАНАВЕСКЕ;i-close-my-wings|CIERRO LAS ALAS|我合拢翅膀|СКЛАДЫВАЮ КРЫЛЬЯ
+the-child-counts|EL NIÑO CUENTA|孩子数着|РЕБЁНОК СЧИТАЕТ;the-spots|LAS MANCHAS|点点斑纹|ПЯТНЫШКИ
+on-my-back|DE MI ESPALDA|就在我背上|НА МОЕЙ СПИНЕ;and-joins-them|Y LAS UNE|再把它们相连|И СОЕДИНЯЕТ ИХ
+with-a-finger|CON UN DEDO|用一根手指|ПАЛЬЦЕМ;at-last|POR FIN|终于|НАКОНЕЦ
+i-am-the-sky|SOY EL CIELO|我就是天空|Я НЕБО;and-i-am-home|Y ESTOY EN CASA|我到家了|И Я ДОМА
+`;
+      }
       function anthology() {
         return [
           { id: "swarth", title: "Moths", author: "Hélène Swarth", lang: "FR", url: "https://fr.wikisource.org/wiki/Octobre_en_fleur/2/016", pages: [

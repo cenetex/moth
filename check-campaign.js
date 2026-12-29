@@ -654,4 +654,50 @@ vm.runInContext(`
   while (tunnel) flyThrough(1 / 60);
   assert(daily && !soloCampaign && results.worlds && campaignCleared() === STAGES.length);
 `, arrivals);
+storage.clear();
+vm.runInContext(`
+  assert.equal(localized.size, STAGES.length);
+  assert.equal(MORSE.Ñ, "--.--");
+  assert.equal(MORSE.Ё, MORSE.Е);
+  assert.equal(MORSE.Ъ, MORSE.Ь);
+  assert.equal(MORSE.Ш, "----");
+  assert.equal(telegraph.get("飞"), "7378");
+  assert.equal(telegraph.get("亮"), "0081");
+  assert.equal(letterCodes("亮").join(" "), "- - -.. .-");
+  const first = ["MOTH", "POLILLA", "飞蛾", "МОТЫЛЁК"];
+  const sky = w.nodes.map(n => [n.x,n.y]);
+  for (const [k, code] of languages.entries()) {
+    setLang(code);
+    assert.equal(campaignCleared(), 0);
+    assert.equal(levelText(STAGES[0]), first[k]);
+    assert.deepEqual(w.nodes.map(n => [n.x,n.y]), sky, "one opening sky in every language");
+    const pattern = [/^[A-Z ]+$/, /^[A-ZÁÉÍÓÚÜÑ ]+$/, /^[一-鿿]+$/, /^[А-ЯЁ ]+$/][k];
+    for (const [i, stage] of STAGES.entries()) {
+      const s = signalFor(i), line = levelText(stage);
+      assert(pattern.test(line) && line.trim() === line && !line.includes("  "), stage.id + " " + code);
+      assert.equal(s.letters.join(""), line.replaceAll(" ", ""));
+      assert.equal(s.beats.length, s.rows.reduce((n,r) => n + r.needs.length, 0));
+      const cost = s.rows.reduce((n,r) => n + r.needs.reduce((a,b) => a+b, 0), 0);
+      assert(cost > 0 && cost <= 200, stage.id + " " + code + " " + cost);
+      if (code === "zh") for (const c of s.letters) assert(/^[0-9]{4}$/.test(telegraph.get(c)));
+    }
+    unlockStages(k + 1);
+    selectStage(k + 1);
+    const signal = signals[w.stage];
+    for (let n = 0; n < signal.rows[0].needs.reduce((a,b) => a+b, 0); n++) recordSignal({ type:"plain", r:20 }, 0);
+    assert.equal(signal.index, 1);
+    assert.equal(signal.best[0], 1);
+  }
+  for (const [k, code] of languages.entries()) {
+    setLang(code);
+    assert.equal(campaignCleared(), k + 1);
+    assert.equal(w.stage, k + 1);
+    assert.equal(signals[w.stage].index, 1);
+    assert.equal(signals[w.stage].best[0], 1);
+    assert(!cleared(k + 1));
+  }
+  setLang("en");
+  assert.equal(campaignKey, "moth.worlds.lamp.v2.cleared");
+  assert.equal(signalFor(0).key, "moth.worlds.lamp.v2.groups.moth.MOTH");
+`, campaignContext());
 console.log("Campaign and classic replay checks passed.");
