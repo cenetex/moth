@@ -682,14 +682,29 @@ vm.runInContext(`
   assert.equal(wordRank([2,0,2], 0, 3), 0, "missing records stay neutral");
   assert.equal(anthologyStart, 10);
   assert.equal(STAGES[anthologyStart].id, "swarth:1");
-  assert.equal(versesStart, 590);
+  assert.equal(versesStart, 515);
   assert(STAGES[versesStart - 1].word.endsWith("LET THOSE WHO HAVE A HEART TAKE IT TO HEART"));
-  assert.equal(STAGES[versesStart].word, "I GO BAREFOOT");
-  assert.equal(STAGES.length, 1590);
+  assert.equal(STAGES[versesStart].word, "I HAVE CROSSED");
+  assert.equal(STAGES.length, 525);
   assert.equal(signals.filter(Boolean).length, 1, "only build Morse rows for visited stages");
-  const stanzas = poem().trim().split(/\\n\\n/);
-  assert.equal(stanzas.length, 100);
-  assert(stanzas.every(s => s.split("\\n").length === 10));
+  assert.equal(BOOK.length, 580);
+  assert.deepEqual(BOOK.filter(s => !stageIds.has(s.id)).map(s => s.work.id).filter((id, i, all) => id !== all[i - 1]),
+    [1,2,3,4,5,6,7,8].map(n => "ahli-" + n), "only the dedications stay in the book");
+  assert(BOOK.every((s, i) => s.plate === i), "each page keeps the plate painted for it");
+  const tones = new Map();
+  for (const [i, stage] of STAGES.entries()) if (stage.work) {
+    const poet = stage.work.id.split("-")[0], { kind, hue, accent } = skyFor(i), label = stageLabel(i);
+    assert(stage.look.scenes.includes(kind), stage.id + " stays in its poet's landscape");
+    assert(Math.abs(accent - stage.look.accent) <= 5);
+    assert.equal(!!label.part, poet === "ahli", "only Ahlī carries the name of an act");
+    tones.set(poet, stage.look);
+  }
+  assert.equal(tones.size, 10);
+  const looks = [...tones.values()];
+  looks.forEach((a, i) => looks.slice(i + 1).forEach(b => {
+    const gap = Math.abs(a.accent - b.accent);
+    assert(Math.min(gap, 360 - gap) > 10, "each poet has a colour of their own");
+  }));
   assert.equal(levelNeeds(14).join(), "8", "Classic keeps its long streaks");
   assert.equal(new Set(STAGES.map(s => s.id)).size, STAGES.length);
   unlockStages(STAGES.length);
@@ -729,7 +744,7 @@ vm.runInContext(`
     }
     if (!stage.work) assert(cost <= 68 && letters.length <= 18 && stage.word.length <= 22 && stage.word.split(" ").length <= 5, stage.word);
     if (i < openingLength) assert.equal(cost, costs[i]);
-    if (i % 10 === 0) assert(stage.plain);
+    if (!i || i === versesStart || stage.plate % 10 === 0) assert(stage.plain);
     const rhythm = beats.map(b => (b.gap === 160 ? "." : "-") + (b.boundary ? " / " : b.rest ? " " : ""));
     assert.equal(rhythm.join(""), stage.word.split(" ").map(word => Array.from(word, c => MORSE[c]).join(" ")).join(" / ") + " / ",
       "the sky follows every letter and word break");
@@ -1052,8 +1067,13 @@ library.assert = assert;
 vm.runInContext(`
   const book = STAGES.slice(anthologyStart, versesStart);
   const works = book.filter(s => !s.page).map(s => s.work);
-  assert.equal(works.length, 70);
-  assert.equal(new Set(book.map(s => s.word)).size, 580);
+  assert.equal(works.length, 62);
+  assert.deepEqual(works.filter(w => w.id.startsWith("ahli")).map(w => +w.id.slice(5)), Array.from({ length: 36 }, (_, i) => i + 9),
+    "Ahlī's story stays in order");
+  const after = id => works[works.findIndex(w => w.id === id) - 1].id;
+  assert.equal(after("onofri"), "ahli-22");
+  assert.equal(after("shiki"), "ahli-43");
+  assert.equal(new Set(book.map(s => s.word)).size, 505);
   for (const [index, s] of book.entries()) {
     const [english, , quote] = s.work.pages[s.page];
     assert(english.join(" ").includes(quote), "quote from page " + (index + 1));
@@ -1088,6 +1108,7 @@ vm.runInContext(`
     ...[24,15,6,19,15,23,29,13,15,23,16,23,18,15,18,29,22,24,35,29,19,19,15,38,43,
       22,21,27,23,39,17,17,15,21,26,26,28,35,13,24,17,36,33,22].map(n => 2*n)];
   assert.equal(counts.slice(26).reduce((a,b) => a+b) / 2, 1007);
+  const lineCounts = new Map(anthology().map((work, i) => [work.id, counts[i]]));
   unlockStages(anthologyStart);
   selectStage(anthologyStart - 1, true);
   assert.equal(reading.lines.at(-1).line, "THE MOON CALLS ME HOME");
@@ -1113,9 +1134,7 @@ vm.runInContext(`
   unlockStages(versesStart);
   selectStage(anthologyStart - 1, true);
   let pages = 0;
-  for (const [i, work] of works.entries()) {
-    if (i >= 26) assert.equal(work.id, "ahli-" + (i - 25));
-    else if (i >= 8) assert.equal(work.id, "attar-" + (i - 7));
+  for (const work of works) {
     let lines = 0;
     for (const [page, [english, original]] of work.pages.entries()) {
       adjacentPage(1)();
@@ -1131,7 +1150,7 @@ vm.runInContext(`
       lines += english.length;
       pages++;
     }
-    assert.equal(lines, counts[i], work.id);
+    assert.equal(lines, lineCounts.get(work.id), work.id);
   }
   assert(!adjacentPage(1), "the book does not reveal a locked stanza");
   unlockStages(STAGES.length);
@@ -1140,7 +1159,7 @@ vm.runInContext(`
     assert.equal(reading.start, i);
     assert.deepEqual(reading.lines.map(r => r.line), STAGES.slice(i, i + stanzaLength).map(s => s.word));
   }
-  assert.equal(reading.lines.at(-1).line, "AND I AM HOME");
+  assert.equal(reading.lines.at(-1).line, "SWINGS WIDE");
   assert(!adjacentPage(1));
   for (let i = STAGES.length - stanzaLength; i >= versesStart; i -= stanzaLength) adjacentPage(-1)();
   assert.equal(reading.start, versesStart - 1);
@@ -1280,11 +1299,11 @@ vm.runInContext(`
   }
   selectStage(STAGES.length - 1);
   press();
-  assert.equal(STAGES[w.stage].word, "AND I AM HOME");
+  assert.equal(STAGES[w.stage].word, "SWINGS WIDE");
   openWormhole();
   enterWormhole();
   flyThrough(FLIGHT_SECONDS);
-  assert.deepEqual(tunnel.passage.lines, ["AND I AM HOME"], "the final line survives the return to the trail");
+  assert.deepEqual(tunnel.passage.lines, ["SWINGS WIDE"], "the final line survives the return to the trail");
   for (let i = 0; i < 160 && tunnel; i++) flyThrough(.1);
   assert(!tunnel);
   assert(daily && !soloCampaign && results.worlds && campaignCleared() === STAGES.length);
@@ -1348,7 +1367,7 @@ vm.runInContext(`
 `, campaignContext());
 storage.clear();
 vm.runInContext(`
-  assert.equal(localized.size, STAGES.length);
+  assert.equal(localized.size, STAGES.length + 75);
   assert.equal(MORSE.Ñ, "--.--");
   assert.equal(MORSE.Ё, MORSE.Е);
   assert.equal(MORSE.Ъ, MORSE.Ь);
@@ -1461,8 +1480,8 @@ vm.runInContext(`
       assert(primary.verse.every(line => line.trim() && !line.includes("|")));
       total += primary.verse.length;
     }
-    assert.equal(total, 2212);
-    selectStage(anthologyStart + 27, true);
+    assert.equal(total, 1924);
+    selectStage(STAGES.findIndex(s => s.id === "chen:1"), true);
     const first = reading.lines.map(r => r.line);
     showPage(true);
     adjacentPage(1)();

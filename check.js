@@ -1171,13 +1171,21 @@ const post = (port, body) =>
     run("unlockStages(anthologyStart); selectStage(anthologyStart)");
     assert.equal(run("signals[w.stage].marks.length"), 0, "the new book starts with a fresh signal");
     for (const [key, value] of Object.entries(old)) assert.equal(localStorage.getItem(key), value);
-    for (const stage of [10, 11, 340, 589, 590, 591, 600, 1009, 1589, 1590]) {
+    for (const stage of [10, 11, 340, 514, 515, 516, 524, 525]) {
       const context = game("", "", { localStorage });
       vm.runInContext(`unlockStages(${stage})`, context);
       const restored = game("", "", { localStorage });
       assert.equal(vm.runInContext("campaignCleared()", restored), stage);
-      assert.equal(vm.runInContext("w.stage", restored), Math.min(stage, 1589));
+      assert.equal(vm.runInContext("w.stage", restored), Math.min(stage, 524));
     }
+    // Progress saved in the old book order keeps every finished page and resumes at the first unread one.
+    const page = run("JSON.stringify([...STAGES.slice(0, 10).map(s => s.id), ...BOOK.map(s => s.id)])");
+    localStorage.setItem("moth.worlds.lamp.v2.cleared", JSON.stringify(JSON.parse(page).slice(0, 300)));
+    const moved = game("", "", { localStorage });
+    const next = vm.runInContext("campaignCleared()", moved);
+    const saved = new Set(JSON.parse(page).slice(0, 300));
+    assert(next > 150 && !saved.has(vm.runInContext("STAGES[campaignCleared()].id", moved)));
+    assert(vm.runInContext("cleared(STAGES.findIndex(s => s.id === 'bryusov:4'))", moved), "a finished guest stays finished");
   }
 
   {
@@ -1720,7 +1728,7 @@ const post = (port, body) =>
       drawJourney(1);
       return [decoded.join(""), marks.slice(0,4)];
     })()`, hudGame());
-    assert.equal(preview[0], "不知哪个恶天使在");
+    assert.equal(preview[0], "不知哪个恶天使在Hélène Swarth", "the poet signs the flight");
     assert.equal(preview[1].length, 4);
     assert(preview[1].every(([digit,x,y], i) => i === digit && x === preview[1][0][1] && (!i || y > preview[1][i-1][2])),
       "Chinese keeps all four digits stacked");
@@ -1749,7 +1757,8 @@ const post = (port, body) =>
       labels.length = 0;
       fly("drawJourney(1)");
       assert.equal(labels[0], "‹");
-      const visible = labels.slice(1).join("");
+      assert.equal(labels.at(-1), fly("stageLabel(w.stage).name"), "the flight names its poem");
+      const visible = labels.slice(1, -1).join("");
       assert(prefix.endsWith(visible) && visible.length >= Math.min(prefix.length, 5),
         JSON.stringify({ prefix, visible, width: fly("W") }));
       assert.equal(fly('signals[w.stage].letters.slice(0, signals[w.stage].index).join("")'), prefix.replace("?", ""));
@@ -1809,7 +1818,7 @@ const post = (port, body) =>
         land(mkNode(0, -600, 20), true, 0, 20, 0);
         w.runT += 1; scrT += 1;
         const stars = [], marks = [], letters = [];
-        text = (c, x, y, size) => { if (c !== "‹") letters.push({ x, y: y - size * .36 }); };
+        text = (c, x, y, size) => { if (c !== "‹" && c.length === 1) letters.push({ x, y: y - size * .36 }); };
         let links = 0;
         questStar = (x, y, r, color, lit, stroke) => { if (!stroke) stars.push({ x, y, r }); };
         questLink = () => links++;
@@ -1979,7 +1988,7 @@ const post = (port, body) =>
       store(s.key, "1".repeat(s.rows[prefix.length].offset));
       selectStage(stage); press();
       const anchors = [], cues = [];
-      text = (c, x, y) => { if (c !== "‹") anchors.push([c, x, y]); };
+      text = (c, x, y) => { if (c !== "‹" && c.length === 1) anchors.push([c, x, y]); };
       drawQuestStars = (row, x, y) => cues.push([row.letter, x, y]);
       const sample = () => {
         anchors.length = 0; scrT += .3;
@@ -2140,8 +2149,8 @@ const post = (port, body) =>
     stop("Leave");
     trail("unlockStages(versesStart + 2); selectStage(versesStart + 2)");
     readTrail();
-    stop("i-go-barefoot");
-    assert.deepEqual(readTrail(), ["I GO BAREFOOT", "ALL SIX FEET"], "stay within the selected stanza");
+    stop("i-have-crossed");
+    assert.deepEqual(readTrail(), ["I HAVE CROSSED", "THE GREAT DARK"], "stay within the selected stanza");
     trail("press()");
     assert(trail("soloCampaign && w.stage === versesStart && campaignCleared() === versesStart + 2"), "replay the selected line without losing progress");
 

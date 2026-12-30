@@ -258,6 +258,7 @@
         "GLOBAL HIGH  {score}": "RÉCORD GLOBAL  {score}",
         WORLDS: "MUNDOS",
         "THE LAMP AND THE MOON": "LA LÁMPARA Y LA LUNA",
+        "OVERTURE": "OBERTURA", "THE FEAST": "EL FESTÍN", "THE WIND": "EL VIENTO", "THE DESERT": "EL DESIERTO", "THE LANTERN": "EL FANAL", "THE LIGHT": "LA LUZ", "THE FIRE": "EL FUEGO", "THE MOTH ANSWERS": "LA POLILLA RESPONDE",
         "World changed": "El mundo cambió",
         "Stage locked": "Etapa bloqueada",
         "Saving…": "Guardando…",
@@ -332,6 +333,7 @@
       const ZH = {
         "Moth. Press space or tap to leap to the next light.": "飞蛾。按空格或轻触屏幕，跃向下一点光。",
         "TAP TO LEAP": "轻触起飞", WORLDS: "诗境", "THE LAMP AND THE MOON": "灯与月",
+        "OVERTURE": "序曲", "THE FEAST": "盛宴", "THE WIND": "风", "THE DESERT": "荒漠", "THE LANTERN": "灯笼", "THE LIGHT": "光", "THE FIRE": "火", "THE MOTH ANSWERS": "飞蛾作答",
         "ZONE {n}": "第 {n} 区", EMBER: "余烬", DRIFT: "漂流", TWINS: "双星", PULSAR: "脉冲星",
         HORIZON: "地平线", "DEEP SKY": "深空", COMET: "彗星", "SLOW TIME": "时光放缓",
         "BURNED OUT": "燃尽", "THE HOLE FALLS BACK": "黑洞退去", "FREE BOUNCE": "免费反弹",
@@ -347,6 +349,7 @@
       const RU = {
         "Moth. Press space or tap to leap to the next light.": "Мотылёк. Коснитесь экрана или нажмите пробел для прыжка к свету.",
         "TAP TO LEAP": "КОСНИСЬ И ЛЕТИ", WORLDS: "МИРЫ", "THE LAMP AND THE MOON": "ЛАМПА И ЛУНА",
+        "OVERTURE": "УВЕРТЮРА", "THE FEAST": "ПИР", "THE WIND": "ВЕТЕР", "THE DESERT": "ПУСТЫНЯ", "THE LANTERN": "ФОНАРЬ", "THE LIGHT": "СВЕТ", "THE FIRE": "ОГОНЬ", "THE MOTH ANSWERS": "МОТЫЛЁК ОТВЕЧАЕТ",
         "ZONE {n}": "ЗОНА {n}", EMBER: "ИСКРА", DRIFT: "ДРЕЙФ", TWINS: "БЛИЗНЕЦЫ", PULSAR: "ПУЛЬСАР",
         HORIZON: "ГОРИЗОНТ", "DEEP SKY": "ГЛУБЬ НЕБА", COMET: "КОМЕТА", "SLOW TIME": "ЗАМЕДЛЕНИЕ",
         "BURNED OUT": "СГОРЕЛ", "THE HOLE FALLS BACK": "ЧЁРНАЯ ДЫРА ОТСТУПАЕТ", "FREE BOUNCE": "ОТСКОК В ПОДАРОК",
@@ -462,9 +465,11 @@
         const variants = { 咦: "呀", 嚓: "哒", 捡: "拾", 攥: "握", 咝: "嘶", 蹿: "窜" };
         return words.replaceAll(" ", "").replace(/[咦嚓捡攥咝蹿]/g, ch => variants[ch]);
       }
+      // Book order fixes each page's stars, plate and saved records. PARTS sets the playing order.
+      const BOOK = [];
       for (const work of anthology()) {
         for (const [page, [lines, , quote, previous]] of work.pages.entries()) {
-          const i = STAGES.length - anthologyStart;
+          const i = BOOK.length;
           const mix = i % 10 ? skies[1 + i % (skies.length - 1)] : skies[0];
           const theme = Math.floor(i / 5) % 2 ? "JUNGLE" : "NIGHT SKY";
           const id = work.id + ":" + (page + 1);
@@ -474,17 +479,50 @@
             const offset = word.slice(0, word.indexOf(stage.word)).replaceAll(" ", "").length;
             stage.previous = { word, offset };
           }
-          STAGES.push({ ...stage, id, work, page, excerpt: stage.word,
+          BOOK.push({ ...stage, id, work, page, plate: i, excerpt: stage.word,
             word: morseWords(lines.join(" ")), question: lines.at(-1).endsWith("?") });
         }
       }
+      // Ahlī's story runs in order. Guests arrive where the plot calls for them.
+      // Ahlī always glows candle gold. Each guest has one landscape and one colour of their own.
+      const PARTS = [
+        { name: "OVERTURE", hue: 28, scenes: ["lantern"], works: "swarth ahli-9" },
+        { name: "THE FEAST", hue: 350, scenes: ["lantern", "rose"],
+          works: "ahli-10 ahli-11 ahli-12 attar-17 attar-18 ahli-13 clotilde ahli-14 attar-7 ahli-15 attar-4 ahli-16 chen attar-2 ahli-17 attar-5 ahli-18 ahli-19" },
+        { name: "THE WIND", hue: 8, scenes: ["harbour"], works: "ahli-20 attar-9 ahli-21 ahli-22 onofri ahli-23 attar-8" },
+        { name: "THE DESERT", hue: 24, scenes: ["dunes"], works: "ahli-24 attar-1 ahli-25 attar-11 ahli-26 attar-13 ahli-27 ahli-28 sturm" },
+        { name: "THE LANTERN", hue: 355, scenes: ["lantern", "loom"],
+          works: "ahli-29 attar-10 ahli-30 ahli-31 ahli-32 attar-12 ahli-33 attar-14 ahli-34 ahli-35 ahli-36 ahli-37" },
+        { name: "THE LIGHT", hue: 33, scenes: ["dawn"], works: "ahli-38 ahli-39 attar-16 ahli-40 ahli-41 costa attar-15 bryusov" },
+        { name: "THE FIRE", hue: 14, scenes: ["cinders"], works: "ahli-42 attar-3 attar-6 ahli-43 shiki ahli-44" },
+      ];
+      const GUESTS = {
+        swarth: { hue: 282, accent: 292, scenes: ["wings"] },
+        clotilde: { hue: 322, accent: 326, scenes: ["rose"] },
+        chen: { hue: 150, accent: 152, scenes: ["loom"] },
+        onofri: { hue: 238, accent: 232, scenes: ["moon"] },
+        sturm: { hue: 92, accent: 82, scenes: ["grove"] },
+        costa: { hue: 172, accent: 126, scenes: ["tide"] },
+        bryusov: { hue: 208, accent: 200, scenes: ["winter"] },
+        shiki: { hue: 262, accent: 262, scenes: ["peaks"] },
+        attar: { hue: 184, accent: 178, scenes: ["city"] },
+      };
+      for (const [part, { hue, scenes, works }] of PARTS.entries()) {
+        for (const id of works.split(" ")) {
+          const look = GUESTS[id.split("-")[0]] || { hue, accent: 40, scenes };
+          STAGES.push(...BOOK.filter(s => s.work.id === id).map(s => ({ ...s, part, look })));
+        }
+      }
       const versesStart = STAGES.length;
-      const verses = poem().trim().split(/\n+/);
-      for (const [i, line] of verses.entries()) {
-        const stanza = Math.floor(i / stanzaLength), place = i % stanzaLength;
-        const jungle = stanza < 33 ? stanza % 4 !== 3 : stanza < 66 ? stanza % 3 === 0 : stanza >= 96;
-        const mix = place === 0 ? skies[0] : skies[1 + (stanza + place - 1) % (skies.length - 1)];
-        STAGES.push(signalStage(line, jungle ? "JUNGLE" : "NIGHT SKY", mix));
+      const ENDING = "THE MOTH ANSWERS";
+      for (const [i, line] of ["I HAVE CROSSED", "THE GREAT DARK", "TO TELL YOU THIS", "NEITHER LIGHT", "EVER NEEDED ME",
+        "TO SHELTER IT", "SEE HOW STILL", "I HOLD MY WINGS", "WHEN THE DOOR", "SWINGS WIDE"].entries())
+        STAGES.push(signalStage(line, "JUNGLE", i ? skies[1 + i % (skies.length - 1)] : skies[0]));
+      function stageLabel(i) {
+        const { work, part } = STAGES[i];
+        if (!work) return { name: t(i < openingLength ? CHAPTER : ENDING), color: RATI.flare };
+        const sky = skyFor(i), color = "hsl(" + sky.accent + ",86%,76%)";
+        return { name: work.author.split(" · ")[0], part: work.id.startsWith("ahli") ? t(PARTS[part].name) : "", color };
       }
       const pageStart = i => STAGES[i].work ? i : i < versesStart ? 0 : i - (i - versesStart) % stanzaLength;
       const stageIds = new Set(STAGES.map(s => s.id));
@@ -4695,6 +4733,7 @@
         text("‹", 24 * u, 31 * u, 24 * u, RATI.ink, 700);
         menu.hits.push([0, 0, back, back, leaveSky, "Leave"]);
         drawWords(layout);
+        drawStageLabel(w.stage, W / 2, H - 16 * u, u);
         if (w.p.phraseActive) drawWordStreak(W - back / 2, u);
         g.restore();
       }
@@ -5718,24 +5757,24 @@ void main(){
         ["wings", 231, 45, /MOTH|WING|BIRD|FLY|FLIGHT|FEATHER|BUTTERFLY/],
       ];
       const openingScenes = ["wings", "moon", "lantern", "grove", "tide", "cinders", "lantern", "dawn", "moon", "peaks"];
+      const endingScenes = ["peaks", "moon", "wings", "moon", "lantern", "lantern", "wings", "wings", "dawn", "dawn"];
       function skyFor(i) {
         const stage = STAGES[i];
         if (WORLD || !stage) return null;
         if (stage.sky) return stage.sky;
         const seed = seeded(stage.id + "/" + stage.word) >>> 0;
+        const { look } = stage, end = i - versesStart;
+        const scene = i < openingLength ? openingScenes[i] : end >= 0 ? endingScenes[end] : "";
         const matches = landscapes.filter(([name, , , pattern]) =>
-          i < openingLength ? name === openingScenes[i] : pattern.test(stage.word));
-        if (!matches.length) {
-          const start = pageStart(i);
-          const verse = stage.work ? stage.work.pages[stage.page][0].join(" ").toUpperCase()
-            : STAGES.slice(start, start + stanzaLength).map(s => s.word).join(" ");
-          matches.push(...landscapes.filter(([, , , pattern]) => pattern.test(verse)));
-        }
-        const choices = matches.length ? matches : landscapes;
+          look ? look.scenes.includes(name) : name === scene);
+        // Prefer the scene that the page's own words suggest, within its poet's palette.
+        const fitting = matches.filter(([, , , pattern]) => pattern.test(stage.word));
+        const choices = fitting.length ? fitting : matches;
         const [kind, base, glow] = choices[seed % choices.length];
-        const hue = (base + (seed >>> 6) % 77 - 38 + 360) % 360;
-        const accent = (glow + (seed >>> 14) % 65 - 32 + 360) % 360;
-        return stage.sky = { kind, seed, hue, accent, phase: (seed >>> 21) / 2048,
+        const near = (centre, bits, spread) => (centre + bits % (2 * spread + 1) - spread + 360) % 360;
+        const hue = look ? near(look.hue, seed >>> 6, 5) : near(base, seed >>> 6, 38);
+        const accent = look ? near(look.accent, seed >>> 14, 5) : near(glow, seed >>> 14, 32);
+        return stage.sky = { kind, themed: !!look, seed, hue, accent, phase: (seed >>> 21) / 2048,
           drift: (seed & 255) / 255, tilt: ((seed >>> 8) & 255) / 255 };
       }
       function skyHue() {
@@ -5752,7 +5791,7 @@ void main(){
         const size = Math.min(width, H, 800), side = sky.seed & 1 ? 1 : -1;
         const x0 = width * (.5 + side * (.18 + .12 * tilt)), y0 = H * (.21 + .18 * phase);
         const lake = H * (.84 + .06 * drift);
-        const hue = (snow ? 194 : moon ? 213 : peaks ? 257 : 235) + (tilt - .5) * 32;
+        const hue = sky.themed ? sky.hue : (snow ? 194 : moon ? 213 : peaks ? 257 : 235) + (tilt - .5) * 32;
         const tint = (h, l, a = 1) => "hsla(" + h + ",52%," + l + "%," + a + ")";
         function wash(x, y, rx, ry, color) {
           c.save();
@@ -5773,7 +5812,7 @@ void main(){
         skyLight.addColorStop(1, tint(hue + 25, 64));
         c.fillStyle = skyLight;
         c.fillRect(0, 0, width, H);
-        const haze = snow ? 165 : moon ? 192 : peaks ? 347 : 25;
+        const haze = sky.themed ? sky.accent : snow ? 165 : moon ? 192 : peaks ? 347 : 25;
         wash(x0, lake, width * .8, size * .43, tint(haze, 76, .85));
 
         // A loose band of dust, with a dark lane running through it.
@@ -7878,14 +7917,15 @@ void main(){
       }
       function passageFor(stage) {
         const entry = STAGES[stage], { work } = entry;
-        const index = stage - anthologyStart;
+        const index = entry.plate;
         if (typeof Image !== "undefined") illustration(index, work);
         if (work) {
           const { verse, code } = pageText(entry, false);
-          return { stage, work, index, code, lines: verse };
+          const { name, part, color } = stageLabel(stage);
+          return { stage, work, index, code, lines: verse, title: part ? name + "  ·  " + part : name, color };
         }
-        const title = stage === openingLength - 1 ? t(CHAPTER) : "";
-        return { stage, index, code: lang, title, lines: [levelText(entry) + (entry.question ? "?" : "")] };
+        const title = stage === openingLength - 1 || stage === STAGES.length - 1 ? stageLabel(stage).name : "";
+        return { stage, index, code: lang, title, color: RATI.gold, lines: [levelText(entry) + (entry.question ? "?" : "")] };
       }
       function passageWords(passage) {
         const s = signals[passage.stage], runs = [];
@@ -7953,14 +7993,15 @@ void main(){
       }
       function drawPassage(passage, opacity, age) {
         if (opacity <= 0) return;
-        const { index, work, lines, code, title } = passage;
+        const { index, work, lines, code, title, color } = passage;
         const art = typeof Image !== "undefined" && illustration(index, work);
         const missing = plate?.failed;
         const spread = !missing && W > H * 1.08;
         const u = Math.min(1.65, W / 360, H / 410);
         const width = Math.ceil(Math.min(W * (spread ? .48 : .91), 670 * u));
         const cx = spread ? W * .72 : W / 2;
-        const available = spread || missing ? H * .85 : H * .47;
+        const credit = title ? 28 * u : 0;
+        const available = (spread || missing ? H * .85 : H * .47) - (work ? credit : 0);
         const key = W + "/" + H + "/" + missing;
         g.save();
         const light = RM ? 1 : smooth((age - .25) / .46);
@@ -7972,7 +8013,7 @@ void main(){
           passage.key = key;
         }
         const { size, height } = passage.layout;
-        const space = height + (title ? 28 * u : 0);
+        const space = height + credit;
         const ratio = art ? art[3] / art[4] : work ? 640 / 280 : 1161 / 1320;
         const h = missing ? 0 : Math.min((spread ? W * .4 : width) / ratio, H * (spread ? .82 : .45));
         const gap = missing ? 0 : size * .94;
@@ -7997,8 +8038,8 @@ void main(){
         g.shadowBlur = 3 * u;
         if (title) {
           g.globalAlpha = opacity * light;
-          text(title, cx, y + 14 * u - shift, 14 * u, RATI.gold);
-          y += 28 * u;
+          text(title, cx, y + 14 * u - shift, (work ? 11 : 14) * u, color);
+          y += credit;
         }
         scrollPassage(passage, cx, y, opacity, turn, move, shift);
         g.restore();
@@ -8007,7 +8048,7 @@ void main(){
         const { page, work, original, lines, since, title, subtitle, pair, code } = reading;
         const rtl = code === "fa";
         const index = reading.start - anthologyStart;
-        const art = illustration(index, work);
+        const art = illustration(STAGES[reading.start].plate, work);
         const spread = W >= H * 1.05 && !plate.failed;
         const caption = spread && H < 420 && !!work.section;
         const gutter = spread ? (W - 2 * edge) * (W < 760 ? .38 : .46) : 0;
@@ -8164,6 +8205,10 @@ void main(){
           drawVerseRecord(row, cx, first + i * leading + size * .12, size, W - 2 * edge, row.stage === stage));
         g.restore();
       }
+      function drawStageLabel(stage, cx, y, u) {
+        const { name, part, color } = stageLabel(stage);
+        text(part ? name + "  ·  " + part : name, cx, y, 11 * u, color, 700);
+      }
       function drawStage(cx, u) {
         const stage = campaignIndex(), frontier = campaignCleared();
         const span = W - Math.max(48, 48 * u);
@@ -8222,8 +8267,7 @@ void main(){
         const baseline = H * (middle ? .51 : .843) - 6 * u;
         if (middle) shadeQuest(cx, baseline, W, (lineCount * leading / 2 + 18) * u);
         drawPhrase(stage, cx, baseline, width, u);
-        if (frontier >= openingLength && stage < openingLength)
-          text(t(CHAPTER), cx, y - wave - 18 * u, 10 * u, RATI.flare, 700);
+        if (frontier >= openingLength) drawStageLabel(stage, cx, y - wave - 18 * u, u);
         g.restore();
       }
       function drawTitle(cx, full) {
@@ -8826,506 +8870,11 @@ ahli-44:4|HAS DE HORADAR ESTA PERLA|须穿此珠|ПРОНЗИ ЖЕМЧУЖИНУ
 ahli-44:6|MI VERSO UNA GOTA DEL MAR DE NEZAMÍ|我诗是大海一滴|МОЙ СТИХ ЛИШЬ КАПЛЯ В МОРЕ НИЗАМИ;ahli-44:7|PERO MIRAD LO QUE AQUÍ HA HECHO EL AMOR|且看爱有何为|ГЛЯДИ ЧТО СДЕЛАЛА ЛЮБОВЬ
 ahli-44:8|MIL Y UNO EN EL NOMBRE DE DIOS|奉主名一千零一|ВО ИМЯ БОГА ТЫСЯЧА И ОДИН;ahli-44:9|GASTÉ MI PROPIO FUEGO MI PROPIO LLANTO|我尽自身火与泪|Я ТРАТИЛ ПЛАМЯ И СЛЁЗЫ СВОИ
 ahli-44:10|VAMOS AHLI BASTA YA DE ALARDES|阿赫利莫再夸|АХЛИ ДОВОЛЬНО ПОХВАЛЬБЫ;ahli-44:11|QUIEN TENGA CORAZÓN QUE EN ÉL LO GUARDE|有心人当铭心|КТО С СЕРДЦЕМ ТОТ ПУСТЬ СЕРДЦЕМ ПРИМЕТ
-i-go-barefoot|VOY DESCALZA|我赤足走|ИДУ БОСОЙ;all-six-feet|DE LOS SEIS PIES|六足皆赤|НА ВСЕХ ШЕСТИ
-the-gate-is-shut|LA VERJA CERRADA|门紧闭|КАЛИТКА ЗАПЕРТА;a-rusty-hinge|UN GOZNE OXIDADO|一枚锈铰链|РЖАВАЯ ПЕТЛЯ
-lets-out-a-note|DEJA ESCAPAR UNA NOTA|漏出一声|РОНЯЕТ ЗВУК;thin-as-a-pin|FINA COMO UN ALFILER|细如针|ТОНКИЙ КАК ИГЛА
-i-slip-inside-it|ME CUELO EN ELLA|我钻进声中|В НЕГО СКОЛЬЖУ;and-come-out|Y SALGO|再钻出来|И ВЫХОЖУ
-smelling-of-mint|OLIENDO A MENTA|满身薄荷香|ПРОПАХШИЙ МЯТОЙ;on-the-other-side|POR EL OTRO LADO|已在门那边|ПО ТУ СТОРОНУ
-a-drop-of-dew|UNA GOTA DE ROCÍO|一滴露|КАПЛЯ РОСЫ;bends-the-grass|DOBLA LA HIERBA|弯了草|ГНЁТ ТРАВИНКУ
-inside-the-drop|DENTRO DE LA GOTA|露珠里|ВНУТРИ РОСИНКИ;a-second-garden|OTRO JARDÍN|另一座花园|ДРУГОЙ САД
-grows-head-down|CRECE CABEZA ABAJO|倒着生长|РАСТЁТ ВНИЗ ГОЛОВОЙ;i-bend-to-drink|ME INCLINO A BEBER|我低头饮|СКЛОНЯЮСЬ ПИТЬ
-my-twin-rises|MI GEMELA SE ALZA|影子昂首|ДВОЙНИК ВСТАЁТ;we-meet-at-last|POR FIN NOS VEMOS|我们终于相逢|ВОТ И ВСТРЕТИЛИСЬ
-mouth-to-mouth|BOCA CON BOCA|唇贴着唇|ГУБЫ В ГУБЫ;then-i-am-alone|Y VUELVO A ESTAR SOLA|又剩我独自|И ВНОВЬ Я ОДИН
-on-the-third-rose|EN LA TERCERA ROSA|第三朵蔷薇上|НА ТРЕТЬЕЙ РОЗЕ;an-earwig-keeps|UNA TIJERETA REGENTA|耳夹虫开了间|УХОВЁРТКА ДЕРЖИТ
-a-little-inn|UNA POSADA DIMINUTA|小小客栈|МАЛЕНЬКИЙ ТРАКТИР;the-beds-are-red|LAS CAMAS SON ROJAS|床铺红红|ПОСТЕЛИ АЛЫ
-the-beds-are-deep|LAS CAMAS SON HONDAS|床铺深深|ПОСТЕЛИ ГЛУБОКИ;the-cost-is-one|EL PRECIO ES UN|住一夜只要|ЦЕНА ОДНА
-good-tale-of-fire|BUEN CUENTO DE FUEGO|动人的火故事|БЫЛЬ ОБ ОГНЕ;i-tell-her-mine|LE CUENTO EL MÍO|我讲我的|СВОЮ РАССКАЗЫВАЮ
-she-lets-me-stay|ME DEJA QUEDARME|她让我住下|МНЕ МОЖНО ЖИТЬ;till-all-is-ash|HASTA QUE TODO ES CENIZA|直至万物成灰|ПОКА ВСЁ НЕ ЗОЛА
-dear-snail|QUERIDO CARACOL|亲爱的蜗牛|МИЛАЯ УЛИТКА;i-read-your-trail|LEO TU RASTRO|我读你的路|ЧИТАЮ СЛЕД ТВОЙ
-in-silver-ink|EN TINTA DE PLATA|银墨写就|СЕРЕБРОМ ПИСАЛА;past-the-sage|TRAS LA SALVIA|绕过鼠尾草|МИМО ШАЛФЕЯ
-across-a-brick|SOBRE UN LADRILLO|横越砖面|ПО КИРПИЧУ;up-the-blue-pot|MACETA AZUL ARRIBA|爬上蓝盆|НА СИНИЙ ГОРШОК
-and-at-the-rim|Y AL LLEGAR AL BORDE|在盆沿|А У КРАЯ;a-long-pause|UNA PAUSA LARGA|停顿好久|ДОЛГАЯ ПАУЗА
-did-you-forget|SE TE OLVIDÓ|你忘了么|ТЫ ЗАБЫЛА;or-change-your-mind|O CAMBIASTE DE PARECER|还是改了心意|ИЛИ ПЕРЕДУМАЛА
-a-boy-of-stone|UN NIÑO DE PIEDRA|石头男孩|КАМЕННЫЙ МАЛЬЧИК;holds-up-a-fish|SOSTIENE UN PEZ|托起一尾鱼|ЧИТАЮ ТВОЙ СЛЕД
-the-fish-lets-fall|EL PEZ DEJA CAER|鱼放落|РЫБА РОНЯЕТ;a-glassy-bone|UN HUESO DE CRISTAL|一根琉璃骨|СТЕКЛЯННУЮ КОСТЬ
-it-breaks|SE QUIEBRA|碎了|ОНА РАЗБИЛАСЬ;it-mends|SE RECOMPONE|又合拢|И ВНОВЬ ЦЕЛА
-i-count-the-years|CUENTO LOS AÑOS|我细数流年|СЧИТАЮ ГОДЫ;by-how-much-moss|POR EL MUSGO|看有多少青苔|ПО ТОМУ СКОЛЬКО МХА
-the-boy-has-grown|QUE AL NIÑO LE CRECE|长在男孩下巴|МАЛЬЧИК ОТРАСТИЛ;for-a-beard|A MODO DE BARBA|当作胡须|ВМЕСТО БОРОДЫ
-white-trumpets|TROMPETAS BLANCAS|雪白喇叭花|БЕЛЫЕ ТРУБЫ;open-at-dusk|SE ABREN AL OCASO|黄昏开放|РАСКРЫЛИСЬ В СУМЕРКАХ
-one-for-each-star|UNA POR ESTRELLA|一星一朵|КАЖДОЙ ЗВЕЗДЕ ПО ОДНОЙ;one-left-over|Y SOBRA UNA|还余一朵|ОДНА ОСТАЛАСЬ
-i-unroll|DESENROLLO|我慢慢舒开|РАЗВОРАЧИВАЮ;my-little-tongue|MI PEQUEÑA LENGUA|小小舌头|СВОЙ ЯЗЫЧОК
-to-taste-the-note|PARA PROBAR LA NOTA|尝那一声|ОТВЕДАТЬ НОТУ;too-low-to-hear|TAN GRAVE QUE NO SE OYE|低得听不见|НИЖЕ ПОРОГА СЛУХА
-it-is-honey|ES MIEL|是蜜|ЭТО МЁД;with-a-green-edge|CON UN FILO VERDE|带一点青|С ЗЕЛЁНОЙ КАЙМОЙ
-what-did-i-catch|QUÉ ATRAPÉ|我网住了什么|ЧТО Я ПОЙМАЛА;asks-the-spider|PREGUNTA LA ARAÑA|蜘蛛问|СПРОСИЛА ПАУЧИХА
-a-bit-of-white|UNA PIZCA DE BLANCO|一点白|КЛОЧОК БЕЛИЗНЫ;a-thread-of-gold|UNA HEBRA DE ORO|一缕金|ЗОЛОТУЮ НИТЬ
-is-it-enough|BASTARÁ|可够|ХВАТИТ ЛИ ЭТОГО;to-make-a-moth|PARA HACER UNA POLILLA|拼出一只蛾|НА МОТЫЛЬКА
-i-fold-my-wings|PLIEGO LAS ALAS|我收起翅膀|СЛОЖУ КРЫЛЬЯ;out-of-her-sight|LEJOS DE SU VISTA|藏到她看不见|ПОДАЛЬШЕ ОТ ГЛАЗ
-and-leave-her|Y DEJO QUE|留她独自|ПУСТЬ ТЕПЕРЬ;to-guess-my-size|ADIVINE MI TAMAÑO|猜我多大|ГАДАЕТ КАКОВ Я
-the-hive-is-warm|LA COLMENA ESTÁ TIBIA|蜂巢暖暖|УЛЕЙ ТЁПЛЫЙ;i-rest-against-it|ME APOYO EN ELLA|我贴着歇脚|ПРИЖМУСЬ К НЕМУ
-a-hum-gets-in|UN ZUMBIDO SE CUELA|嗡声钻入|ГУДЕНЬЕ ВХОДИТ;among-my-bones|ENTRE MIS HUESOS|我的骨缝|В МОИ КОСТИ
-if-i-had-bones|SI TUVIERA HUESOS|若我有骨头|БУДЬ У МЕНЯ КОСТИ;i-would-keep-it|LO GUARDARÍA|我会藏好它|Я Б ЕГО СПРЯТАЛ
-in-the-smallest|EN EL MÁS PEQUEÑO|就藏在最小那根|В САМОЙ МАЛОЙ;and-take-it-out|Y LO SACARÍA|再取出来|И ДОСТАВАЛ БЫ
-in-winter|EN INVIERNO|趁冬天|ЗИМОЮ;to-heat-my-feet|PARA ENTIBIARME LOS PIES|暖我的脚|ГРЕТЬ ЛАПКИ
-one-pear|UNA PERA|一只梨|ОДНА ГРУША;touches-the-wall|ROZA EL MURO|贴着墙|КАСАЕТСЯ СТЕНЫ
-the-wall-is-warm|EL MURO AÚN GUARDA|墙还温热|СТЕНА ТЕПЛА;from-the-sun|EL CALOR DEL SOL|因为日光|ОТ СОЛНЦА
-all-night-the-pear|TODA LA NOCHE LA PERA|整夜这梨|ВСЮ НОЧЬ ГРУША;takes-in-the-heat|ABSORBE ESE CALOR|吸着暖意|ВБИРАЕТ ТЕПЛО
-by-morning|AL ALBA|等到天明|К УТРУ;one-gold-cheek|UNA MEJILLA DE ORO|半边金颊|ЗОЛОТАЯ ЩЁЧКА
-will-know-summer|CONOCERÁ EL VERANO|便懂了夏|ПОЗНАЕТ ЛЕТО;the-other-autumn|LA OTRA EL OTOÑO|另半边懂秋|ДРУГАЯ ОСЕНЬ
-in-a-fallen-apple|EN UNA MANZANA CAÍDA|落地苹果里|В УПАВШЕМ ЯБЛОКЕ;a-small-brown-door|UNA PUERTITA PARDA|一扇褐色小门|БУРАЯ ДВЕРЦА
-i-knock-once|LLAMO UNA VEZ|我敲一下|СТУКНУ РАЗОК;a-grub-looks-out|ASOMA UN GUSANO|小虫探出头|ВЫГЛЯНЕТ ЧЕРВЯК
-his-head-is-red|SU CABEZA ES ROJA|他的头红红|ГОЛОВКА КРАСНАЯ;his-house-is-sweet|SU CASA ES DULCE|他屋子甜|ДОМ ЕГО СЛАДОК
-he-says-the-tree|DICE QUE EL ÁRBOL|他说那树|ГОВОРИТ ЯБЛОНЯ;was-getting-old|SE HACÍA VIEJO|渐渐老去|СТАЛА СТАРЕТЬ
-so-he-came-down|POR ESO BAJÓ|他就下来了|ВОТ ОН И СПУСТИЛСЯ;to-plant-another|A PLANTAR OTRO|再种一棵|САЖАТЬ ДРУГУЮ
-someone-has-left|ALGUIEN HA DEJADO|有人留下|НЕКТО ОСТАВИЛ;a-ladder-here|AQUÍ UNA ESCALERA|一架梯子|ТУТ ЛЕСТНИЦУ
-the-last-rung|EL ÚLTIMO PELDAÑO|最高那一格|ВЕРХНЯЯ СТУПЕНЬ;is-level-with|ESTÁ A LA ALTURA DE|恰好齐平|КАК РАЗ ВРОВЕНЬ
-a-pair-of-shoes|UN PAR DE ZAPATOS|一双鞋|С ПАРОЙ БАШМАКОВ;tied-by-the-laces|ATADOS POR LOS CORDONES|鞋带系在一起|СВЯЗАННЫХ ШНУРКАМИ
-high-in-the-plum|EN LO ALTO DEL CIRUELO|高挂李树间|НА МАКУШКЕ СЛИВЫ;i-try-to-picture|INTENTO IMAGINAR|我试着想象|ПРОБУЮ ПРЕДСТАВИТЬ
-the-rest-of-him|EL RESTO DEL DUEÑO|余下的他|КАК САМ ОН;still-climbing|TODAVÍA TREPANDO|还在攀登|ВСЁ ЛЕЗЕТ ВВЕРХ
-a-bat-cuts-loose|UN MURCIÉLAGO SE SUELTA|蝙蝠忽然松爪|НОЧНАЯ МЫШЬ;from-the-rafters|DE LAS VIGAS|从屋梁上|СОРВАЛАСЬ СО СТРОПИЛ
-his-call-goes-out|SU GRITO SALE|他的叫声飞去|ЛЕТИТ ЕЁ КРИК;and-comes-back|Y VUELVE|又飞回|И ВОЗВРАЩАЕТСЯ
-in-the-shape-of-me|CON MI FORMA|带着我的形状|В МОЁМ ОБЛИЧЬЕ;i-drop-like-fruit|CAIGO COMO FRUTA|我如果子坠落|Я ПАДАЮ ПЛОДОМ
-he-bites-the-air|MUERDE EL AIRE|他咬一口空气|ОНА КУСАЕТ ВОЗДУХ;for-one-beat|POR UN LATIDO|一拍之间|НА МИГ
-there-are-two-moths|HAY DOS POLILLAS|有两只蛾|ДВА МОТЫЛЬКА;both-of-us-safe|LAS DOS A SALVO|我俩都平安|ОБА ЖИВЫ
-beyond-the-fence|TRAS LA CERCA|篱笆外|ЗА ОГРАДОЙ;the-wild-guava|LA GUAYABA SILVESTRE|野番石榴|ДИКАЯ ГУАВА
-has-split-its-lip|SE HA PARTIDO EL LABIO|咧开了嘴|РАССЕКЛА ГУБУ;pink-seeds-spill|CAEN SEMILLAS ROSAS|粉红籽撒进|РОЗОВЫЕ СЕМЕНА
-into-the-weeds|EN LA MALEZA|野草丛里|СЫПЛЮТСЯ В ТРАВЫ;the-weeds-grow-fat|LA MALEZA ENGORDA|野草长胖了|ТРАВЫ ЖИРЕЮТ
-on-what-they-find|CON LO QUE ENCUENTRA|靠着拾来的食粮|НА ДАРОВЫХ ХАРЧАХ;and-soon-i-walk|Y PRONTO RECORRO A PIE|不久我走到|И ВСКОРЕ ИДУ ПЕШКОМ
-the-last-few-feet|LOS ÚLTIMOS PASOS|那最后几步|ПОСЛЕДНИЕ ШАГИ;of-any-path|DE CUALQUIER SENDERO|每条路的尽头|ЛЮБОЙ ТРОПЫ
-high-in-a-fork|ARRIBA EN UNA HORQUETA|高高的树杈|ВЫСОКО В РАЗВИЛКЕ;an-orchid-lives|UNA ORQUÍDEA VIVE|一株兰花|ЖИВЁТ ОРХИДЕЯ
-on-mist-and-air|DE NIEBLA Y AIRE|靠雾和风活|ТУМАНОМ И ВОЗДУХОМ;its-roots-hang-out|CUELGAN SUS RAÍCES|根垂在外|КОРНИ СВИСАЮТ
-like-pale-fingers|COMO DEDOS PÁLIDOS|像苍白的指头|КАК БЛЕДНЫЕ ПАЛЬЦЫ;i-land-on-one|ME POSO EN UNO|我落上一根|НА ОДИН Я САЖУСЬ
-it-holds-me-up|ME SOSTIENE|它托住了我|ОН ДЕРЖИТ МЕНЯ;the-way-a-branch|COMO UNA RAMA|就如树枝|КАК ВЕТКА
-can-hold-the-weight|SOSTIENE EL PESO|也能托起|ВЫНОСИТ ТЯЖЕСТЬ;of-a-birdsong|DEL CANTO DE UN AVE|一声鸟鸣|ПТИЧЬЕЙ ПЕСНИ
-gecko-on-bark|GECO EN LA CORTEZA|树皮上的壁虎|ГЕККОН НА КОРЕ;bark-on-gecko|CORTEZA EN EL GECO|壁虎上的树皮|КОРА НА ГЕККОНЕ
-which-is-the-tree|CUÁL ES EL ÁRBOL|哪个才是树|ГДЕ ЖЕ ДЕРЕВО;a-gold-slit|UNA RENDIJA DE ORO|一道金缝|ЗОЛОТАЯ ЩЁЛКА
-in-a-patch-of-grey|EN UNA MANCHA GRIS|藏在灰里|В СЕРОМ ПЯТНЕ;closes|SE CIERRA|合上了|ЗАКРЫЛАСЬ
-i-move|ME MUEVO|我一动|Я ШЕВЕЛЮСЬ;it-opens-again|SE ABRE DE NUEVO|它又张开|ОПЯТЬ ОТКРЫЛАСЬ
-now-i-am-sure|AHORA LO SÉ|这下我确信|ТЕПЕРЬ Я ЗНАЮ;the-tree-can-see|EL ÁRBOL VE|树有眼睛|ДЕРЕВО ВИДИТ
-under-the-ferns|BAJO LOS HELECHOS|蕨叶底下|ПОД ПАПОРОТНИКОМ;the-green-sails|LAS VELAS VERDES|碧绿的帆|ЗЕЛЁНЫЕ ПАРУСА
-of-a-tiny-fleet|DE UNA FLOTA DIMINUTA|小小的船队|КРОШЕЧНОЙ ФЛОТИЛИИ;tack-up-a-hill|REMONTAN LA CUESTA|逆风绕上山|ЛАВИРУЮТ В ГОРУ
-each-cut-to-fit|CADA UNA A LA MEDIDA|每帆恰好容下|КАЖДЫЙ ПО МЕРКЕ;a-single-ant|DE UNA SOLA HORMIGA|一只蚂蚁|ОДНОГО МУРАВЬЯ
-each-ant-bent|CADA HORMIGA EMPEÑADA|蚂蚁一心|КАЖДЫЙ РЕШИЛ;on-bringing-home|EN LLEVAR A CASA|要带回家|ПРИНЕСТИ ДОМОЙ
-its-own-small-piece|SU PROPIO RETAZO|自己那小小一块|СВОЙ КУСОЧЕК;of-the-high-roof|DEL ALTO TECHO|高处的屋顶|ВЫСОКОЙ КРЫШИ
-rain-caller|TÚ QUE LLAMAS LA LLUVIA|唤雨者|ЗОВУЩИЙ ДОЖДЬ;throat-of-glass|GARGANTA DE CRISTAL|琉璃嗓|ХРУСТАЛЬНОЕ ГОРЛО
-sing-me-a-way|CÁNTAME UNA SALIDA|给我唱条路|ВЫПОЙ МНЕ ПУТЬ;out-of-this-heat|DE ESTE CALOR|逃离暑热|ИЗ ЭТОЙ ЖАРЫ
-the-frog-swells-up|LA RANA SE HINCHA|蛙把身子鼓起|ЛЯГУШОНОК НАДУЛСЯ;to-twice-his-size|HASTA SER DOS|胀到原来两倍|СТАЛ ВДВОЕ БОЛЬШЕ
-a-clear-bell|UNA CAMPANA CLARA|一声清铃|ЧИСТЫЙ ЗВОН;falls-from-his-lips|CAE DE SUS LABIOS|从他唇边落下|УПАЛ С ЕГО ГУБ
-another-rings|OTRA SUENA|又一声响起|ДРУГОЙ ОТОЗВАЛСЯ;a-mile-away|A LO LEJOS|在几里之外|ЗА ВЕРСТУ
-i-enter-a-tree|ENTRO EN UN ÁRBOL|我钻进一棵树|ВХОЖУ В ДЕРЕВО;where-a-tree-was|DONDE HUBO UN ÁRBOL|在旧树原处|ГДЕ БЫЛО ДЕРЕВО
-the-fig-has-woven|LA HIGUERA HA TEJIDO|榕树织了间|СМОКОВНИЦА СПЛЕЛА;a-room-of-roots|UN CUARTO DE RAÍCES|树根屋|ПОКОЙ ИЗ КОРНЕЙ
-around-the-air|EN TORNO AL AIRE|围着一团空气|ВОКРУГ ВОЗДУХА;that-used-to-be|QUE ANTES FUE|那里曾有|ГДЕ ПРЕЖДЕ БЫЛ
-a-solid-trunk|UN TRONCO MACIZO|结实的树干|КРЕПКИЙ СТВОЛ;it-takes-me-ages|ME LLEVA SIGLOS|我飞了好久|ЦЕЛУЮ ВЕЧНОСТЬ
-to-fly-the-length|RECORRER EN VUELO|才飞完|ЛЕЧУ ВДОЛЬ ТОГО;of-what-is-gone|LO QUE YA NO ESTÁ|那不在了的树|ЧЕГО УЖЕ НЕТ
-in-a-leaf-seam|EN EL PLIEGUE DE UNA HOJA|一道叶缝里|В ШВЕ ЛИСТА;two-beaks-sleep|DUERMEN DOS PICOS|两枚喙熟睡|СПЯТ ДВА КЛЮВА
-the-tailor-bird|EL PÁJARO SASTRE|裁缝鸟|ПТИЦА ПОРТНИХА;has-stitched-a-bed|HA COSIDO UNA CAMA|缝了张床|СШИЛА ПОСТЕЛЬ
-with-stolen-silk|CON SEDA ROBADA|用偷来的丝|КРАДЕНЫМ ШЁЛКОМ;she-pulls-one-end|TIRA DE UNA PUNTA|她一扯线头|ТЯНЕТ ЗА КРАЙ
-the-leaf-curls-in|LA HOJA SE ENROLLA|叶子便卷起|СВЕРНУЛСЯ ЛИСТОК;the-stars-go-out|SE APAGAN LAS ESTRELLAS|星星熄灭|ЗВЁЗДЫ ПОГАСЛИ
-for-two-small-birds|PARA DOS PAJARITOS|只为两只雏鸟|ДЛЯ ДВУХ ПТЕНЦОВ;before-the-rest|ANTES QUE PARA NADIE|比谁都早|РАНЬШЕ ДРУГИХ
-first-a-tap|PRIMERO UN GOLPECITO|起初一声轻叩|СПЕРВА СТУК;on-a-broad-leaf|EN UNA HOJA ANCHA|落在阔叶上|ПО ШИРОКОМУ ЛИСТУ
-then-a-hand|LUEGO UNA MANO|接着一只手|ПОТОМ ЛАДОНЬ;then-many-hands|LUEGO MUCHAS MANOS|又是许多手|ПОТОМ СОТНИ РУК
-the-whole-forest|EL BOSQUE ENTERO|整座森林|ВЕСЬ ЛЕС;is-clapping|ESTÁ APLAUDIENDO|都在鼓掌|РУКОПЛЕЩЕТ
-and-the-frog|Y LA RANA|而那青蛙|А ЛЯГУШОНОК;who-called-for-rain|QUE LLAMÓ LA LLUVIA|唤来雨水|ЧТО ЗВАЛ ДОЖДЬ
-has-left-the-stage|HA DEJADO LA ESCENA|早已退场|УШЁЛ СО СЦЕНЫ;to-take-a-bath|PARA DARSE UN BAÑO|去洗澡了|ИСКУПАТЬСЯ
-a-cup-of-leaves|UNA TAZA DE HOJAS|一盏叶杯|ЧАША ЛИСТЬЕВ;brims-over|SE DESBORDA|水满溢出|ЛЬЁТ ЧЕРЕЗ КРАЙ
-my-refuge-tips|MI REFUGIO SE INCLINA|藏身处倾斜|МОЙ КРОВ КЛОНИТСЯ;i-grip-the-edge|ME AFERRO AL BORDE|我紧抓杯沿|ЦЕПЛЯЮСЬ ЗА КРАЙ
-the-water-leaps|EL AGUA SALTA|水纵身一跃|ВОДА ПРЫГАЕТ;in-one-long-rope|EN UNA LARGA CUERDA|化作一根长绳|ДЛИННОЙ ВЕРЁВКОЙ
-to-a-lower-cup|A OTRA TAZA MÁS ABAJO|落入下一盏|В ЧАШУ ПОНИЖЕ;then-down-again|Y DE NUEVO CAE|再往下落|И СНОВА ВНИЗ
-the-trees-are-busy|LOS ÁRBOLES SE AFANAN|树木都忙着|ДЕРЕВЬЯ ЗАНЯТЫ;pouring-tea|SIRVIENDO EL TÉ|斟茶|РАЗЛИВАЮТ ЧАЙ
-where-roots-part|DONDE SE ABREN LAS RAÍCES|树根分岔处|МЕЖ ДВУХ КОРНЕЙ;a-thread-runs-out|CORRE UN HILO|流出一根细线|СТРУИТСЯ НИТКА
-carrying-sand|CARGADO DE ARENA|挟着沙粒|УНОСИТ ПЕСОК;it-takes-a-turn|DA UNA VUELTA|它拐了个弯|ОГИБАЕТ
-around-a-stone|EN TORNO A UNA PIEDRA|绕过石头|ГЛАДКИЙ КАМЕНЬ;another-thread|OTRO HILO|另一根线|ДРУГАЯ НИТЬ
-ties-on|SE LE ANUDA|结上来|ВЯЖЕТСЯ С НЕЙ;a-brook-is-born|NACE UN ARROYO|一条小溪诞生|РОДИЛСЯ РУЧЕЙ
-with-just-enough|CON SITIO APENAS|宽窄刚刚好|МЕСТА КАК РАЗ;room-for-a-leaf|PARA UNA HOJA|容下一片叶|ДЛЯ ЛИСТОЧКА
-i-sign-on|ME ENROLO|我签名上船|НАНИМАЮСЬ;as-captain|COMO CAPITANA|当了船长|КАПИТАНОМ
-of-a-leaf-of-teak|DE UNA HOJA DE TECA|船是一叶柚木|НА ТИКОВЫЙ ЛИСТ;my-cargo|MI CARGAMENTO|我的货物|МОЙ ГРУЗ
-one-wet-moth|UNA POLILLA MOJADA|一只湿蛾|МОКРЫЙ МОТЫЛЁК;my-chart|MI CARTA DE NAVEGAR|我的航图|МОЯ КАРТА
-a-map-of-veins|UN MAPA DE VENAS|满纸叶脉|СЕТЬ ПРОЖИЛОК;that-all-lead-back|QUE VUELVEN TODAS|条条通回|ВСЕ ВЕДУТ НАЗАД
-to-a-single-stem|A UN SOLO TALLO|同一根叶柄|К ОДНОМУ ЧЕРЕШКУ;i-steer-by-ear|ME GUÍO DE OÍDO|我凭耳朵掌舵|ПРАВЛЮ НА СЛУХ
-below-the-keel|BAJO LA QUILLA|船底下|ПОД КИЛЕМ;a-silver-fish|UN PEZ DE PLATA|一尾银鱼|СЕРЕБРЯНАЯ РЫБКА
-matches-my-pace|SIGUE MI PASO|与我并行|ПЛЫВЁТ ВРОВЕНЬ;where-are-you-bound|ADÓNDE VAS|你要去哪里|КУДА ПУТЬ ДЕРЖИШЬ
-i-ask-her|LE PREGUNTO|我问她|СПРАШИВАЮ Я;she-flicks-a-fin|AGITA UNA ALETA|她一摆鳍|ВЗМАХ ПЛАВНИКА
-the-river-turns|EL RÍO GIRA|河转了弯|РЕКА ПОВОРАЧИВАЕТ;a-hundred-fish|CIEN PECES|上百尾鱼|СОТНЯ РЫБ
-all-point-one-way|SEÑALAN EL MISMO RUMBO|齐指一方|СМОТРИТ В ОДНУ СТОРОНУ;i-take-the-hint|CAPTO LA INDIRECTA|我懂了|НАМЁК ПОНЯТЕН
-the-river-stops|EL RÍO SE DETIENE|河停住了|РЕКА ЗАМЕРЛА;at-a-white-line|EN UNA RAYA BLANCA|停在一道白线前|У БЕЛОЙ ЧЕРТЫ
-i-hear-it-go-on|LO OIGO SEGUIR|我听它继续流|СЛЫШУ КАК БЕЖИТ;far-below-me|MUY POR DEBAJO DE MÍ|远在我下方|ДАЛЕКО ВНИЗУ
-goodbye-old-ship|ADIÓS VIEJO BARCO|再会老船|ПРОЩАЙ КОРАБЛИК;i-lift-my-wings|ALZO LAS ALAS|我扬起双翅|ВСКИНУ КРЫЛЬЯ
-the-leaf-goes-first|LA HOJA VA PRIMERO|叶先行|ЛИСТ ЛЕТИТ ПЕРВЫМ;for-half-a-breath|POR MEDIO SUSPIRO|有半口气的工夫|НА ПОЛВЗДОХА
-we-both-have|LAS DOS TENEMOS|我俩都有|НАМ ОБОИМ ДАН;the-gift-of-flight|EL DON DEL VUELO|飞翔的天赋|ДАР ПОЛЁТА
-under-the-falls|BAJO LA CASCADA|瀑布底下|ПОД ВОДОПАДОМ;a-red-canoe|UNA CANOA ROJA|红色独木舟|КРАСНОЕ КАНОЭ
-a-lamp-in-its-bow|UN FAROL EN LA PROA|船头一灯|ЛАМПА НА НОСУ;a-girl-in-its-stern|UNA NIÑA EN LA POPA|船尾一姑娘|ДЕВУШКА НА КОРМЕ
-her-paddle-dips|SU REMO SE HUNDE|桨尖入水|ВЕСЛО НЫРЯЕТ;the-lamp-writes|EL FAROL ESCRIBE|灯写下|ЛАМПА ПИШЕТ
-a-fiery-name|UN NOMBRE DE FUEGO|一个火红的名字|ОГНЕННОЕ ИМЯ;the-girl-reaches|LA NIÑA VUELVE|姑娘伸手|ДЕВУШКА ВЕДЁТ
-back-with-her-blade|LA PALA HACIA ATRÁS|用桨往回一划|ВЕСЛОМ НАЗАД;to-cross-the-t|PARA CRUZAR LA TE|补上最后一横|ПЕРЕЧЕРКНУТЬ БУКВУ
-round-the-bend|AL DOBLAR EL RECODO|绕过河湾|ЗА ПОВОРОТОМ;the-rain-lets-up|CESA LA LLUVIA|雨停了|ДОЖДЬ УТИХАЕТ
-i-wear-the-last|LLEVO SUS ÚLTIMAS|我戴着最后|НОШУ ПОСЛЕДНИЕ;three-drops-of-it|TRES GOTAS|三滴雨|ТРИ ЕГО КАПЛИ
-two-on-my-back|DOS EN LA ESPALDA|两滴在背上|ДВЕ НА СПИНЕ;one-in-my-eye|UNA EN EL OJO|一滴在眼里|ОДНУ В ГЛАЗУ
-through-that-one|A TRAVÉS DE ESA GOTA|透过这一滴|В НЕЙ ВИДНА;the-farthest-star|LA ESTRELLA MÁS LEJANA|最远的星|ДАЛЬНЯЯ ЗВЕЗДА
-is-close-enough|ESTÁ TAN CERCA|近得只要|ТАК БЛИЗКО;to-blink-away|QUE UN PARPADEO LA BORRA|眨眼便消失|МОРГНУ И НЕТ
-the-ferryman|EL BARQUERO|摆渡人|ПЕРЕВОЗЧИК;has-lost-a-coin|PERDIÓ UNA MONEDA|丢了一枚硬币|ОБРОНИЛ МОНЕТУ
-he-holds-his-light|SOSTIENE EL FAROL|他举着灯|ОН ДЕРЖИТ СВЕТ;close-to-the-deck|A RAS DE CUBIERTA|贴近甲板|У САМОЙ ПАЛУБЫ
-i-land-beside-it|ME POSO A SU LADO|我在灯旁落下|САЖУСЬ РЯДОМ;and-spread-my-wings|Y DESPLIEGO LAS ALAS|摊开双翅|РАСПРАВЛЮ КРЫЛЬЯ
-two-copper-rings|DOS AROS DE COBRE|两个铜圈|ДВА МЕДНЫХ КОЛЬЦА;he-laughs-at-me|SE RÍE DE MÍ|他冲我笑|ОН СМЕЁТСЯ
-keep-the-change|QUÉDATE CON EL CAMBIO|零钱归你|СДАЧУ ОСТАВЬ;he-says-softly|ME DICE EN VOZ BAJA|他轻声说|ШЕПЧЕТ ОН
-beneath-an-arch|BAJO UN ARCO|一道拱桥下|ПОД АРКОЙ;the-river-wears|EL RÍO LLEVA|河水系着|РЕКА НАДЕЛА
-a-belt-of-dark|UN CINTO DE SOMBRA|一条黑腰带|ПОЯС ТЬМЫ;above-my-head|SOBRE MI CABEZA|我的头顶|НАД ГОЛОВОЙ
-a-train-goes-by|PASA UN TREN|火车驶过|ПРОХОДИТ ПОЕЗД;i-feel-the-wheels|SIENTO LAS RUEDAS|我还能感到车轮|ЧУЮ КОЛЁСА
-through-the-stone|A TRAVÉS DE LA PIEDRA|隔着石头|СКВОЗЬ КАМЕНЬ;long-after|MUCHO DESPUÉS|那是许久以后|ДОЛГО ЕЩЁ
-the-last-red-eye|DE QUE EL ÚLTIMO OJO ROJO|最后一只红眼|КАК КРАСНЫЙ ГЛАЗ;has-fallen-shut|SE HAYA CERRADO|早已闭上|СОМКНУЛСЯ ВДАЛИ
-reeds-give-way|LOS JUNCOS DAN PASO|芦苇退让|ВМЕСТО КАМЫШЕЙ;to-fields-of-salt|A CAMPOS DE SAL|给一片盐田|СОЛЯНЫЕ ПОЛЯ
-a-curlew-stands|UN ZARAPITO SE SOSTIENE|长嘴鸟立着|КРОНШНЕП СТОИТ;on-a-single-leg|SOBRE UNA SOLA PATA|只用一条腿|НА ОДНОЙ НОГЕ
-the-tide-comes-in|SUBE LA MAREA|潮水来了|ПРИЛИВ ПОДХОДИТ;inch-after-inch|PALMO A PALMO|一寸又一寸|ЗА ПЯДЬЮ ПЯДЬ
-at-last-he-lowers|POR FIN BAJA|他终于放下|ВОТ ОПУСКАЕТ ОН;his-other-foot|LA OTRA PATA|另一只脚|ДРУГУЮ НОГУ
-and-steps-into|Y DA UN PASO|一步踏进|И СТУПАЕТ;a-different-sea|HACIA OTRO MAR|另一片海|В ИНОЕ МОРЕ
-the-harbor-dawn|PARA QUE AMANEZCA EN EL PUERTO|港口的天明|ДО ЗАРИ В ГАВАНИ;is-hours-away|FALTAN HORAS|还要几个钟头|ЕЩЁ ЧАСЫ
-but-on-the-pier|PERO EN EL MUELLE|可在码头上|НО НА ПРИЧАЛЕ;the-men-in-blue|LOS HOMBRES DE AZUL|蓝衣人|ЛЮДИ В СИНЕМ
-are-shaking-stars|SACUDEN ESTRELLAS|正把星星|ВЫТРЯХИВАЮТ ЗВЁЗДЫ;out-of-a-net|DE UNA RED|从网里抖出来|ИЗ СЕТИ
-one-shivers|UNA TIEMBLA|一颗在打颤|ОДНА ДРОЖИТ;on-the-wet-boards|SOBRE TABLAS MOJADAS|在湿木板上|НА МОКРЫХ ДОСКАХ
-a-boy-kicks-it|DE UNA PATADA UN NIÑO LA DEVUELVE|男孩一脚踢它|МАЛЬЧИК ПНУЛ ЕЁ;back-to-the-deep|AL FONDO DEL MAR|回到深海|НАЗАД В ПУЧИНУ
-the-tower-sweeps|LA TORRE EXTIENDE|灯塔挥动|МАЯК ВЕДЁТ;a-long-white-arm|UN LARGO BRAZO BLANCO|一条长长白臂|БЕЛОЙ РУКОЙ
-across-the-bay|SOBRE LA BAHÍA|扫过海湾|НАД БУХТОЙ;it-passes-over|PASA POR ENCIMA DE|从上面掠过|СКОЛЬЗИТ ПО
-a-stack-of-crates|UNA PILA DE CAJAS|一摞木箱|ГРУДЕ ЯЩИКОВ;a-sleeping-dog|UN PERRO DORMIDO|一条睡狗|СОННОМУ ПСУ
-a-coil-of-rope|UN ROLLO DE SOGA|一盘缆绳|БУХТЕ КАНАТА;each-time-it-comes|CADA VEZ QUE VUELVE|每当它转来|С КАЖДЫМ ВЗМАХОМ
-the-dog-is-nearer|EL PERRO ESTÁ MÁS CERCA|狗就更靠近|ПЁС ВСЁ БЛИЖЕ;to-the-fish|DEL PESCADO|那些鱼|К РЫБЕ
-one-window-lit|UNA VENTANA ENCENDIDA|一扇窗亮起|ЗАЖГЛОСЬ ОКНО;then-two|LUEGO DOS|接着两扇|ПОТОМ ДВА
-then-twenty|LUEGO VEINTE|接着二十扇|ПОТОМ ДВАДЦАТЬ;each-with-its-own|CADA UNA CON SU|每扇都自有|У КАЖДОГО СВОЯ
-small-weather|PEQUEÑO CLIMA|一小方天气|МАЛАЯ ПОГОДА;steam-on-glass|VAHO EN EL CRISTAL|玻璃上的雾|ПАР НА СТЕКЛЕ
-a-curtain-stirred|UNA CORTINA QUE SE AGITA|微动的帘|ДРОЖЬ ЗАНАВЕСКИ;a-snow-of-flour|UNA NEVADA DE HARINA|面粉的雪|СНЕГ МУКИ
-i-follow-the-scent|SIGO EL OLOR|我追着香气|ЛЕЧУ НА ЗАПАХ;of-bread-from-shore|A PAN DE LA ORILLA|岸上面包的香|ХЛЕБА С БЕРЕГА
-at-the-quay|EN EL MUELLE|在码头|У ПРИЧАЛА;the-river-ends|EL RÍO ACABA|河流终结|РЕКА КОНЧАЕТСЯ
-in-knots|EN NUDOS|于绳结|УЗЛАМИ;hemp-as-thick|CÁÑAMO TAN GRUESO|麻绳粗得|ПЕНЬКА ТОЛЩИНОЙ
-as-a-man|COMO UN HOMBRE|像一个人|С ЧЕЛОВЕКА;sings-under-load|CANTA BAJO EL PESO|负重而歌|ПОД ГРУЗОМ ПОЁТ
-and-in-one-strand|Y EN UNA HEBRA|其中一股里|А В ОДНОЙ ПРЯДИ;a-spider|UNA ARAÑA|一只蜘蛛|ПАУЧИХА
-mends-her-bridge|REMIENDA SU PUENTE|正修她的桥|ЧИНИТ СВОЙ МОСТ;to-the-ship|HASTA EL BARCO|通往大船|К КОРАБЛЮ
-below-the-pier|BAJO EL MUELLE|栈桥之下|ПОД ПРИЧАЛОМ;a-second-town|OTRA CIUDAD|第二座城|ДРУГОЙ ГОРОД
-keeps-its-lamps|GUARDA SUS LÁMPARAS|把灯盏藏在|ДЕРЖИТ ОГНИ;in-the-tide|EN LA MAREA|潮水里|В ВОЛНАХ ПРИЛИВА
-an-oar-dips|UN REMO SE HUNDE|一桨入水|ВЕСЛО НЫРЯЕТ;through-a-roof|A TRAVÉS DE UN TEJADO|穿过屋顶|СКВОЗЬ КРЫШУ
-one-gold-room|UN CUARTO DE ORO|一间金屋|ЗОЛОТАЯ КОМНАТА;breaks-into-ten|SE ROMPE EN DIEZ|碎成十间|БЬЁТСЯ НА ДЕСЯТЬ
-i-go-up|SUBO|我往上飞|ЛЕЧУ НАВЕРХ;to-find-the-door|A BUSCAR LA PUERTA|去找那扇门|ИСКАТЬ ДВЕРЬ
-a-sailor-runs|UN MARINERO CORRE|水手跑去|МАТРОС БЕЖИТ;for-shelter|A GUARECERSE|躲一躲雨|ПОД КРЫШУ
-i-ride-inside|VIAJO DENTRO|我搭个便车|Я ЕДУ ВНУТРИ;the-turned-edge|DEL ALA VUELTA|藏进卷起的边|ЗАГНУТОГО ПОЛЯ
-of-his-hat|DE SU SOMBRERO|他帽子的边|ЕГО ШЛЯПЫ;rain-beats|LA LLUVIA REDOBLA|雨敲出|ДОЖДЬ БАРАБАНИТ
-a-tin-march|UNA MARCHA DE LATA|铁皮进行曲|ЖЕСТЯНОЙ МАРШ;we-enter-dry|ENTRAMOS SECOS|进门时都干爽|МЫ ВХОДИМ СУХИМИ
-except-for-him|SALVO ÉL|除了他|КРОМЕ НЕГО;he-drips-for-two|QUE GOTEA POR DOS|他滴两人份的水|С НЕГО ЛЬЁТ ЗА ДВОИХ
-the-stove|LA ESTUFA|那只炉子|У ПЕЧКИ;has-four-feet|TIENE CUATRO PATAS|长着四只脚|ЧЕТЫРЕ НОГИ
-and-a-red-tongue|Y UNA LENGUA ROJA|和一条红舌|И КРАСНЫЙ ЯЗЫК;the-cook-feeds-it|LA COCINERA LE DA|厨娘喂它|КУХАРКА КОРМИТ ЕЁ
-split-pine|ASTILLAS DE PINO|劈开的松木|СОСНОВОЙ ЩЕПОЙ;i-know-that-tree|CONOZCO ESE ÁRBOL|我认得那棵树|Я ЗНАЮ ТУ СОСНУ
-its-sap|SU RESINA|它的松脂|ЕЁ СМОЛА;held-my-brother|ATRAPÓ A MI HERMANO|粘住过我兄弟|ДЕРЖАЛА БРАТА
-for-a-whole|DURANTE TODA|整整一个|ВЕСЬ ДОЛГИЙ;hot-afternoon|UNA TARDE DE CALOR|炎热的午后|ЗНОЙНЫЙ ПОЛДЕНЬ
-two-bowls|DOS CUENCOS|两只碗|ДВЕ МИСКИ;on-the-shelf|EN EL ESTANTE|在架子上|НА ПОЛКЕ
-one-in-her-hand|UNO EN SU MANO|一只在她手里|ОДНА В РУКЕ;the-cook-stirs|LA COCINERA REMUEVE|厨娘搅拌着|КУХАРКА МЕШАЕТ
-the-lentils|LAS LENTEJAS|小扁豆|ЧЕЧЕВИЦУ;and-tips-a-few|Y VIERTE UNAS POCAS|倒出几粒|И СЫПЛЕТ ЗЁРНА
-into-a-crack|EN UNA GRIETA|落进一道缝|В ЩЁЛКУ;in-the-step|DEL ESCALÓN|台阶的缝|НА СТУПЕНЬКЕ
-even-the-ants|HASTA LAS HORMIGAS|连蚂蚁|ДАЖЕ МУРАВЬИ;eat-here|COMEN AQUÍ|也在这儿吃饭|ЗДЕСЬ ОБЕДАЮТ
-upstairs|PISO ARRIBA|楼上|НАВЕРХУ;a-girl-sits|UNA NIÑA SENTADA|坐着个姑娘|СИДИТ ДЕВУШКА
-with-a-great-sea|CON UN INMENSO MAR|一大片海|С ЦЕЛЫМ МОРЕМ;of-green-silk|DE SEDA VERDE|碧绿的丝绸|ЗЕЛЁНОГО ШЁЛКА
-in-her-lap|EN EL REGAZO|铺在她膝头|НА КОЛЕНЯХ;each-time|CADA VEZ|每一次|ВСЯКИЙ РАЗ
-she-draws-breath|QUE TOMA ALIENTO|她吸一口气|КАК ОНА ВЗДЫХАЕТ;a-little-cape|UNA PEQUEÑA LENGUA|一小角海岬|МАЛЫЙ МЫС
-of-land|DE TIERRA|一角陆地|СУШИ;rises-and-sinks|SE ALZA Y SE HUNDE|便一起一伏|ВСТАЁТ И ТОНЕТ
-she-licks|SE HUMEDECE EN LA LENGUA|她舔了舔|ОНА СЛЮНИТ;the-end-of-a-thread|LA PUNTA DE UN HILO|一截线头|КОНЧИК НИТИ
-and-closes|Y CIERRA|又闭上|И ЗАКРЫВАЕТ;one-eye|UN OJO|一只眼|ОДИН ГЛАЗ
-for-a-moment|POR UN INSTANTE|有那么一刻|НА МГНОВЕНИЕ;it-is-the-needle|ES LA AGUJA|倒是那枚针|ЭТО ИГЛА
-that-looks|LA QUE MIRA|在注视|СМОТРИТ;at-the-girl|A LA NIÑA|那个姑娘|НА ДЕВУШКУ
-and-lets-her|Y LA DEJA|然后放她|И ПРОПУСКАЕТ ЕЁ;through|PASAR|穿过去|НАСКВОЗЬ
-in-a-rush-basket|EN UN CESTO DE JUNCOS|灯心草篮里|В КОРЗИНКЕ ИЗ СИТНИКА;a-hundred-beds|CIEN CAMAS|一百张床|СОТНЯ ПОСТЕЛЕЙ
-of-silk|DE SEDA|全用丝织成|ИЗ ШЁЛКА;i-tap-on-each|LLAMO EN CADA|我一一叩响|Я СТУЧУ В КАЖДУЮ
-soft-lid|TAPA SUAVE|柔软的盖子|МЯГКУЮ КРЫШКУ;someone-taps|ALGUIEN RESPONDE|有谁轻轻回叩|СЛЫШУ СТУК
-from-within|DESDE DENTRO|从里面|ИЗНУТРИ;the-girl-hides|LA NIÑA ESCONDE|姑娘悄悄藏起|ДЕВУШКА ПРЯЧЕТ
-this-one|ESTA|这一枚|ЭТУ ПОСТЕЛЬ;in-her-sleeve|EN LA MANGA|放进她袖里|В РУКАВЕ
-mulberry-leaf|HOJA DE MORERA|桑叶啊|ЛИСТ ШЕЛКОВИЦЫ;i-ate-you|TE COMÍ|我吃了你|Я СЪЕЛ ТЕБЯ
-edge-to-vein|DEL BORDE A LA VENA|从边到脉|ОТ КРАЯ ДО ЖИЛКИ;did-you-hear|OÍSTE|你可听见|ТЫ СЛЫШАЛ
-that-fine-rain|AQUELLA LLUVIA FINA|那一阵细雨|МЕЛКИЙ ДОЖДЬ;in-the-rafters|EN LAS VIGAS|在屋梁间|В СТРОПИЛАХ
-my-sisters|MIS HERMANAS|我的姐妹们|МОИ СЁСТРЫ;and-i|Y YO|还有我|И Я
-making-a-sky|HACIENDO UN CIELO|正做一片天|ШИЛИ НЕБО;out-of-your-skin|DE TU PIEL|用你的皮肤|ИЗ ТВОЕЙ КОЖИ
-at-her-loom|EN SU TELAR|坐在织机前|ЗА СТАНКОМ;the-old-woman|LA ANCIANA|老妇人|У СТАРУХИ
-has-two-hearts|TIENE DOS CORAZONES|有两颗心|ДВА СЕРДЦА;one-in-her-ribs|UNO ENTRE LAS COSTILLAS|一颗在胸膛|ОДНО ЗА РЁБРАМИ
-one-in-the-wood|OTRO EN LA MADERA|一颗在木里|ДРУГОЕ В ДЕРЕВЕ;her-feet-keep|SUS PIES LES MARCAN|她的双脚让|НОГИ ДЕРЖАТ
-them-in-time|EL COMPÁS|它们同拍|ОБЩИЙ РИТМ;when-she-laughs|CUANDO SE RÍE|当她笑时|КОГДА ОНА СМЕЁТСЯ
-the-wooden-one|EL DE MADERA|木头那一颗|ДЕРЕВЯННОЕ СЕРДЦЕ;misses-a-beat|SE SALTA UN LATIDO|漏跳了一拍|ПРОПУСКАЕТ УДАР
-a-thread-snaps|SE ROMPE UN HILO|一线忽断|ЛОПНУЛА НИТЬ;the-room-stops|EL CUARTO SE DETIENE|满室停住|КОМНАТА ЗАМЕРЛА
-a-fly|UNA MOSCA|一只苍蝇|МУХА;goes-on-buzzing|SIGUE ZUMBANDO|仍在嗡嗡|ВСЁ ЖУЖЖИТ
-the-girl-ties|LA NIÑA ATA|姑娘系上|ДЕВУШКА ВЯЖЕТ;red-to-red|ROJO CON ROJO|红线接红线|АЛОЕ К АЛОМУ
-cuts-the-ends|CORTA LAS PUNTAS|咬断线头|КУСАЕТ КОНЦЫ;with-her-teeth|CON LOS DIENTES|用她的牙|ЗУБАМИ
-and-spits-out|Y ESCUPE|再吐出|И ВЫПЛЁВЫВАЕТ;a-tiny-flame|UNA LLAMA DIMINUTA|一点火苗|КРОШЕЧНОЕ ПЛАМЯ
-who-ordered|QUIÉN ENCARGÓ|是谁订下|КТО ЗАКАЗАЛ;this-length|ESTA PIEZA|这么长一段|ЭТОТ ОТРЕЗ
-of-night|DE NOCHE|夜色|НОЧИ;black-on-black|NEGRO SOBRE NEGRO|黑叠着黑|ЧЁРНЫМ ПО ЧЁРНОМУ
-with-a-single|CON UN SOLO|只缀一道|С ОДНОЙ ЛИШЬ;scarlet-hem|DOBLADILLO ESCARLATA|鲜红的边|АЛОЙ КАЙМОЙ
-the-weaver-says|DICE LA TEJEDORA|织女说|ТКАЧИХА ГОВОРИТ;a-man-at-sea|UN HOMBRE EN ALTA MAR|海上的人|МУЖЧИНА В МОРЕ
-must-be-able|HA DE PODER|一定得看见|ДОЛЖЕН ВИДЕТЬ;to-see-her-wave|VERLA SALUDAR|她挥手|КАК МАШЕТ ОНА
-a-child-holds|UN NIÑO ME FIJA|一个孩子|ДИТЯ ПРИЖАЛО;me-to-the-wall|A LA PARED|把我按在墙上|МЕНЯ К СТЕНЕ
-with-a-candle|CON UNA VELA|用一支蜡烛|СВЕЧОЙ;now-i-am|AHORA SOY|这下我成了|ТЕПЕРЬ Я
-a-giant|UNA GIGANTA|一个巨人|ВЕЛИКАН;my-wings-reach|MIS ALAS LLEGAN|我的翅膀|МОИ КРЫЛЬЯ
-from-bed-to-door|DE LA CAMA A LA PUERTA|从床伸到门|ОТ ЛОЖА ДО ДВЕРИ;the-child-laughs|EL NIÑO SE RÍE|孩子笑了|МАЛЬЧИК СМЕЁТСЯ
-and-i-let-him|Y LE DEJO|我就让他|И Я ДАРЮ ЕМУ;keep-my-shape|MI SILUETA|留下我的形状|СВОЙ СИЛУЭТ
-he-has-a-ship|TIENE UN BARCO|他有条船|ЕСТЬ У НЕГО КОРАБЛЬ;of-pear-wood|DE MADERA DE PERAL|梨木做的|ИЗ ГРУШИ
-he-sails-it|LO HACE NAVEGAR|他驾船驶过|ОН ПЛЫВЁТ;over-the-quilt|SOBRE LA COLCHA|被子上面|ПО ОДЕЯЛУ
-at-the-far-end|ALLÁ A LOS PIES|在那遥远尽头|У ДАЛЬНЕГО КРАЯ;of-the-bed|DE LA CAMA|小床那头|КРОВАТИ
-a-pair-of-boots|UN PAR DE BOTAS|一双靴子|ДВА САПОГА;points-out|SEÑALA|正指向|УКАЗЫВАЮТ
-the-way|EL RUMBO|那条路|ПУТЬ;his-father-went|QUE TOMÓ SU PADRE|父亲走过的路|КУДА УШЁЛ ОТЕЦ
-inside-one-boot|DENTRO DE UNA BOTA|一只靴子里|В САПОГЕ;the-sea-remains|QUEDA EL MAR|海还在|ОСТАЛОСЬ МОРЕ
-in-a-white-seam|EN UNA COSTURA BLANCA|一条白缝里|БЕЛЫМ ШВОМ;of-salt|DE SAL|盐结的缝|СОЛИ
-the-child|EL NIÑO|那孩子|РЕБЁНОК;takes-a-flake|RECOGE UNA ESCAMA|取下一小片|БЕРЁТ КРУПИНКУ
-on-his-tongue|CON LA LENGUA|放上舌尖|НА ЯЗЫК;and-at-once|Y DE PRONTO|顿时|И ТОТЧАС
-the-room-tilts|EL CUARTO SE INCLINA|整间屋子倾向|КОМНАТА КРЕНИТСЯ;to-port|A BABOR|左舷|НА ЛЕВЫЙ БОРТ
-he-finds|ENCUENTRA|他找到|ОН НАХОДИТ;a-folded-note|UNA NOTA DOBLADA|一张折好的信笺|СЛОЖЕННУЮ ЗАПИСКУ
-in-the-lining|EN EL FORRO|藏在里衬里|В ПОДКЛАДКЕ;of-a-coat|DE UN ABRIGO|一件外套内|ПАЛЬТО
-the-paper|EL PAPEL|那张纸|БУМАГА;has-been-worn|SE HA GASTADO|已经磨得|ИСТЁРЛАСЬ
-so-thin|HASTA SER TAN FINO|这样薄|ТАК ТОНКО;i-can-read-it|QUE PUEDO LEERLO|我都能读到|Я ЧИТАЮ СТРОКИ
-from-the-other|DESDE EL OTRO|从另一头|С ОБРАТНОЙ;side|LADO|纸的背面|СТОРОНЫ
-on-the-seal|EN EL SELLO|封印上|НА ПЕЧАТИ;a-wax-bird|UN AVE DE CERA|一只蜡鸟|ВОСКОВАЯ ПТИЦА
-has-lost-a-wing|HA PERDIDO UN ALA|少了一只翅膀|ПОТЕРЯЛА КРЫЛО;the-boy|EL NIÑO|那男孩|МАЛЬЧИК
-sets-me-beside-it|ME PONE A SU LADO|把我放在它旁边|САЖАЕТ МЕНЯ РЯДОМ;the-sizes-match|SOMOS DEL MISMO TAMAÑO|大小正合|РАЗМЕР ОДИН
-he-breathes|ECHA EL ALIENTO|他呵了口气|ОН ДЫШИТ;on-the-wax|SOBRE LA CERA|在蜡上|НА ВОСК
-i-think|CREO|我想|ПОЖАЛУЙ;i-had-best-go|QUE MEJOR ME VOY|我还是走为妙|МНЕ ПОРА
-dear-son|QUERIDO HIJO|亲爱的儿子|СЫНОК РОДНОЙ;the-snow-here|AQUÍ LA NIEVE|这里的雪|СНЕГ ЗДЕСЬ
-falls-up|CAE HACIA ARRIBA|是往上飘的|ПАДАЕТ ВВЕРХ;off-the-sea|DESDE EL MAR|从海面上|С МОРЯ
-all-day|TODO EL DÍA|整整一天|ВЕСЬ ДЕНЬ;we-chip-the-ice|PICAMOS EL HIELO|我们都在凿冰|СКАЛЫВАЕМ ЛЁД
-from-the-rail|DE LA BORDA|从栏杆上|С ПЕРИЛ;at-night-i-sleep|DE NOCHE DUERMO|夜里我睡觉|НОЧЬЮ СПЛЮ
-in-both-shirts|CON LAS DOS CAMISAS|两件衬衣都穿|В ОБЕИХ РУБАШКАХ;even-the-good-one|HASTA LA BUENA|连那件好衣也穿|ДАЖЕ В ПАРАДНОЙ
-your-mother|TU MADRE|你母亲|ТВОЯ МАМА;will-ask|PREGUNTARÁ|准会问|СПРОСИТ
-about-my-cough|POR MI TOS|起我咳嗽的事|КАК МОЙ КАШЕЛЬ;tell-her|DILE QUE|告诉她|СКАЖИ ЕЙ
-the-gulls|LAS GAVIOTAS|海鸥们|ЧТО ЧАЙКИ;have-taken-it|SE LA HAN LLEVADO|把它带走了|ЕГО УНЕСЛИ
-you-can-hear-them|PUEDES OÍRLAS|你能听见它们|ИХ СЛЫШНО;from-the-dock|DESDE EL MUELLE|从码头上|ОТ ПРИЧАЛА
-trying-it-out|ENSAYÁNDOLA|正试着咳嗽|КАК ОНИ КАШЛЯЮТ;on-each-other|UNAS CON OTRAS|给彼此听|ДРУГ НА ДРУЖКУ
-the-last-line|LA ÚLTIMA LÍNEA|最后一行|ПОСЛЕДНЯЯ СТРОКА;trails-away|SE DESVANECE|越拖越远|СХОДИТ НА НЕТ
-a-long-stroke|UN LARGO TRAZO|长长一笔|ДОЛГИЙ РОСЧЕРК;of-blue|AZUL|蓝色|СИНЕВЫ
-i-have-seen|YA HE VISTO|我见过|Я ВИДЕЛ;that-hand-before|ESA LETRA ANTES|这样的笔迹|ЭТОТ ПОЧЕРК
-a-ship|UN BARCO|一艘船|КОРАБЛЬ;drawing-a-wake|TRAZANDO SU ESTELA|划出尾浪|ЧЕРТИТ СЛЕД
-until-the-ink|HASTA QUE LA TINTA|直到墨水|ПОКА ЧЕРНИЛА;gives-out|SE ACABA|耗尽|НЕ ИССЯКНУТ
-in-the-shop|EN EL TALLER|在铺子里|В ЛАВКЕ;across-the-lane|AL OTRO LADO DE LA CALLE|小巷对面|НАПРОТИВ
-a-printer|UN IMPRESOR|一个印刷匠|ПЕЧАТНИК;sets-the-news|COMPONE LAS NOTICIAS|正排新闻|НАБИРАЕТ ВЕСТИ
-back-to-front|AL REVÉS|反着排|ЗАДОМ НАПЕРЁД;all-the-lost|TODO LO PERDIDO|所有遗失的|ВСЕ ПРОПАВШИЕ
-and-all-the-found|Y TODO LO HALLADO|所有寻回的|И ВСЕ НАЙДЕННЫЕ;lie-side-by-side|YACE LADO A LADO|都并排躺着|ЛЕЖАТ РЯДОМ
-in-little-beds|EN PEQUEÑAS CAMAS|在一张张小床上|В КОЛЫБЕЛЬКАХ;of-lead|DE PLOMO|铅做的床|ИЗ СВИНЦА
-the-press-falls|BAJA LA PRENSA|印机落下|ПРЕСС ПАДАЕТ;the-press-lifts|SUBE LA PRENSA|印机抬起|ПРЕСС ВСТАЁТ
-a-wet-page|UNA PÁGINA HÚMEDA|一页湿纸|СЫРАЯ СТРАНИЦА;hangs-to-dry|CUELGA AL AIRE|挂起来晾干|СОХНЕТ НА ВЕСУ
-i-land|ME POSO|我落在|Я СЕЛ;beside-a-comma|JUNTO A UNA COMA|逗号旁边|У ЗАПЯТОЙ
-when-i-leave|CUANDO ME VOY|等我离开|УЛЕЧУ;there-are-two|HAY DOS|就有了两个|ИХ СТАНЕТ ДВЕ
-the-reader|EL LECTOR|读它的人|ЧИТАТЕЛЬ;rests-a-bit-longer|DESCANSA UN POCO MÁS|多歇了一会儿|ЧУТЬ ДОЛЬШЕ ОТДОХНЁТ
-at-the-bindery|EN EL TALLER DE ENCUADERNACIÓN|装订铺里|У ПЕРЕПЛЁТЧИКА;a-book-lies-open|UN LIBRO YACE ABIERTO|一本书摊开|КНИГА РАСКРЫТА
-on-its-face|BOCA ABAJO|脸朝下|ЛИЦОМ ВНИЗ;all-night|TODA LA NOCHE|一整夜|ВСЮ НОЧЬ
-the-map-inside|EL MAPA QUE LLEVA DENTRO|书里的地图|КАРТА ВНУТРИ;has-held|HA MANTENIDO|一直压着|ДЕРЖАЛА
-a-mountain-range|UNA CORDILLERA|一脉山峦|ГОРНУЮ ЦЕПЬ;as-flat|TAN PLANA|那样平|ПЛОСКОЙ
-as-a-pressed|COMO UNA VIOLETA|像压干的|КАК ЗАСУШЕННАЯ;violet|PRENSADA|一朵紫罗兰|ФИАЛКА
-i-walk|RECORRO A PIE|我走在|ИДУ;the-coast-road|EL CAMINO DE LA COSTA|沿海的路上|ВДОЛЬ БЕРЕГА
-in-the-margin|EN EL MARGEN|在页边空白里|НА ПОЛЯХ;at-the-fold|EN EL PLIEGUE|到了折痕处|У СГИБА
-a-whole-island|UNA ISLA ENTERA|整座岛|ЦЕЛЫЙ ОСТРОВ;disappears|DESAPARECE|消失了|ИСЧЕЗАЕТ
-i-slip-between|ME CUELO ENTRE|我钻进|СКОЛЬЖУ МЕЖДУ;the-pages|LAS PÁGINAS|两页之间|СТРАНИЦАМИ
-and-there-it-is|Y AHÍ ESTÁ|原来它就在|И ВОТ ОН;under-my-foot|BAJO MI PIE|我脚底下|У МЕНЯ ПОД НОГОЙ
-a-reader-left|UN LECTOR DEJÓ|有个读者|ЧИТАТЕЛЬ ОСТАВИЛ;a-name-here|UN NOMBRE AQUÍ|在此留下名字|ЗДЕСЬ ИМЯ
-in-lemon-juice|CON ZUMO DE LIMÓN|用柠檬汁|ЛИМОННЫМ СОКОМ;i-bring|ACERCO|我把灯|ПОДНОШУ
-the-lamp-near|LA LÁMPARA|移近一些|ЛАМПУ ПОБЛИЖЕ;and-the-letters|Y LAS LETRAS|那些字|И БУКВЫ
-rise-in-brown|SURGEN PARDAS|浮出褐色的影|БУРЕЯ ВСТАЮТ;a-row-of-deer|UNA HILERA DE CIERVOS|一排鹿|ЦЕПОЧКА ОЛЕНЕЙ
-at-the-edge|EN EL LINDERO|站在边缘|НА КРАЮ;of-a-field|DE UN CAMPO|田野的边缘|ПОЛЯ
-in-the-clock-shop|EN LA RELOJERÍA|钟表铺里|У ЧАСОВЩИКА;two-hands|DOS AGUJAS|两根指针|ДВЕ СТРЕЛКИ
-meet-at-twelve|SE DAN CITA A LAS DOCE|正午相逢|СХОДЯТСЯ В ПОЛДЕНЬ;i-step|PASO|我迈步|ШАГАЮ
-from-one|DE UNA|从这一根|С ОДНОЙ;to-the-other|A OTRA|到另一根|НА ДРУГУЮ
-before-they-part|ANTES DE QUE SE SEPAREN|趁它们还未分开|ДО РАЗЛУКИ;and-go-around|Y DOY LA VUELTA|再绕一圈|И ОБХОЖУ
-the-long-way|POR EL CAMINO LARGO|走远路|ДОЛГИЙ КРУГ;in-a-minute|EN UN MINUTO|只用一分钟|ЗА МИНУТУ
-an-old-man|UN ANCIANO|一位老人|СТАРИК;winds-the-spring|ENROLLA EL RESORTE|拧紧发条|ЗАВОДИТ ПРУЖИНУ
-back-into-a-coil|EN ESPIRAL|重新盘起|ВИТОК ЗА ВИТКОМ;i-once-slept|UNA VEZ DORMÍ|我曾这样睡过|Я ПРЕЖДЕ СПАЛ
-like-that|ASÍ|就像它|ВОТ ТАК;head-to-knee|CABEZA Y RODILLAS JUNTAS|头抵着膝|ЛБОМ В КОЛЕНИ
-carrying|LLEVANDO|怀里揣着|УМЕСТИВ;all-my-days|TODOS MIS DÍAS|我全部的日子|ВСЕ МОИ ДНИ
-in-the-turn|EN LA VUELTA|藏在一圈|В ВИТКЕ;of-a-single-thread|DE UN SOLO HILO|一根丝的回转里|ОДНОЙ НИТИ
-at-this-hour|A ESTA HORA|此时此刻|В ЭТОТ ЧАС;the-boy-dreams|EL NIÑO SUEÑA|男孩梦见|МАЛЬЧИКУ СНИТСЯ
-the-sea-is-gone|QUE EL MAR SE HA IDO|大海不见了|МОРЕ УШЛО;he-walks|CAMINA|他走着|ОН ИДЁТ
-across-the-mud|SOBRE EL BARRO|穿过泥滩|ЧЕРЕЗ ИЛ;with-his-lunch|CON SU ALMUERZO|带着午饭|С ОБЕДОМ
-in-a-tin|EN UNA LATA|装在铁盒里|В ЖЕСТЯНКЕ;to-meet-a-ship|AL ENCUENTRO DE UN BARCO|去迎一艘船|ВСТРЕЧАТЬ КОРАБЛЬ
-standing-tall|ERGUIDO|它高高站立|ЧТО ГОРДО СТОИТ;on-its-keel|SOBRE SU QUILLA|支在龙骨上|НА КИЛЕ
-his-mother|SU MADRE|他的母亲|ЕГО МАТЕРИ;dreams-of-a-mast|SUEÑA CON UN MÁSTIL|梦见一根桅杆|СНИТСЯ МАЧТА
-growing-leaves|AL QUE LE BROTAN HOJAS|长出叶子|ВСЯ В ЛИСТЬЯХ;and-pears|Y PERAS|又结了梨|И ГРУШАХ
-as-hard-as-bells|DURAS COMO CAMPANAS|硬得像钟|КРЕПКИХ КАК КОЛОКОЛА;she-shakes-it|LO SACUDE|她摇一摇|ОНА ТРЯСЁТ ЕЁ
-once|UNA VEZ|只一下|ОДИН РАЗ;and-every-house|Y CADA CASA|每一户人家|И КАЖДЫЙ ДОМ
-along-the-quay|A LO LARGO DEL MUELLE|沿着码头|НА НАБЕРЕЖНОЙ;wakes-ringing|DESPIERTA REPICANDO|都随钟声醒来|ПРОСЫПАЕТСЯ ЗВЕНЯ
-fog-in-the-lane|NIEBLA EN LA CALLEJA|巷子起雾|ТУМАН В ПЕРЕУЛКЕ;the-girl-opens|LA NIÑA ABRE|姑娘松开|ДЕВУШКА ОТКРЫВАЕТ
-her-sleeve|LA MANGA|她的衣袖|СВОЙ РУКАВ;a-pale-head|UNA CABEZA PÁLIDA|一颗白脑袋|БЛЕДНАЯ ГОЛОВКА
-two-wet-wings|DOS ALAS HÚMEDAS|两片湿翅膀|ДВА МОКРЫХ КРЫЛА;we-wait|ESPERAMOS|我们等着|МЫ ЖДЁМ
-until-the-silk|HASTA QUE LA SEDA|直到丝绸|ПОКА ШЁЛК;can-hold-the-air|SOSTENGA EL AIRE|能兜住风|УДЕРЖИТ ВОЗДУХ
-then-both-of-us|ENTONCES LAS DOS|然后我们俩|И ОБА;take-the-stairs|TOMAMOS LA ESCALERA|一起走楼梯|ИДЁМ ПО СТУПЕНЯМ
-the-tower|LA TORRE|灯塔|У БАШНИ;has-one-eye|TIENE UN OJO|只有一只眼|ОДИН ГЛАЗ
-it-shuts|SE CIERRA|它一闭|ЗАКРЫЛСЯ;the-town-is-gone|LA CIUDAD SE ESFUMA|小镇就消失|ГОРОДА НЕТ
-it-opens|SE ABRE|它一睁|ОТКРЫЛСЯ;every-drop|CADA GOTA|每一滴|У КАЖДОЙ КАПЛИ
-of-fog|DE NIEBLA|细雾|ТУМАНА;has-a-small|TIENE UNA PEQUEÑA|都有一座小小的|СВОЯ МАЛАЯ
-bright-tower|TORRE DE LUZ|发亮的塔|СВЕТЛАЯ БАШНЯ;of-its-own|PARA ELLA SOLA|只属于它|ВНУТРИ
-on-the-breakwater|EN EL ROMPEOLAS|防波堤上|НА ВОЛНОЛОМЕ;a-woman-waves|UNA MUJER AGITA|女人挥动|ЖЕНЩИНА МАШЕТ
-the-red-hem|EL BORDE ROJO|那道红边|АЛЫМ ПОДОЛОМ;of-her-cloak|DE SU CAPA|她斗篷上的|СВОЕГО ПЛАЩА
-a-pin-of-light|UN ALFILER DE LUZ|一点针尖的光|ИГОЛОЧКА СВЕТА;far-out|MAR ADENTRO|在极远处|ВДАЛИ
-rises|SE ALZA|升起|ВСТАЁТ;vanishes|DESAPARECE|消失|ИСЧЕЗАЕТ
-rises-again|VUELVE A ALZARSE|再升起|ВНОВЬ ВСТАЁТ;she-runs|ELLA CORRE|她跑起来|ОНА БЕЖИТ
-my-pale-cousin|MI PRIMA PÁLIDA|我苍白的表亲|МОЙ БЛЕДНЫЙ РОДИЧ;turns-for-home|VUELVE A CASA|转身回家|ЛЕТИТ ДОМОЙ
-i-take-the-beam|YO SIGO EL HAZ DE LUZ|我乘着光束|Я С ЛУЧОМ;out-past-the-bell|MÁS ALLÁ DE LA CAMPANA|飞过钟声|МИМО КОЛОКОЛА
-out-past|MÁS ALLÁ DE|还飞过|ДАЛЬШЕ ЗА;the-last-buoy|LA ÚLTIMA BOYA|越过最后的浮标|ПОСЛЕДНИЙ БУЙ
-behind-me|A MIS ESPALDAS|我的身后|ЗА МНОЙ;a-boy-is-running|UN NIÑO CORRE|男孩在奔跑|БЕЖИТ МАЛЬЧИК
-with-his-arms|CON LOS BRAZOS|一双臂膀|УЖЕ РАСКРЫВ;already-open|YA ABIERTOS|早已张开|ОБЪЯТЬЯ
-at-the-end-of-land|DONDE ACABA LA TIERRA|陆地尽头|НА КРАЮ СУШИ;a-white-tower|UNA TORRE BLANCA|一座白塔|БЕЛАЯ БАШНЯ
-turns-a-page|PASA UNA PÁGINA|翻过一页|ЛИСТАЕТ СТРАНИЦЫ;of-water|DE AGUA|水做的纸|ВОДЫ
-reads-me|ME LEE|读我|ЧИТАЕТ МЕНЯ;by-a-flash|EN UN DESTELLO|凭一瞬闪光|ВО ВСПЫШКЕ
-and-turns-again|Y VUELVE A GIRAR|再翻一页|И ЛИСТАЕТ ДАЛЬШЕ;on-the-next-page|EN LA PÁGINA SIGUIENTE|到了下一页|НА НОВОМ ЛИСТЕ
-i-am-already|YA ESTOY|我已经|Я УЖЕ;at-sea|EN ALTA MAR|身在海上|В МОРЕ
-the-tide-unpins|LA MAREA SUELTA|潮水解开|ОТЛИВ ОТВЯЗАЛ;the-little-boats|LAS BARQUITAS|小船们的别针|МАЛЫЕ ЛОДКИ
-one-by-one|UNA A UNA|一只又一只|ПО ОДНОЙ;i-let-go-too|YO TAMBIÉN ME SUELTO|我也松手|Я ТОЖЕ ОТПУСКАЮ
-on-the-receding-shore|EN LA COSTA QUE SE ALEJA|渐远的岸上|НА ДАЛЬНЕМ БЕРЕГУ;the-last-pine|EL ÚLTIMO PINO|最后一棵松|ПОСЛЕДНЯЯ СОСНА
-balances|SOSTIENE EN EQUILIBRIO|稳稳托着|ДЕРЖИТ В РАВНОВЕСИИ;a-drop-of-resin|UNA GOTA DE RESINA|一滴松脂|КАПЛЮ СМОЛЫ
-on-the-tip|EN LA PUNTA|恰在尖端|НА КОНЧИКЕ;of-a-needle|DE UNA AGUJA|一根松针上|ИГЛЫ
-in-the-lantern|EN LA LINTERNA|灯室里|В ФОНАРЕ;the-keeper|EL FARERO|守灯人|СМОТРИТЕЛЬ
-takes-a-rag|PASA UN TRAPO|拿一块布|ПОДНОСИТ ТРЯПКУ;to-a-speck-of-ash|POR UNA MOTA DE CENIZA|去擦一粒灰|К КРУПИНКЕ ЗОЛЫ
-the-speck-evades|LA MOTA ESQUIVA|灰粒躲开了|КРУПИНКА СКОЛЬЗИТ;his-thumb|SU PULGAR|他的拇指|МИМО ПАЛЬЦА
-outside-the-glass|AL OTRO LADO DEL VIDRIO|在玻璃外|ЗА СТЕКЛОМ;outside-his-reach|FUERA DE SU ALCANCE|在他够不到处|ВНЕ ДОСЯГАЕМОСТИ
-something-small|ALGO DIMINUTO|小小的什么|НЕЧТО КРОШЕЧНОЕ;has-taken-flight|HA ALZADO EL VUELO|已经起飞|ВЗЛЕТЕЛО
-a-gust-of-salt|UNA RÁFAGA DE SAL|一阵咸风|ПОРЫВ СОЛИ;my-tongue|MI LENGUA|我的舌头|МОЙ ЯЗЫК
-is-a-coil|ES UNA ESPIRAL|卷成一圈|ЗАВИТОК;of-dry-grass|DE HIERBA SECA|干枯的草|СУХОЙ ТРАВЫ
-i-unroll-it|LA DESENROLLO|我舒展开它|РАЗВЕРНУ ЕГО;for-one-bead|POR UNA PERLA|只为一滴|РАДИ БУСИНКИ
-of-sweet-rain|DE LLUVIA DULCE|甘甜的雨|СЛАДКОГО ДОЖДЯ;the-rest|EL RESTO|余下的|ОСТАЛЬНУЮ
-of-all-this-water|DE TODA ESTA AGUA|这无边的水|ВСЮ ЭТУ ВОДУ;i-cannot-drink|NO LO PUEDO BEBER|我都不能喝|МНЕ НЕ ВЫПИТЬ
-beneath-my-feet|BAJO MIS PIES|我脚下|ПОДО МНОЙ;a-herring-turns|GIRA UN ARENQUE|一条鲱鱼翻身|БЛЕСНУЛА СЕЛЬДЬ
-then-ten|LUEGO DIEZ|接着十条|ЗА НЕЮ ДЕСЯТОК;then-ten-acres|LUEGO DIEZ FANEGAS|转眼铺开十亩|А ТАМ ЦЕЛОЕ ПОЛЕ
-of-thin-silver|DE PLATA FINA|薄薄的白银|ТОНКОГО СЕРЕБРА;all-at-once|DE GOLPE|一瞬间|В ОДИН МИГ
-a-great-blade|UNA GRAN ESPADA|一柄巨刃|ОГРОМНЫЙ КЛИНОК;slips-back|SE DESLIZA DE NUEVO|悄悄滑回|СКОЛЬЗНУЛ НАЗАД
-into-the-sheath|EN LA VAINA|刀鞘之中|В НОЖНЫ;of-the-sea|DEL MAR|大海的鞘|МОРЯ
-red-buoy|BOYA ROJA|红浮标|КРАСНЫЙ БУЙ;tied-by-the-ankle|ATADA POR EL TOBILLO|脚踝系在|ЗА НОГУ ПРИВЯЗАН
-to-a-stone|A UNA PIEDRA|一块石头上|К КАМНЮ;i-hear-you-ring|TE OIGO SONAR|听你鸣响|СЛЫШУ ТВОЙ ЗВОН
-in-the-trough|EN EL SENO DE LA OLA|在浪谷里|ВО ВПАДИНЕ;i-see-you-toss|TE VEO SALTAR|见你颠簸|ВИЖУ ТВОЙ ВЗЛЁТ
-on-the-crest|EN LA CRESTA|在浪尖上|НА ГРЕБНЕ;what-would-you-do|QUÉ HARÍAS|你会怎样|ЧТО БЫ ТЫ СДЕЛАЛ
-if-i-could-bite|SI YO PUDIERA PARTIR|倘若我能|ПЕРЕКУСИ Я;the-chain-in-two|DE UN MORDISCO LA CADENA|一口咬断铁链|ТВОЮ ЦЕПЬ
-there-is-a-hill|HAY UNA COLINA|忽有一座山|ХОЛМ ВОЗНИК;where-no-hill-was|DONDE NO LA HABÍA|在无山处|ГДЕ НЕ БЫЛО ХОЛМА
-black-and-wet|NEGRA Y MOJADA|又黑又湿|ЧЁРНЫЙ И МОКРЫЙ;it-breathes|RESPIRA|它在呼吸|ОН ДЫШИТ
-a-garden-of-mist|UN JARDÍN DE BRUMA|一座雾花园|САД ТУМАНА;blooms-on-its-back|FLORECE EN SU LOMO|在它背上开花|ЦВЕТЁТ НА СПИНЕ
-i-fly-through-it|LO CRUZO EN VUELO|我穿雾而飞|ЛЕЧУ СКВОЗЬ НЕГО;and-for-a-mile|Y DURANTE UNA MILLA|飞出好几里|И ЦЕЛУЮ МИЛЮ
-i-smell|HUELO|我还带着|ПАХНУ;of-whale|A BALLENA|鲸的气味|КИТОМ
-my-sail-is-slack|MI VELA ESTÁ FLOJA|我的帆瘪着|ПАРУС ОБВИС;the-sailor-says|DICE EL MARINERO|水手说|ГОВОРИТ МОРЯК
-his-needle-waits|SU AGUJA ESPERA|他的针停在|ИГЛА ЗАМЕРЛА;halfway|A MITAD DE CAMINO|半途中|НА ПОЛПУТИ
-through-the-cloth|EN LA TELA|穿过一半的布|СКВОЗЬ ХОЛСТ;a-moth-goes-by|PASA UNA POLILLA|一只蛾飞过|ЛЕТИТ МОТЫЛЁК
-it-takes-so-little|HACE FALTA TAN POCO|只要那么一点|КАК МАЛО НУЖНО;wind-he-says|VIENTO DICE|风啊他说|ВЕТРА ГОВОРИТ ОН
-to-fill-a-sail|PARA HINCHAR UNA VELA|就能鼓起|ЧТОБ НАДУТЬ ПАРУС;that-size|DE ESE TAMAÑO|那么大的帆|ВЕЛИЧИНОЙ С НЕГО
-thunder-rips|EL TRUENO DESGARRA|雷声撕开|ГРОМ ПОРВАЛ;the-seam|LA COSTURA|一道缝|ШОВ
-all-the-rain|TODA LA LLUVIA|所有的雨|ВЕСЬ ДОЖДЬ;in-the-world|DEL MUNDO|全世界的|НА СВЕТЕ
-comes-through|ENTRA POR AHÍ|都涌进来|ХЛЫНУЛ ВНУТРЬ;i-take-shelter|ME COBIJO|我躲在|ПРЯЧУСЬ
-in-the-crook|EN EL RECODO|弯曲处|НА ИЗГИБЕ;of-a-cold|DE UNA FRÍA|冰冷的|ХОЛОДНОЙ
-blue-letter|LETRA AZUL|蓝色字母|СИНЕЙ БУКВЫ;of-lightning|DE RELÁMPAGO|闪电写的字|МОЛНИИ
-when-it-is-over|CUANDO TODO PASA|等一切过去|КОГДА ВСЁ СТИХЛО;the-water-sets|EL AGUA PONE|水面铺开|ВОДА ПОСТЕЛИЛА
-a-second-sky|OTRO CIELO|第二重天|ВТОРОЕ НЕБО;at-my-feet|A MIS PIES|在我脚边|К МОИМ НОГАМ
-one-star-above|UNA ESTRELLA ARRIBA|上面一颗星|ЗВЕЗДА ВВЕРХУ;one-star-below|OTRA ESTRELLA ABAJO|下面一颗星|ЗВЕЗДА ВНИЗУ
-i-choose-the-one|ELIJO LA QUE|我选那一颗|Я ВЫБРАЛ ТУ;a-passing-fin|UNA ALETA DE PASO|游过的鱼鳍|ЧТО ПЛАВНИК
-cannot|NO PUEDE|无法|НЕ СМОЖЕТ;break-in-two|PARTIR EN DOS|劈成两半的|РАССЕЧЬ НАДВОЕ
-up-the-long|POR LA LARGA|沿着漫长的|ПО ДЛИННОЙ;invisible-stair|ESCALERA INVISIBLE|看不见的阶梯|НЕЗРИМОЙ ЛЕСТНИЦЕ
-the-sea-had-made|QUE EL MAR HIZO|那是海造的|ЧТО МОРЕ СВИЛО;of-its-own-heat|CON SU PROPIO CALOR|用自身的热|ИЗ СВОЕГО ТЕПЛА
-i-climb|ASCIENDO|我向上爬|Я ПОДНИМАЮСЬ;each-time-i-look|CADA VEZ QUE MIRO|每当我看时|ВЗГЛЯНУ
-the-stair-is-gone|NO HAY ESCALERA|楼梯就消失|ЛЕСТНИЦЫ НЕТ;each-time-i-fall|CADA VEZ QUE CAIGO|每当我坠落|НАЧНУ ПАДАТЬ
-another-step|OTRO PELDAÑO|又一级台阶|НОВАЯ СТУПЕНЬ;is-there|ME ESPERA|就在那里|УЖЕ ТУТ
-a-cloud-lets-down|UNA NUBE DEJA CAER|一朵云垂下|ОБЛАКО ОПУСКАЕТ;its-roots|SUS RAÍCES|它的根|КОРНИ
-into-the-waves|ENTRE LAS OLAS|须尖伸入浪里|В ВОЛНЫ;i-rise-with-them|SUBO CON ELLAS|我随根上升|ПОДНИМАЮСЬ С НИМИ
-past-pale-seeds|MÁS ALLÁ DE PÁLIDAS SEMILLAS|飞过苍白的种子|МИМО БЛЕДНЫХ ЗЁРЕН;of-hail|DE GRANIZO|那是冰雹|ГРАДА
-past-the-last|MÁS ALLÁ DE LA ÚLTIMA|飞过最后|МИМО ПОСЛЕДНЕЙ;soft-beard|BARBA SUAVE|一绺柔须|МЯГКОЙ БОРОДКИ
-of-a-half-formed|DE UN COPO DE NIEVE|一朵初生的|ЕЩЁ НЕ ГОТОВОЙ;snowflake|A MEDIO HACER|雪花的须|СНЕЖИНКИ
-a-pilot-calls|UN PILOTO LLAMA|飞行员呼喊|ПИЛОТ КРИЧИТ;i-lost-a-star|PERDÍ UNA ESTRELLA|我丢了一颗星|Я ПОТЕРЯЛ ЗВЕЗДУ
-have-you-seen-it|LA HAS VISTO|你见过吗|ТЫ НЕ ВИДЕЛ;low-in-the-east|BAJA EN EL ESTE|低低挂在东方|НИЗКО НА ВОСТОКЕ
-a-little-green|ALGO VERDE|带一点绿|ЧУТЬ ЗЕЛЁНУЮ;i-need-it|LA NECESITO|我需要它|ОНА МНЕ НУЖНА
-to-get-home|PARA VOLVER A CASA|好回家|ЧТОБЫ ВЕРНУТЬСЯ;i-move-aside|ME HAGO A UN LADO|我让开身|Я ОТОДВИНУЛСЯ
-and-there|Y AHÍ|就在那里|И ВОТ;it-is|ESTÁ|它出现了|ОНА
-up-here|AQUÍ ARRIBA|在这高处|В ЭТОЙ ВЫСИ;the-sky-has-lost|EL CIELO HA PERDIDO|天空丢了|НЕБО ПОТЕРЯЛО
-its-thread|EL HILO|它的线|СВОЮ НИТЬ;the-stars-come-out|LAS ESTRELLAS SE SUELTAN|星星纷纷脱出|ЗВЁЗДЫ ВЫПАДАЮТ
-of-every-pattern|DE CADA DIBUJO|每一幅图案|ИЗ ВСЕХ УЗОРОВ;as-i-pass|CUANDO PASO|当我飞过|КОГДА Я ЛЕЧУ
-a-fish-is-free|UN PEZ ES LIBRE|一条鱼终于能|РЫБА ВОЛЬНА;to-leave-its-twin|DE DEJAR A SU GEMELO|游离它的孪生|ПОКИНУТЬ СЕСТРУ
-a-swan-to-rest|UN CISNE DE DESCANSAR|天鹅也能歇歇|ЛЕБЕДЬ РАССЛАБИТЬ;its-neck|EL CUELLO|它的长颈|ШЕЮ
-three-brass-studs|TRES TACHUELAS DE LATÓN|三枚铜钉|ТРИ МЕДНЫХ БЛЯШКИ;on-a-belt|EN UN CINTURÓN|在腰带上|НА ПОЯСЕ
-where-is-the-man|DÓNDE ESTÁ EL HOMBRE|那个人在哪儿|ГДЕ ЧЕЛОВЕК;who-wore-it|QUE LO LLEVABA|系着它|ЧТО ЕГО НОСИЛ
-out-all-night|LA NOCHE ENTERA|整夜在外|НОЧЬ НАПРОЛЁТ;the-hunter|EL CAZADOR|那位猎人|ОХОТНИК
-has-laid-aside|HA DEJADO A UN LADO|已放下|ОТЛОЖИЛ В СТОРОНУ;his-sword|LA ESPADA|他的剑|СВОЙ МЕЧ
-to-lift-a-moth|PARA QUITARSE UNA POLILLA|为托起一只蛾|ЧТОБЫ СНЯТЬ МОТЫЛЬКА;off-his-sleeve|DE LA MANGA|从他的袖上|С РУКАВА
-the-great-bear|LA OSA MAYOR|大熊星座|БОЛЬШАЯ МЕДВЕДИЦА;shakes-her-coat|SACUDE SU PELAJE|抖抖毛皮|ТРЯСЁТ ШУБОЙ
-a-fine-sleet|UNA FINA AGUANIEVE|一阵细雪|МЕЛКАЯ КРУПА;of-hot-sparks|DE CHISPAS ARDIENTES|是滚烫的火星|ГОРЯЧИХ ИСКР
-falls-on-my-head|CAE EN MI CABEZA|落在我头顶|ПАДАЕТ МНЕ НА ГОЛОВУ;she-wades-back-in|VUELVE A ENTRAR AL AGUA|她又涉水回去|ОНА ВХОДИТ В ВОДУ
-and-tests-the-ice|Y TANTEA EL HIELO|试探冰层|И ПРОБУЕТ ЛЁД;around-the-pole|EN TORNO AL POLO|围绕北极的冰|У ПОЛЮСА
-with-one|CON UNA|只用一只|ОДНОЙ;enormous-paw|ZARPA ENORME|巨大的脚掌|ОГРОМНОЙ ЛАПОЙ
-that-pale-road|AQUEL CAMINO PÁLIDO|那条苍白的路|СВЕТЛАЯ ДОРОГА;across-the-dark|QUE CRUZA LA SOMBRA|穿过黑暗|ЧЕРЕЗ МРАК
-is-all-windows|ES TODO VENTANAS|满是窗户|ВСЯ ИЗ ОКОН;lit-from-within|ENCENDIDAS POR DENTRO|从里面亮起|СВЕТЯЩИХСЯ ИЗНУТРИ
-how-many-hands|CUÁNTAS MANOS|多少双手|СКОЛЬКО ЛАДОНЕЙ;on-that-road|EN ESE CAMINO|在那条路上|НА ТОЙ ДОРОГЕ
-are-cupped|SE AHUECAN|正合成杯状|СЛОЖЕНЫ ЧАШЕЙ;around-a-match|EN TORNO A UN FÓSFORO|护着一根火柴|ВОКРУГ СПИЧКИ
-to-keep-the-draft|PARA QUE EL VIENTO|只为挡住|ЧТОБЫ НЕ ПРОНИК;from-getting-in|NO ENTRE|钻进来的风|СКВОЗНЯК
-the-moon-at-last|LA LUNA POR FIN|终于是月亮|НАКОНЕЦ ЛУНА;a-white-bowl|UN CUENCO BLANCO|一只白碗|БЕЛАЯ МИСКА
-full-of-dents|LLENO DE ABOLLADURAS|满身凹痕|ВСЯ ВО ВМЯТИНАХ;i-search-the-rim|BUSCO EN EL BORDE|我沿碗口|ИЩУ НА КРАЮ
-for-a-chip|UNA MUESCA|寻找一处缺口|ЩЕРБИНКУ;i-used-to-see|QUE ANTES VEÍA|那是我从前|ЧТО Я ВИДЕЛ
-from-the-garden|DESDE EL JARDÍN|常在花园看见的|ИЗ САДА;it-takes-me-half|ME LLEVA LA MITAD|我要花上整整|ТРАЧУ ПОЛЖИЗНИ
-a-lifetime|DE UNA VIDA|半辈子|ТОЛЬКО НА ТО;to-cross-it|CRUZARLA|才飞过它|ЧТОБ ПЕРЕСЕЧЬ ЕЁ
-ice-and-grit|HIELO Y ARENA|冰和沙砾|ЛЁД И ПЕСОК;a-comet-drags|UN COMETA ARRASTRA|彗星拖着|КОМЕТА ВЛАЧИТ
-its-tattered-hem|SU BORDE DESHILACHADO|破碎的衣摆|РВАНЫЙ ПОДОЛ;across-my-path|POR MI CAMINO|横过我的路|ПОПЕРЁК ПУТИ
-once-it-passed|UNA VEZ PASÓ|它曾经掠过|ОДНАЖДЫ ПРОШЛА;above-a-child|SOBRE UN NIÑO|一个孩子头顶|НАД РЕБЁНКОМ
-that-child-is-old|ESE NIÑO ES VIEJO|孩子已老|ДИТЯ СОСТАРИЛОСЬ;and-at-the-gate|Y SIGUE EN LA VERJA|却还在门边|А У ВОРОТ
-still-looking-up|MIRANDO AL CIELO|依然仰着头|ВСЁ ГЛЯДИТ В НЕБО;for-it|POR SI VUELVE|等它|ИЩЕТ ЕЁ
-here-is-a-world|AQUÍ HAY UN MUNDO|这里有颗星|ВОТ МИР;with-rings|CON ANILLOS|戴着圆环|В КОЛЬЦАХ
-they-seem-so-fine|PARECEN TAN FINOS|看来那么纤细|КАК ОНИ ТОНКИ;until-i-find|HASTA QUE ENCUENTRO|直到我发现|ПОКА НЕ ВСТРЕЧУ
-a-chunk-of-ice|UN TÉMPANO|一块冰|ГЛЫБУ ЛЬДА;as-big-as-home|TAN GRANDE COMO MI CASA|大得像家|ВЕЛИЧИНОЙ С ДОМ
-i-touch-it|LO TOCO|我轻轻一碰|КАСАЮСЬ ЛЬДА;it-turns|GIRA|它转过身|ОНА ПОВОРАЧИВАЕТСЯ
-and-shows-me|Y ME MUESTRA|给我看|И ПОКАЗЫВАЕТ МНЕ;the-sun-in-pieces|EL SOL EN PEDAZOS|碎成片的太阳|ОСКОЛКИ СОЛНЦА
-farther-still|MÁS LEJOS AÚN|再远一些|ЕЩЁ ДАЛЬШЕ;no-scent|NI UN OLOR|没有气味|НЕТ ЗАПАХА
-no-breath-of-air|NI UN SOPLO DE AIRE|没有一丝风|НИ ДУНОВЕНИЯ;i-beat-my-wings|BATO LAS ALAS|我拍打双翅|БЬЮ КРЫЛЬЯМИ
-against-nothing|CONTRA LA NADA|拍向虚无|О ПУСТОТУ;and-the-nothing|Y LA NADA|而那虚无|А ПУСТОТА
-lets-me-go|ME DEJA IR|任我前行|ОТПУСКАЕТ МЕНЯ;at-the-same-speed|A LA MISMA VELOCIDAD|以同样的速度|С ТОЙ ЖЕ СКОРОСТЬЮ
-in-the-same|EN LA MISMA|沿同一个|В ТОМ ЖЕ;direction|DIRECCIÓN|方向|НАПРАВЛЕНИИ
-i-turn-my-head|VUELVO LA CABEZA|我转过头|ЧУТЬ ПОВЕРНУ ГОЛОВУ;a-little|UN POCO|一点点|ЕДВА ЗАМЕТНО
-and-the-whole|Y TODA|于是整个|И ВСЁ;of-creation|LA CREACIÓN|大千世界|МИРОЗДАНИЕ
-slides-across|SE DESLIZA POR|便滑过|СКОЛЬЗИТ ПО;my-eye|MI OJO|我的眼睛|МОЕМУ ГЛАЗУ
-i-never-knew|NUNCA SUPE|我从不知道|Я И НЕ ЗНАЛ;how-much-could-fit|CUÁNTO CABÍA|可以装下这么多|СКОЛЬКО ВМЕСТИТСЯ
-on-the-head|EN LA CABEZA|在小小的|НА ГОЛОВКЕ;of-a-pin|DE UN ALFILER|针尖上|БУЛАВКИ
-a-pulse-of-light|UN PULSO DE LUZ|光跳了一下|ВСПЫШКА СВЕТА;a-pause|UNA PAUSA|停一停|ПАУЗА
-two-quick-beats|DOS LATIDOS RÁPIDOS|又急促地跳两下|ДВА БЫСТРЫХ УДАРА;i-know-that-knock|CONOZCO ESA LLAMADA|我认得这叩声|ЗНАКОМЫЙ СТУК
-the-branch|LA RAMA|那根树枝|ВЕТКА;of-the-old-pear|DEL VIEJO PERAL|老梨树的枝|СТАРОЙ ГРУШИ
-on-the-pane|EN EL CRISTAL|轻叩窗玻璃|В СТЕКЛО;when-the-wind|CUANDO EL VIENTO|每当风|КОГДА У ВЕТРА
-has-news|TRAE NOTICIAS|有了消息|ЕСТЬ ВЕСТИ;from-the-east|DEL ESTE|从东方带来|С ВОСТОКА
-which-way-is-east|POR DÓNDE QUEDA EL ESTE|哪边是东|ГДЕ ВОСТОК;i-ask-the-dark|PREGUNTO A LA SOMBRA|我问黑暗|СПРАШИВАЮ ТЬМУ
-the-dark-gives-me|LA SOMBRA ME DA|黑暗给了我|ТЬМА ДАЁТ МНЕ;a-thousand|MIL|一千个|ТЫСЯЧУ
-right-answers|RESPUESTAS CIERTAS|正确答案|ВЕРНЫХ ОТВЕТОВ;i-cup-my-wings|AHUECO LAS ALAS|我拢起翅膀|СЛАГАЮ КРЫЛЬЯ
-and-listen|Y ESCUCHO|静静倾听|И СЛУШАЮ;for-the-one|BUSCANDO LA QUE TIENE|要找到那一个|В КАКОМ ИЗ НИХ
-with-a-pear-tree|UN PERAL|有一棵梨树|РАСТЁТ ГРУША;at-the-end|AL FINAL|在尽头的|НА САМОМ КОНЦЕ
-a-blue-seed|UNA SEMILLA AZUL|一粒蓝种子|СИНЕЕ ЗЁРНЫШКО;in-a-crease|EN UN PLIEGUE|藏在褶皱里|В СКЛАДКЕ
-of-the-night|DE LA NOCHE|夜的褶皱|НОЧИ;i-bend-my-course|CURVO MI RUMBO|我弯过航线|МОЙ ПУТЬ ОГИБАЕТ
-around-its-weight|EN TORNO A SU PESO|绕着它的重量|ЕГО ТЯЖЕСТЬ;the-closer-i-get|CUANTO MÁS ME ACERCO|我越靠近|ЧЕМ БЛИЖЕ Я
-the-less-i-see|MENOS VEO|越看不见|ТЕМ МЕНЬШЕ ВИЖУ;of-the-stars|LAS ESTRELLAS|满天星光|ЗВЁЗД
-the-more-i-feel|MÁS SIENTO|却越能感到|ТЕМ СИЛЬНЕЕ ЧУЮ;the-pull|SU TIRÓN|那股牵引|ПРИТЯЖЕНЬЕ
-at-the-edge-of-air|AL FILO DEL AIRE|在空气边缘|НА КРАЮ ВОЗДУХА;i-open-my-wings|ABRO LAS ALAS|我张开翅膀|РАСКРОЮ КРЫЛЬЯ
-the-first-thin|EL PRIMER HILO|最初纤细的|ПЕРВЫЙ ТОНКИЙ;shred-of-wind|DE VIENTO|一缕风|КЛОЧОК ВЕТРА
-catches-in-them|SE PRENDE EN ELLAS|挂在翅上|ЦЕПЛЯЕТСЯ ЗА НИХ;like-a-nail|COMO UNA UÑA|像一枚钉子|КАК ГВОЗДЬ
-in-lace|EN EL ENCAJE|钩住花边|ЗА КРУЖЕВО;and-i-remember|Y RECUERDO|我又记起|И Я ВСПОМИНАЮ
-the-old-art|EL VIEJO ARTE|那门老手艺|ДРЕВНЕЕ ИСКУССТВО;of-a-slow-fall|DE CAER DESPACIO|缓缓飘落|МЕДЛЕННО ПАДАТЬ
-the-ocean|EL OCÉANO|海洋|ОКЕАН;is-still-there|SIGUE AHÍ|依然在那里|ВСЁ НА МЕСТЕ
-mending-the-tear|REMENDANDO EL DESGARRÓN|缝补那道裂口|ШТОПАЕТ ПРОРЕХУ;the-storm-made|QUE ABRIÓ LA TORMENTA|暴风留下的|ПОСЛЕ БУРИ
-its-busy-needles|SUS AGUJAS AFANOSAS|它忙碌的针|ПРОВОРНЫЕ ИГЛЫ;dip-and-rise|SE HUNDEN Y SUBEN|忽下忽上|НЫРЯЮТ И ВСПЛЫВАЮТ
-the-fishing-boats|LOS BARCOS DE PESCA|那些渔船|РЫБАЦКИЕ ЛОДКИ;have-changed|HAN CAMBIADO|已调换|ПОМЕНЯЛИСЬ
-their-places|DE LUGAR|彼此的位置|МЕСТАМИ;in-the-cloth|EN LA TELA|在这匹布上|В ПОЛОТНЕ
-a-familiar-flash|UN DESTELLO FAMILIAR|熟悉的一闪|ЗНАКОМАЯ ВСПЫШКА;then-darkness|LUEGO LA SOMBRA|接着黑暗|ПОТОМ ТЕМНОТА
-then-the-flash|LUEGO EL DESTELLO|又是一闪|И СНОВА ВСПЫШКА;the-keeper-stands|EL FARERO ESTÁ DE PIE|守灯人站着|СМОТРИТЕЛЬ СТОИТ
-with-his-coat-on|CON EL ABRIGO PUESTO|正披上外套|НАДЕВАЯ ПАЛЬТО;one-arm-in|UN BRAZO DENTRO|一臂已穿进|РУКА В РУКАВЕ
-one-arm-out|UN BRAZO FUERA|一臂还在外|ДРУГАЯ СНАРУЖИ;i-have-been-gone|HE TARDADO EN VOLVER|我离开了|Я ОТСУТСТВОВАЛ
-the-time-it-takes|LO QUE SE TARDA|刚好这么久|РОВНО СТОЛЬКО;to-find-a-sleeve|EN HALLAR UNA MANGA|够找一只衣袖|ЧТОБ НАЙТИ РУКАВ
-the-pear-tree|EL PERAL|那棵梨树|ГРУША;is-in-flower|ESTÁ EN FLOR|正开着花|В ЦВЕТУ
-one-white-petal|UN PÉTALO BLANCO|一片白花瓣|БЕЛЫЙ ЛЕПЕСТОК;is-trying-to-fly|INTENTA VOLAR|努力想要飞|ПРОБУЕТ ЛЕТЕТЬ
-against-the-wind|CONTRA EL VIENTO|逆着风|ПРОТИВ ВЕТРА;the-child-inside|EL NIÑO DESDE DENTRO|屋里的孩子|МАЛЬЧИК В ДОМЕ
-unlatches|ABRE EL PESTILLO|拔开窗闩|ОТПИРАЕТ;the-lower-pane|DEL VIDRIO DE ABAJO|推开下半扇窗|НИЖНЮЮ СТВОРКУ
-to-let|PARA DEJAR|好让|ЧТОБЫ ВПУСТИТЬ;the-petal-in|ENTRAR AL PÉTALO|那花瓣进来|ЛЕПЕСТОК
-beside-the-bed|JUNTO A LA CAMA|床边|У КРОВАТИ;a-lamp-is-lit|ARDE UNA LÁMPARA|一盏灯亮着|ГОРИТ ЛАМПА
-the-last-inch|EL ÚLTIMO TRECHO|最后一寸|ПОСЛЕДНИЙ ВЕРШОК;of-its-wick|DE SU MECHA|小小的灯芯|ЕЁ ФИТИЛЯ
-leans-toward-me|SE INCLINA HACIA MÍ|向我倾身|КЛОНИТСЯ КО МНЕ;little-traveller|PEQUEÑA VIAJERA|小旅人|МАЛЕНЬКИЙ СТРАННИК
-was-the-sun|QUEDABA EL SOL|是太阳|РАЗВЕ СОЛНЦЕ;too-far|DEMASIADO LEJOS|太远了吗|СЛИШКОМ ДАЛЕКО
-was-the-moon|ERA LA LUNA|是月亮|РАЗВЕ ЛУНА;too-cold|DEMASIADO FRÍA|太冷了吗|СЛИШКОМ ХОЛОДНА
 i-have-crossed|HE CRUZADO|我穿越了|Я ПЕРЕСЁК;the-great-dark|LA INMENSA NOCHE|辽阔的黑暗|ВЕЛИКУЮ ТЬМУ
 to-tell-you-this|PARA DECIRTE ESTO|只为告诉你|ЧТОБЫ СКАЗАТЬ ТЕБЕ;neither-light|NINGUNA DE ESAS LUCES|那两道光|НИ ТО НИ ДРУГОЕ
 ever-needed-me|NECESITÓ JAMÁS|从不曾需要我|НЕ НУЖДАЛОСЬ ВО МНЕ;to-shelter-it|QUE YO LA AMPARASE|为它们挡风|ЧТОБ Я УКРЫЛ ИХ
 see-how-still|MIRA QUÉ QUIETAS|你看多么安静|СМОТРИ КАК ТИХО;i-hold-my-wings|TENGO LAS ALAS|我双翅纹丝不动|ДЕРЖУ Я КРЫЛЬЯ
 when-the-door|CUANDO LA PUERTA|当那扇门|КОГДА ДВЕРЬ;swings-wide|SE ABRE DE PAR EN PAR|迎风敞开|РАСПАХНУТА НАСТЕЖЬ
-the-child-stirs|EL NIÑO SE MUEVE|孩子动了动|ДИТЯ ШЕВЕЛЬНУЛОСЬ;a-bird-tries-out|UN PÁJARO ENSAYA|鸟儿试唱|ПТИЦА ПРОБУЕТ
-a-single-note|UNA SOLA NOTA|一声清音|ОДНУ НОТУ;the-room|EL CUARTO|这间屋子|КОМНАТА
-comes-back|VUELVE|又回来了|ВОЗВРАЩАЕТСЯ;one-thing-at-a-time|COSA POR COSA|一件接一件|ВЕЩЬ ЗА ВЕЩЬЮ
-a-chair|UNA SILLA|一把椅子|СТУЛ;a-basin|UNA PALANGANA|一只脸盆|ТАЗ
-a-blue-shoe|UN ZAPATO AZUL|一只蓝鞋|СИНИЙ БАШМАК;beneath-the-chair|BAJO LA SILLA|在椅子底下|ПОД СТУЛОМ
-the-sun-comes-in|EL SOL ENTRA|阳光进来|СОЛНЦЕ ВХОДИТ;without-a-sound|SIN HACER RUIDO|悄然无声|БЕЗЗВУЧНО
-the-lamp-goes-out|LA LÁMPARA SE APAGA|灯熄了|ЛАМПА ГАСНЕТ;one-thread|UN HILO|一根细线|ОДНА НИТЬ
-of-smoke|DE HUMO|青烟的线|ДЫМА;stitches-the-two|LOS COSE|把它们俩|СШИВАЕТ ИХ
-together|EL UNO AL OTRO|缝在一起|ВМЕСТЕ;then-slips|LUEGO SE CUELA|随后溜过|ПОТОМ СКОЛЬЗИТ
-through-the-eye|POR EL OJO|那枚针眼|СКВОЗЬ УШКО;of-morning|DE LA MAÑANA|清晨的针眼|УТРА
-on-the-curtain|EN LA CORTINA|窗帘上|НА ЗАНАВЕСКЕ;i-close-my-wings|CIERRO LAS ALAS|我合拢翅膀|СКЛАДЫВАЮ КРЫЛЬЯ
-the-child-counts|EL NIÑO CUENTA|孩子数着|РЕБЁНОК СЧИТАЕТ;the-spots|LAS MANCHAS|点点斑纹|ПЯТНЫШКИ
-on-my-back|DE MI ESPALDA|就在我背上|НА МОЕЙ СПИНЕ;and-joins-them|Y LAS UNE|再把它们相连|И СОЕДИНЯЕТ ИХ
-with-a-finger|CON UN DEDO|用一根手指|ПАЛЬЦЕМ;at-last|POR FIN|终于|НАКОНЕЦ
-i-am-the-sky|SOY EL CIELO|我就是天空|Я НЕБО;and-i-am-home|Y ESTOY EN CASA|我到家了|И Я ДОМА
 `;
       }
       function bookTranslations() {
@@ -10689,1109 +10238,6 @@ ahli-44:11¦haz que resuene en lo alto la voz de mi verso,|que al decirlo me ren
             [["let the voice of my verse ring high,", "let each recital quicken my soul.", "Let it gladden the feast of the fortunate.", "Let those who have a heart take it to heart."], ["که نظم من بلند آوازه گردان", "روان من بذکرش تازه گردان", "نشاط افزای بزم مقبلان کن", "قبول خاطر صاحبدلان کن"], "Let those who have a heart take it to heart."],
           ] },
         ];
-      }
-      function poem() {
-        return `
-I GO BAREFOOT
-ALL SIX FEET
-THE GATE IS SHUT
-A RUSTY HINGE
-LETS OUT A NOTE
-THIN AS A PIN
-I SLIP INSIDE IT
-AND COME OUT
-SMELLING OF MINT
-ON THE OTHER SIDE
-
-A DROP OF DEW
-BENDS THE GRASS
-INSIDE THE DROP
-A SECOND GARDEN
-GROWS HEAD DOWN
-I BEND TO DRINK
-MY TWIN RISES
-WE MEET AT LAST
-MOUTH TO MOUTH
-THEN I AM ALONE
-
-ON THE THIRD ROSE
-AN EARWIG KEEPS
-A LITTLE INN
-THE BEDS ARE RED
-THE BEDS ARE DEEP
-THE COST IS ONE
-GOOD TALE OF FIRE
-I TELL HER MINE
-SHE LETS ME STAY
-TILL ALL IS ASH
-
-DEAR SNAIL
-I READ YOUR TRAIL
-IN SILVER INK
-PAST THE SAGE
-ACROSS A BRICK
-UP THE BLUE POT
-AND AT THE RIM
-A LONG PAUSE
-DID YOU FORGET
-OR CHANGE YOUR MIND
-
-A BOY OF STONE
-HOLDS UP A FISH
-THE FISH LETS FALL
-A GLASSY BONE
-IT BREAKS
-IT MENDS
-I COUNT THE YEARS
-BY HOW MUCH MOSS
-THE BOY HAS GROWN
-FOR A BEARD
-
-WHITE TRUMPETS
-OPEN AT DUSK
-ONE FOR EACH STAR
-ONE LEFT OVER
-I UNROLL
-MY LITTLE TONGUE
-TO TASTE THE NOTE
-TOO LOW TO HEAR
-IT IS HONEY
-WITH A GREEN EDGE
-
-WHAT DID I CATCH
-ASKS THE SPIDER
-A BIT OF WHITE
-A THREAD OF GOLD
-IS IT ENOUGH
-TO MAKE A MOTH
-I FOLD MY WINGS
-OUT OF HER SIGHT
-AND LEAVE HER
-TO GUESS MY SIZE
-
-THE HIVE IS WARM
-I REST AGAINST IT
-A HUM GETS IN
-AMONG MY BONES
-IF I HAD BONES
-I WOULD KEEP IT
-IN THE SMALLEST
-AND TAKE IT OUT
-IN WINTER
-TO HEAT MY FEET
-
-ONE PEAR
-TOUCHES THE WALL
-THE WALL IS WARM
-FROM THE SUN
-ALL NIGHT THE PEAR
-TAKES IN THE HEAT
-BY MORNING
-ONE GOLD CHEEK
-WILL KNOW SUMMER
-THE OTHER AUTUMN
-
-IN A FALLEN APPLE
-A SMALL BROWN DOOR
-I KNOCK ONCE
-A GRUB LOOKS OUT
-HIS HEAD IS RED
-HIS HOUSE IS SWEET
-HE SAYS THE TREE
-WAS GETTING OLD
-SO HE CAME DOWN
-TO PLANT ANOTHER
-
-SOMEONE HAS LEFT
-A LADDER HERE
-THE LAST RUNG
-IS LEVEL WITH
-A PAIR OF SHOES
-TIED BY THE LACES
-HIGH IN THE PLUM
-I TRY TO PICTURE
-THE REST OF HIM
-STILL CLIMBING
-
-A BAT CUTS LOOSE
-FROM THE RAFTERS
-HIS CALL GOES OUT
-AND COMES BACK
-IN THE SHAPE OF ME
-I DROP LIKE FRUIT
-HE BITES THE AIR
-FOR ONE BEAT
-THERE ARE TWO MOTHS
-BOTH OF US SAFE
-
-BEYOND THE FENCE
-THE WILD GUAVA
-HAS SPLIT ITS LIP
-PINK SEEDS SPILL
-INTO THE WEEDS
-THE WEEDS GROW FAT
-ON WHAT THEY FIND
-AND SOON I WALK
-THE LAST FEW FEET
-OF ANY PATH
-
-HIGH IN A FORK
-AN ORCHID LIVES
-ON MIST AND AIR
-ITS ROOTS HANG OUT
-LIKE PALE FINGERS
-I LAND ON ONE
-IT HOLDS ME UP
-THE WAY A BRANCH
-CAN HOLD THE WEIGHT
-OF A BIRDSONG
-
-GECKO ON BARK
-BARK ON GECKO
-WHICH IS THE TREE
-A GOLD SLIT
-IN A PATCH OF GREY
-CLOSES
-I MOVE
-IT OPENS AGAIN
-NOW I AM SURE
-THE TREE CAN SEE
-
-UNDER THE FERNS
-THE GREEN SAILS
-OF A TINY FLEET
-TACK UP A HILL
-EACH CUT TO FIT
-A SINGLE ANT
-EACH ANT BENT
-ON BRINGING HOME
-ITS OWN SMALL PIECE
-OF THE HIGH ROOF
-
-RAIN CALLER
-THROAT OF GLASS
-SING ME A WAY
-OUT OF THIS HEAT
-THE FROG SWELLS UP
-TO TWICE HIS SIZE
-A CLEAR BELL
-FALLS FROM HIS LIPS
-ANOTHER RINGS
-A MILE AWAY
-
-I ENTER A TREE
-WHERE A TREE WAS
-THE FIG HAS WOVEN
-A ROOM OF ROOTS
-AROUND THE AIR
-THAT USED TO BE
-A SOLID TRUNK
-IT TAKES ME AGES
-TO FLY THE LENGTH
-OF WHAT IS GONE
-
-IN A LEAF SEAM
-TWO BEAKS SLEEP
-THE TAILOR BIRD
-HAS STITCHED A BED
-WITH STOLEN SILK
-SHE PULLS ONE END
-THE LEAF CURLS IN
-THE STARS GO OUT
-FOR TWO SMALL BIRDS
-BEFORE THE REST
-
-FIRST A TAP
-ON A BROAD LEAF
-THEN A HAND
-THEN MANY HANDS
-THE WHOLE FOREST
-IS CLAPPING
-AND THE FROG
-WHO CALLED FOR RAIN
-HAS LEFT THE STAGE
-TO TAKE A BATH
-
-A CUP OF LEAVES
-BRIMS OVER
-MY REFUGE TIPS
-I GRIP THE EDGE
-THE WATER LEAPS
-IN ONE LONG ROPE
-TO A LOWER CUP
-THEN DOWN AGAIN
-THE TREES ARE BUSY
-POURING TEA
-
-WHERE ROOTS PART
-A THREAD RUNS OUT
-CARRYING SAND
-IT TAKES A TURN
-AROUND A STONE
-ANOTHER THREAD
-TIES ON
-A BROOK IS BORN
-WITH JUST ENOUGH
-ROOM FOR A LEAF
-
-I SIGN ON
-AS CAPTAIN
-OF A LEAF OF TEAK
-MY CARGO
-ONE WET MOTH
-MY CHART
-A MAP OF VEINS
-THAT ALL LEAD BACK
-TO A SINGLE STEM
-I STEER BY EAR
-
-BELOW THE KEEL
-A SILVER FISH
-MATCHES MY PACE
-WHERE ARE YOU BOUND
-I ASK HER
-SHE FLICKS A FIN
-THE RIVER TURNS
-A HUNDRED FISH
-ALL POINT ONE WAY
-I TAKE THE HINT
-
-THE RIVER STOPS
-AT A WHITE LINE
-I HEAR IT GO ON
-FAR BELOW ME
-GOODBYE OLD SHIP
-I LIFT MY WINGS
-THE LEAF GOES FIRST
-FOR HALF A BREATH
-WE BOTH HAVE
-THE GIFT OF FLIGHT
-
-UNDER THE FALLS
-A RED CANOE
-A LAMP IN ITS BOW
-A GIRL IN ITS STERN
-HER PADDLE DIPS
-THE LAMP WRITES
-A FIERY NAME
-THE GIRL REACHES
-BACK WITH HER BLADE
-TO CROSS THE T
-
-ROUND THE BEND
-THE RAIN LETS UP
-I WEAR THE LAST
-THREE DROPS OF IT
-TWO ON MY BACK
-ONE IN MY EYE
-THROUGH THAT ONE
-THE FARTHEST STAR
-IS CLOSE ENOUGH
-TO BLINK AWAY
-
-THE FERRYMAN
-HAS LOST A COIN
-HE HOLDS HIS LIGHT
-CLOSE TO THE DECK
-I LAND BESIDE IT
-AND SPREAD MY WINGS
-TWO COPPER RINGS
-HE LAUGHS AT ME
-KEEP THE CHANGE
-HE SAYS SOFTLY
-
-BENEATH AN ARCH
-THE RIVER WEARS
-A BELT OF DARK
-ABOVE MY HEAD
-A TRAIN GOES BY
-I FEEL THE WHEELS
-THROUGH THE STONE
-LONG AFTER
-THE LAST RED EYE
-HAS FALLEN SHUT
-
-REEDS GIVE WAY
-TO FIELDS OF SALT
-A CURLEW STANDS
-ON A SINGLE LEG
-THE TIDE COMES IN
-INCH AFTER INCH
-AT LAST HE LOWERS
-HIS OTHER FOOT
-AND STEPS INTO
-A DIFFERENT SEA
-
-THE HARBOR DAWN
-IS HOURS AWAY
-BUT ON THE PIER
-THE MEN IN BLUE
-ARE SHAKING STARS
-OUT OF A NET
-ONE SHIVERS
-ON THE WET BOARDS
-A BOY KICKS IT
-BACK TO THE DEEP
-
-THE TOWER SWEEPS
-A LONG WHITE ARM
-ACROSS THE BAY
-IT PASSES OVER
-A STACK OF CRATES
-A SLEEPING DOG
-A COIL OF ROPE
-EACH TIME IT COMES
-THE DOG IS NEARER
-TO THE FISH
-
-ONE WINDOW LIT
-THEN TWO
-THEN TWENTY
-EACH WITH ITS OWN
-SMALL WEATHER
-STEAM ON GLASS
-A CURTAIN STIRRED
-A SNOW OF FLOUR
-I FOLLOW THE SCENT
-OF BREAD FROM SHORE
-
-AT THE QUAY
-THE RIVER ENDS
-IN KNOTS
-HEMP AS THICK
-AS A MAN
-SINGS UNDER LOAD
-AND IN ONE STRAND
-A SPIDER
-MENDS HER BRIDGE
-TO THE SHIP
-
-BELOW THE PIER
-A SECOND TOWN
-KEEPS ITS LAMPS
-IN THE TIDE
-AN OAR DIPS
-THROUGH A ROOF
-ONE GOLD ROOM
-BREAKS INTO TEN
-I GO UP
-TO FIND THE DOOR
-
-A SAILOR RUNS
-FOR SHELTER
-I RIDE INSIDE
-THE TURNED EDGE
-OF HIS HAT
-RAIN BEATS
-A TIN MARCH
-WE ENTER DRY
-EXCEPT FOR HIM
-HE DRIPS FOR TWO
-
-THE STOVE
-HAS FOUR FEET
-AND A RED TONGUE
-THE COOK FEEDS IT
-SPLIT PINE
-I KNOW THAT TREE
-ITS SAP
-HELD MY BROTHER
-FOR A WHOLE
-HOT AFTERNOON
-
-TWO BOWLS
-ON THE SHELF
-ONE IN HER HAND
-THE COOK STIRS
-THE LENTILS
-AND TIPS A FEW
-INTO A CRACK
-IN THE STEP
-EVEN THE ANTS
-EAT HERE
-
-UPSTAIRS
-A GIRL SITS
-WITH A GREAT SEA
-OF GREEN SILK
-IN HER LAP
-EACH TIME
-SHE DRAWS BREATH
-A LITTLE CAPE
-OF LAND
-RISES AND SINKS
-
-SHE LICKS
-THE END OF A THREAD
-AND CLOSES
-ONE EYE
-FOR A MOMENT
-IT IS THE NEEDLE
-THAT LOOKS
-AT THE GIRL
-AND LETS HER
-THROUGH
-
-IN A RUSH BASKET
-A HUNDRED BEDS
-OF SILK
-I TAP ON EACH
-SOFT LID
-SOMEONE TAPS
-FROM WITHIN
-THE GIRL HIDES
-THIS ONE
-IN HER SLEEVE
-
-MULBERRY LEAF
-I ATE YOU
-EDGE TO VEIN
-DID YOU HEAR
-THAT FINE RAIN
-IN THE RAFTERS
-MY SISTERS
-AND I
-MAKING A SKY
-OUT OF YOUR SKIN
-
-AT HER LOOM
-THE OLD WOMAN
-HAS TWO HEARTS
-ONE IN HER RIBS
-ONE IN THE WOOD
-HER FEET KEEP
-THEM IN TIME
-WHEN SHE LAUGHS
-THE WOODEN ONE
-MISSES A BEAT
-
-A THREAD SNAPS
-THE ROOM STOPS
-A FLY
-GOES ON BUZZING
-THE GIRL TIES
-RED TO RED
-CUTS THE ENDS
-WITH HER TEETH
-AND SPITS OUT
-A TINY FLAME
-
-WHO ORDERED
-THIS LENGTH
-OF NIGHT
-BLACK ON BLACK
-WITH A SINGLE
-SCARLET HEM
-THE WEAVER SAYS
-A MAN AT SEA
-MUST BE ABLE
-TO SEE HER WAVE
-
-A CHILD HOLDS
-ME TO THE WALL
-WITH A CANDLE
-NOW I AM
-A GIANT
-MY WINGS REACH
-FROM BED TO DOOR
-THE CHILD LAUGHS
-AND I LET HIM
-KEEP MY SHAPE
-
-HE HAS A SHIP
-OF PEAR WOOD
-HE SAILS IT
-OVER THE QUILT
-AT THE FAR END
-OF THE BED
-A PAIR OF BOOTS
-POINTS OUT
-THE WAY
-HIS FATHER WENT
-
-INSIDE ONE BOOT
-THE SEA REMAINS
-IN A WHITE SEAM
-OF SALT
-THE CHILD
-TAKES A FLAKE
-ON HIS TONGUE
-AND AT ONCE
-THE ROOM TILTS
-TO PORT
-
-HE FINDS
-A FOLDED NOTE
-IN THE LINING
-OF A COAT
-THE PAPER
-HAS BEEN WORN
-SO THIN
-I CAN READ IT
-FROM THE OTHER
-SIDE
-
-ON THE SEAL
-A WAX BIRD
-HAS LOST A WING
-THE BOY
-SETS ME BESIDE IT
-THE SIZES MATCH
-HE BREATHES
-ON THE WAX
-I THINK
-I HAD BEST GO
-
-DEAR SON
-THE SNOW HERE
-FALLS UP
-OFF THE SEA
-ALL DAY
-WE CHIP THE ICE
-FROM THE RAIL
-AT NIGHT I SLEEP
-IN BOTH SHIRTS
-EVEN THE GOOD ONE
-
-YOUR MOTHER
-WILL ASK
-ABOUT MY COUGH
-TELL HER
-THE GULLS
-HAVE TAKEN IT
-YOU CAN HEAR THEM
-FROM THE DOCK
-TRYING IT OUT
-ON EACH OTHER
-
-THE LAST LINE
-TRAILS AWAY
-A LONG STROKE
-OF BLUE
-I HAVE SEEN
-THAT HAND BEFORE
-A SHIP
-DRAWING A WAKE
-UNTIL THE INK
-GIVES OUT
-
-IN THE SHOP
-ACROSS THE LANE
-A PRINTER
-SETS THE NEWS
-BACK TO FRONT
-ALL THE LOST
-AND ALL THE FOUND
-LIE SIDE BY SIDE
-IN LITTLE BEDS
-OF LEAD
-
-THE PRESS FALLS
-THE PRESS LIFTS
-A WET PAGE
-HANGS TO DRY
-I LAND
-BESIDE A COMMA
-WHEN I LEAVE
-THERE ARE TWO
-THE READER
-RESTS A BIT LONGER
-
-AT THE BINDERY
-A BOOK LIES OPEN
-ON ITS FACE
-ALL NIGHT
-THE MAP INSIDE
-HAS HELD
-A MOUNTAIN RANGE
-AS FLAT
-AS A PRESSED
-VIOLET
-
-I WALK
-THE COAST ROAD
-IN THE MARGIN
-AT THE FOLD
-A WHOLE ISLAND
-DISAPPEARS
-I SLIP BETWEEN
-THE PAGES
-AND THERE IT IS
-UNDER MY FOOT
-
-A READER LEFT
-A NAME HERE
-IN LEMON JUICE
-I BRING
-THE LAMP NEAR
-AND THE LETTERS
-RISE IN BROWN
-A ROW OF DEER
-AT THE EDGE
-OF A FIELD
-
-IN THE CLOCK SHOP
-TWO HANDS
-MEET AT TWELVE
-I STEP
-FROM ONE
-TO THE OTHER
-BEFORE THEY PART
-AND GO AROUND
-THE LONG WAY
-IN A MINUTE
-
-AN OLD MAN
-WINDS THE SPRING
-BACK INTO A COIL
-I ONCE SLEPT
-LIKE THAT
-HEAD TO KNEE
-CARRYING
-ALL MY DAYS
-IN THE TURN
-OF A SINGLE THREAD
-
-AT THIS HOUR
-THE BOY DREAMS
-THE SEA IS GONE
-HE WALKS
-ACROSS THE MUD
-WITH HIS LUNCH
-IN A TIN
-TO MEET A SHIP
-STANDING TALL
-ON ITS KEEL
-
-HIS MOTHER
-DREAMS OF A MAST
-GROWING LEAVES
-AND PEARS
-AS HARD AS BELLS
-SHE SHAKES IT
-ONCE
-AND EVERY HOUSE
-ALONG THE QUAY
-WAKES RINGING
-
-FOG IN THE LANE
-THE GIRL OPENS
-HER SLEEVE
-A PALE HEAD
-TWO WET WINGS
-WE WAIT
-UNTIL THE SILK
-CAN HOLD THE AIR
-THEN BOTH OF US
-TAKE THE STAIRS
-
-THE TOWER
-HAS ONE EYE
-IT SHUTS
-THE TOWN IS GONE
-IT OPENS
-EVERY DROP
-OF FOG
-HAS A SMALL
-BRIGHT TOWER
-OF ITS OWN
-
-ON THE BREAKWATER
-A WOMAN WAVES
-THE RED HEM
-OF HER CLOAK
-A PIN OF LIGHT
-FAR OUT
-RISES
-VANISHES
-RISES AGAIN
-SHE RUNS
-
-MY PALE COUSIN
-TURNS FOR HOME
-I TAKE THE BEAM
-OUT PAST THE BELL
-OUT PAST
-THE LAST BUOY
-BEHIND ME
-A BOY IS RUNNING
-WITH HIS ARMS
-ALREADY OPEN
-
-AT THE END OF LAND
-A WHITE TOWER
-TURNS A PAGE
-OF WATER
-READS ME
-BY A FLASH
-AND TURNS AGAIN
-ON THE NEXT PAGE
-I AM ALREADY
-AT SEA
-
-THE TIDE UNPINS
-THE LITTLE BOATS
-ONE BY ONE
-I LET GO TOO
-ON THE RECEDING SHORE
-THE LAST PINE
-BALANCES
-A DROP OF RESIN
-ON THE TIP
-OF A NEEDLE
-
-IN THE LANTERN
-THE KEEPER
-TAKES A RAG
-TO A SPECK OF ASH
-THE SPECK EVADES
-HIS THUMB
-OUTSIDE THE GLASS
-OUTSIDE HIS REACH
-SOMETHING SMALL
-HAS TAKEN FLIGHT
-
-A GUST OF SALT
-MY TONGUE
-IS A COIL
-OF DRY GRASS
-I UNROLL IT
-FOR ONE BEAD
-OF SWEET RAIN
-THE REST
-OF ALL THIS WATER
-I CANNOT DRINK
-
-BENEATH MY FEET
-A HERRING TURNS
-THEN TEN
-THEN TEN ACRES
-OF THIN SILVER
-ALL AT ONCE
-A GREAT BLADE
-SLIPS BACK
-INTO THE SHEATH
-OF THE SEA
-
-RED BUOY
-TIED BY THE ANKLE
-TO A STONE
-I HEAR YOU RING
-IN THE TROUGH
-I SEE YOU TOSS
-ON THE CREST
-WHAT WOULD YOU DO
-IF I COULD BITE
-THE CHAIN IN TWO
-
-THERE IS A HILL
-WHERE NO HILL WAS
-BLACK AND WET
-IT BREATHES
-A GARDEN OF MIST
-BLOOMS ON ITS BACK
-I FLY THROUGH IT
-AND FOR A MILE
-I SMELL
-OF WHALE
-
-MY SAIL IS SLACK
-THE SAILOR SAYS
-HIS NEEDLE WAITS
-HALFWAY
-THROUGH THE CLOTH
-A MOTH GOES BY
-IT TAKES SO LITTLE
-WIND HE SAYS
-TO FILL A SAIL
-THAT SIZE
-
-THUNDER RIPS
-THE SEAM
-ALL THE RAIN
-IN THE WORLD
-COMES THROUGH
-I TAKE SHELTER
-IN THE CROOK
-OF A COLD
-BLUE LETTER
-OF LIGHTNING
-
-WHEN IT IS OVER
-THE WATER SETS
-A SECOND SKY
-AT MY FEET
-ONE STAR ABOVE
-ONE STAR BELOW
-I CHOOSE THE ONE
-A PASSING FIN
-CANNOT
-BREAK IN TWO
-
-UP THE LONG
-INVISIBLE STAIR
-THE SEA HAD MADE
-OF ITS OWN HEAT
-I CLIMB
-EACH TIME I LOOK
-THE STAIR IS GONE
-EACH TIME I FALL
-ANOTHER STEP
-IS THERE
-
-A CLOUD LETS DOWN
-ITS ROOTS
-INTO THE WAVES
-I RISE WITH THEM
-PAST PALE SEEDS
-OF HAIL
-PAST THE LAST
-SOFT BEARD
-OF A HALF FORMED
-SNOWFLAKE
-
-A PILOT CALLS
-I LOST A STAR
-HAVE YOU SEEN IT
-LOW IN THE EAST
-A LITTLE GREEN
-I NEED IT
-TO GET HOME
-I MOVE ASIDE
-AND THERE
-IT IS
-
-UP HERE
-THE SKY HAS LOST
-ITS THREAD
-THE STARS COME OUT
-OF EVERY PATTERN
-AS I PASS
-A FISH IS FREE
-TO LEAVE ITS TWIN
-A SWAN TO REST
-ITS NECK
-
-THREE BRASS STUDS
-ON A BELT
-WHERE IS THE MAN
-WHO WORE IT
-OUT ALL NIGHT
-THE HUNTER
-HAS LAID ASIDE
-HIS SWORD
-TO LIFT A MOTH
-OFF HIS SLEEVE
-
-THE GREAT BEAR
-SHAKES HER COAT
-A FINE SLEET
-OF HOT SPARKS
-FALLS ON MY HEAD
-SHE WADES BACK IN
-AND TESTS THE ICE
-AROUND THE POLE
-WITH ONE
-ENORMOUS PAW
-
-THAT PALE ROAD
-ACROSS THE DARK
-IS ALL WINDOWS
-LIT FROM WITHIN
-HOW MANY HANDS
-ON THAT ROAD
-ARE CUPPED
-AROUND A MATCH
-TO KEEP THE DRAFT
-FROM GETTING IN
-
-THE MOON AT LAST
-A WHITE BOWL
-FULL OF DENTS
-I SEARCH THE RIM
-FOR A CHIP
-I USED TO SEE
-FROM THE GARDEN
-IT TAKES ME HALF
-A LIFETIME
-TO CROSS IT
-
-ICE AND GRIT
-A COMET DRAGS
-ITS TATTERED HEM
-ACROSS MY PATH
-ONCE IT PASSED
-ABOVE A CHILD
-THAT CHILD IS OLD
-AND AT THE GATE
-STILL LOOKING UP
-FOR IT
-
-HERE IS A WORLD
-WITH RINGS
-THEY SEEM SO FINE
-UNTIL I FIND
-A CHUNK OF ICE
-AS BIG AS HOME
-I TOUCH IT
-IT TURNS
-AND SHOWS ME
-THE SUN IN PIECES
-
-FARTHER STILL
-NO SCENT
-NO BREATH OF AIR
-I BEAT MY WINGS
-AGAINST NOTHING
-AND THE NOTHING
-LETS ME GO
-AT THE SAME SPEED
-IN THE SAME
-DIRECTION
-
-I TURN MY HEAD
-A LITTLE
-AND THE WHOLE
-OF CREATION
-SLIDES ACROSS
-MY EYE
-I NEVER KNEW
-HOW MUCH COULD FIT
-ON THE HEAD
-OF A PIN
-
-A PULSE OF LIGHT
-A PAUSE
-TWO QUICK BEATS
-I KNOW THAT KNOCK
-THE BRANCH
-OF THE OLD PEAR
-ON THE PANE
-WHEN THE WIND
-HAS NEWS
-FROM THE EAST
-
-WHICH WAY IS EAST
-I ASK THE DARK
-THE DARK GIVES ME
-A THOUSAND
-RIGHT ANSWERS
-I CUP MY WINGS
-AND LISTEN
-FOR THE ONE
-WITH A PEAR TREE
-AT THE END
-
-A BLUE SEED
-IN A CREASE
-OF THE NIGHT
-I BEND MY COURSE
-AROUND ITS WEIGHT
-THE CLOSER I GET
-THE LESS I SEE
-OF THE STARS
-THE MORE I FEEL
-THE PULL
-
-AT THE EDGE OF AIR
-I OPEN MY WINGS
-THE FIRST THIN
-SHRED OF WIND
-CATCHES IN THEM
-LIKE A NAIL
-IN LACE
-AND I REMEMBER
-THE OLD ART
-OF A SLOW FALL
-
-THE OCEAN
-IS STILL THERE
-MENDING THE TEAR
-THE STORM MADE
-ITS BUSY NEEDLES
-DIP AND RISE
-THE FISHING BOATS
-HAVE CHANGED
-THEIR PLACES
-IN THE CLOTH
-
-A FAMILIAR FLASH
-THEN DARKNESS
-THEN THE FLASH
-THE KEEPER STANDS
-WITH HIS COAT ON
-ONE ARM IN
-ONE ARM OUT
-I HAVE BEEN GONE
-THE TIME IT TAKES
-TO FIND A SLEEVE
-
-THE PEAR TREE
-IS IN FLOWER
-ONE WHITE PETAL
-IS TRYING TO FLY
-AGAINST THE WIND
-THE CHILD INSIDE
-UNLATCHES
-THE LOWER PANE
-TO LET
-THE PETAL IN
-
-BESIDE THE BED
-A LAMP IS LIT
-THE LAST INCH
-OF ITS WICK
-LEANS TOWARD ME
-LITTLE TRAVELLER
-WAS THE SUN
-TOO FAR
-WAS THE MOON
-TOO COLD
-
-I HAVE CROSSED
-THE GREAT DARK
-TO TELL YOU THIS
-NEITHER LIGHT
-EVER NEEDED ME
-TO SHELTER IT
-SEE HOW STILL
-I HOLD MY WINGS
-WHEN THE DOOR
-SWINGS WIDE
-
-THE CHILD STIRS
-A BIRD TRIES OUT
-A SINGLE NOTE
-THE ROOM
-COMES BACK
-ONE THING AT A TIME
-A CHAIR
-A BASIN
-A BLUE SHOE
-BENEATH THE CHAIR
-
-THE SUN COMES IN
-WITHOUT A SOUND
-THE LAMP GOES OUT
-ONE THREAD
-OF SMOKE
-STITCHES THE TWO
-TOGETHER
-THEN SLIPS
-THROUGH THE EYE
-OF MORNING
-
-ON THE CURTAIN
-I CLOSE MY WINGS
-THE CHILD COUNTS
-THE SPOTS
-ON MY BACK
-AND JOINS THEM
-WITH A FINGER
-AT LAST
-I AM THE SKY
-AND I AM HOME
-`;
       }
     </script>
   </body>
