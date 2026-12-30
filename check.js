@@ -560,12 +560,23 @@ function flightAnimation() {
     const boost = mothPose(m);
     m.node = m.boostTo; m.boostTo = null; m.landAt = w.stepN - 1;
     const contact = mothPose(m);
-    w.stepN += 20;
+    w.stepN += 3;
+    const follow = mothPose(m);
+    w.stepN += 17;
   `);
   assert(run("ready.fore > orbit.fore && orbit.fore !== orbit.hind"), "the wings anticipate a boost and beat out of phase");
   assert(run("takeoff.length > cruise.length && boost.sweep > cruise.sweep"), "a boost holds the swept launch pose");
   assert(run("contact.fore > 1 && contact.length < 1 && mothPose(m).length === 1"), "the catch flares and settles");
 
+  assert(run("follow.hind > contact.hind && follow.flex > 0 && !mothPose(m).flex"),
+    "the hindwings and antennae follow the catch and come to rest");
+  assert(run(`
+    m.state = "play"; m.node = null; m.x = 0; m.y = -w.hz - 9;
+    m.vx = 0; m.vy = 300; w.nodes = []; w.holes = [];
+    const dive = mothPose(m);
+    m.vy = 0; m.vx = 300;
+    dive.fore < mothPose(m).fore && dive.length > mothPose(m).length
+  `), "fold on approach to the hole and stay open when flying past it");
   const calm = game("", "", { matchMedia: () => ({ matches: true }) });
   assert(vm.runInContext(`
     const still = JSON.stringify(mothPose(w.p, 1));
