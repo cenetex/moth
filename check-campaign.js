@@ -1304,6 +1304,19 @@ vm.runInContext(`
       if (stage.work) {
         const verse = pageText(stage, false).verse;
         assert.equal(line, morseWords(verse.join(" "), code));
+        const layout = verseLines(stage, s, 290);
+        let boundary = 0;
+        for (const source of verse) {
+          boundary += [...morseWords(source, code).replaceAll(" ", "")].length;
+          assert(!boundary || layout.some(row => row.end === boundary), stage.id + " " + code + " honors verse breaks");
+        }
+        assert.equal(layout.at(-1).end, s.rows.length);
+        for (const row of layout) {
+          assert.equal(row.x.length, row.end - row.start);
+          assert(row.x[0] > -145 && row.x.at(-1) < 145);
+          if (code !== "zh") assert(line.split(" ").some((_, i, words) =>
+            words.slice(0, i + 1).join("").length === row.end), "wrap on whole words");
+        }
         assert.equal(s.letters.length, verse.join("").replace(/[^\\p{L}0-9]/gu, "").length);
       }
       if (code === "zh") for (const c of s.letters) assert(MORSE[c] || /^[0-9]{4}$/.test(telegraph.get(c)));

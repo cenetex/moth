@@ -4344,6 +4344,66 @@
         }
         return s.stacks = { groups, starts, column, tallest, widest };
       }
+      function verseLines(stage, s, width) {
+        if (s.verseLayout?.width === width) return s.verseLayout.lines;
+        const source = stage.work ? pageText(stage, false).verse : [s.words.join(" ")];
+        const lines = [], centers = [];
+        let end = 0, start = 0, span = 0;
+        function finish() {
+          if (start === end) return;
+          const scale = Math.min(1, (width - 16) / span);
+          lines.push({ start, end, scale, x: centers.splice(0).map(x => (x - span / 2) * scale) });
+          start = end;
+          span = 0;
+        }
+        const font = g.font;
+        g.font = "800 13px " + FONT;
+        const space = lang === "zh" ? 0 : 5;
+        for (const line of source) {
+          const code = morseWords(line, lang);
+          const words = lang === "zh" ? [...code] : code.split(" ");
+          const runs = words.map(word => {
+            const advances = Array.from(word, c => {
+              const measured = g.measureText?.(c).width;
+              return Number.isFinite(measured) ? measured + 1 : 10;
+            });
+            return { advances, length: advances.reduce((a, b) => a + b, 0) };
+          });
+          const length = runs.reduce((sum, run) => sum + run.length + space, -space);
+          const limit = (width - 16) / .86;
+          const balance = length / Math.max(1, Math.ceil(length / limit));
+          for (const run of runs) {
+            const next = span + space + run.length;
+            if (span && (next > limit || (length > limit && span + next > 2 * balance))) finish();
+            if (span) span += space;
+            for (const advance of run.advances) {
+              centers.push(span + advance / 2);
+              span += advance;
+              end++;
+            }
+          }
+          finish();
+        }
+        g.font = font;
+        s.verseLayout = { width, lines };
+        return lines;
+      }
+      function liftedLines(s, lines, room) {
+        const last = lines.findLastIndex(line => line.end <= s.index);
+        const lifted = [];
+        let push = 0;
+        for (let i = last; i >= 0 && i > last - 2; i--) {
+          const line = lines[i], at = s.rows[line.end - 1].revealed;
+          const age = at < 0 ? 2 + w.runT : w.runT - at;
+          const rise = RM ? 1 : smooth((age - .11) / .55);
+          const drift = RM ? 0 : smooth((age - .55) / 5);
+          const opacity = (1 - smooth((age - 3.4) / 2.5)) * (1 - .24 * rise) * (1 - .55 * push);
+          if (opacity) lifted.unshift({ line, rise, opacity, y: room - 7 - 17 * push - 6 * drift });
+          if (room < 36) break;
+          push = rise;
+        }
+        return { lifted, cut: lines[last]?.end ?? 0 };
+      }
       function journeyLayout(u) {
         const s = signals[w.stage], stacks = wordStacks(s), { groups, starts, tallest, widest } = stacks;
         const typing = w.p.keyFlight ? queuedPosition() : null;
@@ -4358,7 +4418,9 @@
         const mark = Math.min(2.65, 31 / widest, step * .6);
         const pitch = widest * mark + 14;
         const half = Math.max(12, tallest * step / 2);
-        return { s, stacks, target, cursor, index, step, mark, pitch, width, half, u };
+        const lines = verseLines(STAGES[w.stage], s, width);
+        const room = lines.length > 1 && H >= 480 * u ? 39 : 21;
+        return { s, stacks, target, cursor, index, step, mark, pitch, width, half, u, lines, room };
       }
       function wordPose(layout, index, open) {
         const { stacks, pitch, width } = layout, { groups, column } = stacks;
@@ -4368,8 +4430,7 @@
         const stack = groups[index + Number(gap > 0)];
         const first = stack?.column ?? column;
         let origin = -left - Math.min(46, width * .22);
-        if (!next) origin = -Math.max(left / 2, left - width / 2 + 20);
-        else if (!left && !open) origin = -Math.min(width, column * pitch) / 2;
+        if (!left && !open) origin = -Math.min(width, column * pitch) / 2;
         return { index, open, origin, focus: origin + left + gap / 2, pending: origin + left + gap, first, gap,
           skip: stack?.line ?? 0 };
       }
@@ -4388,7 +4449,8 @@
         const t = RM ? 1 : smooth((scrT - motion.since) / (motion.wasOpen ? .16 : .095));
         const before = t === 1 ? now : wordPose(layout, motion.previous, motion.wasOpen);
         const mix = (a, b) => a + (b - a) * t;
-        const y = (half + 5) * u;
+        const { lifted, cut } = liftedLines(s, layout.lines, layout.room);
+        const y = (layout.room + half + 5) * u;
         function position(p, i, group) {
           if (i < p.index) return p.origin + group.left + 10;
           if (i === p.index && p.open) return p.focus;
@@ -4403,13 +4465,21 @@
         g.beginPath();
         g.rect((W - width * u) / 2, 0, width * u, y * 2);
         g.clip();
-        const firstLetter = Math.max(0, target - Math.ceil((width / 2 + 50) / 20));
+        const visible = Math.max(0, target - Math.ceil((width / 2 + 50) / 20));
+        const firstLetter = lifted[0]?.line.start ?? Math.min(target, Math.max(cut, visible));
         for (let i = stacks.starts[firstLetter]; i < groups.length; i++) {
           const group = groups[i], { letter, digit, line, height, start, end, part } = group;
           const row = s.rows[letter], active = i === index && open;
           const leaving = t < 1 && before.open && i === before.index && !active;
           if (i < index && digit && !leaving) continue;
-          const x = mix(position(before, i, group), position(now, i, group));
+          const past = letter < cut && !digit ? lifted.find(l => letter >= l.line.start && letter < l.line.end) : null;
+          if (letter < cut && !past && !leaving) continue;
+          let x = mix(position(before, i, group), position(now, i, group));
+          if (past) {
+            const align = smooth((past.rise - .22) / .78);
+            const dest = past.line.x[letter - past.line.start];
+            x += (dest - x) * align;
+          }
           if (x > width / 2 + 50) break;
           if (x < -width / 2 - 50) continue;
           const mid = W / 2 + x * u;
@@ -4433,8 +4503,12 @@
             const sweep = RM || letter + height - line !== w.p.wordEnd ? 0 : Math.sin(Math.PI * clamp01((w.runT - w.p.wordAt -
               .28 * (line + 1) / height) / .5));
             const grow = RM ? 1 : smooth((w.runT - row.revealed) / .13);
-            g.globalAlpha = reveal * smooth((edge - 6) / 10);
-            drawLetter(s, letter, mid, y, 16 * u * (.65 + .35 * grow * reveal), u, s.best[letter], 10 * sweep + 7 * flash);
+            const rise = past?.rise ?? 0;
+            const baseline = past ? y + (past.y * u - y) * rise : y;
+            const size = past ? 16 + (13 * past.line.scale - 16) * rise : 16;
+            g.globalAlpha = reveal * (past?.opacity ?? 1) * smooth((edge - 6) / 10);
+            drawLetter(s, letter, mid, baseline, size * u * (.65 + .35 * grow * reveal),
+              u, s.best[letter], 10 * sweep + 7 * flash);
           } else if (reveal && letter < target && !digit) {
             g.globalAlpha = reveal * smooth((edge - 3) / 10);
             questStar(mid, y, 3 * u, RATI.mint, true, 1);
@@ -4542,7 +4616,8 @@
       }
       function drawJourney(u) {
         const back = journeyBack(u), layout = journeyLayout(u);
-        shadeQuest(W / 2, (layout.half + 5) * u, W * .82, (layout.half + 24) * u);
+        const middle = (layout.room / 2 + layout.half + 5) * u;
+        shadeQuest(W / 2, middle, W * .82, middle + 19 * u);
         g.save();
         g.shadowColor = RATI.void;
         g.shadowBlur = 4 * u;
@@ -7475,7 +7550,7 @@ void main(){
         if (w.p.charged || w.p.comet) held.push("comet");
         if (w.slow) held.push("slow");
         const layout = soloCampaign && held.length && journeyLayout(u);
-        const offset = layout ? 2 * layout.half - 12 : 0;
+        const offset = layout ? layout.room + 2 * layout.half - 12 : 0;
         if (WORLD && w.p.signMul > 1)
           text("×" + w.p.signMul, cx, ((held.length ? 82 : 48) + offset) * u, 24 * u, "#6fe9ff", 800);
         held.forEach((k, i) =>
