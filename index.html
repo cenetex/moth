@@ -509,6 +509,9 @@
       function signalWords(stage, code, word) {
         return stage.work && code === "zh" ? word.match(/.{1,5}/gu) : word.split(" ");
       }
+      function scoreWords(code, word) {
+        return code === "zh" ? [...word] : word.split(" ");
+      }
       function morsePattern(words) {
         return words.map(word => Array.from(word, letter => letterCodes(letter).join("")).join("")
           .replaceAll(".", "1").replaceAll("-", "2"));
@@ -516,11 +519,9 @@
       function morseResult(pattern, answers) {
         let points = 0, streak = 0, run = 0, i = 0;
         for (const word of pattern) {
-          let clean = true;
-          for (const mark of word) {
-            if (answers[i++] === mark) points++;
-            else clean = false;
-          }
+          const clean = answers.startsWith(word, i);
+          i += word.length;
+          if (clean) points++;
           run = clean ? run + 1 : 0;
           streak = Math.max(streak, run);
         }
@@ -595,10 +596,10 @@
       function signalFor(i) {
         if (signals[i]) return signals[i];
         const stage = STAGES[i], word = levelText(stage), id = recordId(stage);
-        const words = signalWords(stage, lang, word);
+        const words = signalWords(stage, lang, word), units = scoreWords(lang, word);
         const letters = [...words.join("")];
         const question = stage.work ? /[?？]$/.test(pageText(stage, false).verse.at(-1)) : stage.question;
-        const beats = lang === "en" ? skyBeats(stage) : rhythm(words);
+        const beats = lang === "en" ? skyBeats(stage) : rhythm(units);
         const cells = letters.length + (words.length - 1) * 0.72 + (question ? 0.66 : 0);
         let wrap = 0, left = 0, balance = Infinity;
         for (let i = 1; i < words.length; i++) {
@@ -628,7 +629,7 @@
         const key = worldsKey + "groups." + id + "." + word;
         if (stage.work) carryPage(stage, key, letters);
         return signals[i] = { rows, words, letters, beats, cells, wrap, question, key, id, marks: "", index: 0,
-          pattern: morsePattern(words), answers: [], points: 0,
+          pattern: morsePattern(units), answers: [], points: 0,
           pairs: new Set(), best: rows.map(() => 0), global: rows.map(() => 0) };
       }
       const quest = { best: 0, signs: 0, added: 0, done: 0, earned: 0, last: null,
@@ -781,8 +782,9 @@
         const i = row.offset + slot;
         if (s.answers[i] !== "0") return;
         s.answers[i] = String(sent);
-        if (sent === row.needs[slot]) s.points++;
-        store(s.key + ".answers", s.answers.join(""));
+        const answers = s.answers.join("");
+        if (s.beats[i].boundary) s.points = morseResult(s.pattern, answers).points;
+        store(s.key + ".answers", answers);
       }
       function finishAccuracy(s) {
         const answers = s.answers.join("");
@@ -4608,7 +4610,7 @@
         g.restore();
       }
       function drawAccuracy(u) {
-        const s = signals[w.stage], total = s.beats.length, side = journeyBack(u);
+        const s = signals[w.stage], total = s.pattern.length, side = journeyBack(u);
         const x = W - side / 2, score = s.points + "/" + total;
         const ink = s.points ? RATI.flareLight : RATI.muted;
         g.save();
@@ -8060,7 +8062,7 @@ void main(){
         const points = s.personal?.points || s.points;
         if (points) {
           const rank = s.rank ? "   ·   #" + s.rank : "";
-          text(points + "/" + s.beats.length + rank, cx, reading ? y + wave + 26 * u : H * .25 + Math.max(32, 35 * u), 13 * u, RATI.flareLight, 700);
+          text(points + "/" + s.pattern.length + rank, cx, reading ? y + wave + 26 * u : H * .25 + Math.max(32, 35 * u), 13 * u, RATI.flareLight, 700);
         }
         if (reading) {
           menu.hits.push([0, y + wave + 20 * u, W, H, press]);
