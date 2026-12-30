@@ -1813,6 +1813,59 @@ const post = (port, body) =>
       assert(stars.every(s => Math.abs(s.y - previous.y) < .01 && s.x - s.r > previous.x &&
         s.x + s.r < marks[0].x), "inline stars fit between the earned and unearned letters");
     }
+    const lift = vm.runInContext(`(() => {
+      W = 1050; H = 700;
+      const stage = STAGES.findIndex(s => s.id === "bryusov:3");
+      unlockStages(stage);
+      const s = signalFor(stage);
+      store(s.key, "1".repeat(s.rows[28].offset));
+      store(s.key + ".best", "14".repeat(14).padEnd(s.rows.length, "0"));
+      selectStage(stage); press();
+      land(mkNode(0, -600, 20), true, 0, 20, 0);
+      const letters = [];
+      let cue;
+      drawLetter = (_, i, x, y, size, u, rank) => letters.push({ i, x, y, rank });
+      drawQuestStars = (r, x, y) => cue = [r.letter, x, y];
+      function sample(t) {
+        scrT = w.runT = t;
+        letters.length = 0;
+        drawJourney(1);
+        return { cue, letters: [...letters] };
+      }
+      const initial = sample(1);
+      w.p.keyFlight = true;
+      keyQueue.length = s.rows[28].needs.length - 1;
+      followTaps(queuedPosition());
+      const queued = sample(1.3);
+      w.p.keyFlight = false;
+      keyQueue.length = 0;
+      const complete = end => {
+        while (s.index < end) recordSignal({ type: "plain", r: 20 }, 0);
+        followTaps({ letter: s.index, slot: 0 });
+      };
+      complete(29);
+      const mid = sample(1.67), high = sample(2.1);
+      complete(51);
+      const second = sample(3), gone = sample(9);
+      return { initial, queued, mid, high, second, gone };
+    })()`, hudGame());
+    {
+      const { initial, queued, mid, high, second, gone } = lift;
+      assert.equal(initial.cue[0], "R");
+      assert.equal(queued.cue[0], "E");
+      assert(queued.letters.length && queued.letters.at(-1).i === 27);
+      assert(queued.letters.every(l => l.y === initial.cue[2]), "tapping ahead cannot raise an unfinished line");
+      for (const frame of [queued, mid, high, second, gone]) {
+        assert.equal(frame.cue[1], 525);
+        assert.equal(frame.cue[2], initial.cue[2]);
+      }
+      assert(mid.letters.at(-1).y < initial.cue[2] && high.letters[28].y < mid.letters.at(-1).y);
+      assert.equal(high.letters.length, 29);
+      assert(high.letters.every(l => l.rank === (l.i % 2 ? 4 : 1) && l.y === high.letters[0].y));
+      assert.equal(second.letters.length, 51);
+      assert(second.letters[28].y < second.letters[29].y && second.letters[29].y < second.cue[2]);
+      assert.equal(gone.letters.length, 0);
+    }
     const fixed = vm.runInContext(`(() => {
       W = 390; H = 760;
       setLang("es");
