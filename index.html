@@ -787,15 +787,25 @@
         }
         if (!reading) syncLetters(signal);
       }
-      function resetLetter(signal) {
+      function activeGroup(row) {
+        const first = row.lit.indexOf("");
+        const digit = row.ends.findIndex(end => end > first);
+        return { first, start: row.ends[digit - 1] || 0, end: row.ends[digit] };
+      }
+      function saveSignal(signal, row) {
+        store(signal.key, signal.marks);
+        if (row.lit.includes(""))
+          store(signal.key + ".row", row.lit.some(Boolean) ? signal.marks + "/" + row.lit.map(k => kindRank[k] || 0).join("") : "");
+      }
+      function resetGroup(signal) {
         const row = signal.rows[signal.index];
         signal.pairs.clear();
-        const earned = row.lit.filter(Boolean).length;
+        const { start, end } = activeGroup(row);
+        const earned = row.lit.slice(start, end).filter(Boolean).length;
         if (!earned) return;
-        row.lit.fill("");
+        row.lit.fill("", start, end);
         signal.marks = signal.marks.slice(0, -earned);
-        store(signal.key, signal.marks);
-        store(signal.key + ".row", "");
+        saveSignal(signal, row);
       }
       function recordSignal(n, cr) {
         const signal = signals[w.stage], row = signal.rows[signal.index];
@@ -836,9 +846,7 @@
           }
           if (signal.index === signal.rows.length) signal.marks = "";
         }
-        store(signal.key, signal.marks);
-        if (row.lit.includes(""))
-          store(signal.key + ".row", signal.marks + "/" + row.lit.map(k => kindRank[k] || 0).join(""));
+        saveSignal(signal, row);
       }
       function recordLight(n, cr) {
         const k = starKind(n);
@@ -1368,9 +1376,8 @@
         const last = morseCalls.at(-1);
         let at = now + delay;
         if (last) at = Math.max(at, last.until);
-        const first = row.lit.indexOf("");
+        const { first, end: limit } = activeGroup(row);
         if (first < 0) return;
-        const limit = row.ends.find(end => end > first);
         for (let i = first; i < limit; i++) {
           if (row.lit[i]) continue;
           const end = at + MORSE_UNIT * (row.needs[i] === 2 ? 3 : 1);
@@ -2841,7 +2848,7 @@
       }
       function playMark(sent) {
         if (sent !== nextMark()) {
-          resetLetter(signals[w.stage]);
+          resetGroup(signals[w.stage]);
           w.p.needsPerch = true;
           press();
           callLetter(.12);
