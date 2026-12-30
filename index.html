@@ -7874,9 +7874,10 @@ void main(){
         });
         return runs;
       }
-      function scrollPassage(passage, cx, top, opacity, move, shift) {
-        const { runs, layout, origins } = passage, { size, font } = layout;
-        const ink = smooth((move - .62) / .18);
+      function scrollPassage(passage, cx, top, opacity, turn, move, shift) {
+        const { runs, layout, origins } = passage, { size, font, height } = layout;
+        const ink = smooth((move - .56) / .36);
+        const focus = smooth(move / .44);
         g.textAlign = "center";
         for (const { value, x, y, span, word } of runs) {
           const from = word && origins?.get(word.first);
@@ -7884,8 +7885,8 @@ void main(){
           const target = top + y - size * .32;
           const center = from ? from.baseline + (target - from.baseline) * move : target - shift;
           if (center < -size) continue;
-          const show = word ? smooth((move - .08) / .48) : ink;
-          const alpha = opacity * (from ? from.opacity + (1 - from.opacity) * move : show);
+          const show = smooth((turn - .46 + .13 * y / height) / .42);
+          const alpha = opacity * (from ? from.opacity + (1 - from.opacity) * focus : show * (word ? 1 : ink));
           if (!alpha) continue;
           if (from && ink < 1) {
             const scale = 1 + (span / from.width - 1) * move;
@@ -7937,26 +7938,30 @@ void main(){
         const h = missing ? 0 : Math.min((spread ? W * .4 : width) / ratio, H * (spread ? .82 : .45));
         const gap = missing ? 0 : size * .94;
         const top = (H - h - gap - space) / 2;
-        const move = RM ? 1 : smooth(age / .82);
+        const turn = RM ? 1 : clamp01(age / .82);
+        const move = smooth(turn / .88);
         let y = spread ? (H - space) / 2 : top + h + gap;
         const start = passage.origins?.values().next().value?.baseline ?? 0;
         const shift = (1 - move) * (y + space - size * .6 - start);
         if (art) {
           const x = spread ? W * .25 : cx;
-          const settle = RM ? 1 : eOut(clamp01(age / .56));
-          g.shadowBlur = (1 - settle) * 24 * u;
+          const settle = smooth((turn - .42) / .58);
+          const drift = (1 - settle) * 12 * u;
+          g.globalAlpha = opacity * settle;
+          g.shadowBlur = (1 - settle) * 8 * u;
           g.shadowColor = RATI.flare;
-          const y = spread ? (H - h) / 2 + (1 - settle) * 12 * u : top - shift;
+          const y = spread ? (H - h) / 2 + drift : top - shift - drift;
           g.drawImage(...art, x - h * ratio / 2, y, h * ratio, h);
         }
         g.textAlign = "center";
         g.shadowColor = RATI.void;
         g.shadowBlur = 3 * u;
         if (title) {
+          g.globalAlpha = opacity * light;
           text(title, cx, y + 14 * u - shift, 14 * u, RATI.gold);
           y += 28 * u;
         }
-        scrollPassage(passage, cx, y, opacity, move, shift);
+        scrollPassage(passage, cx, y, opacity, turn, move, shift);
         g.restore();
       }
       function drawTranslation(cx, bottom, edge, u) {
