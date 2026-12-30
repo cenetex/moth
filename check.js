@@ -1734,7 +1734,8 @@ const post = (port, body) =>
       fly("drawJourney(1)");
       assert.equal(labels[0], "‹");
       const visible = labels.slice(1).join("");
-      assert(prefix.endsWith(visible) && visible.length >= Math.min(prefix.length, 5));
+      assert(prefix.endsWith(visible) && visible.length >= Math.min(prefix.length, 5),
+        JSON.stringify({ prefix, visible, width: fly("W") }));
       assert.equal(fly('signals[w.stage].letters.slice(0, signals[w.stage].index).join("")'), prefix.replace("?", ""));
     }
     for (const [i, line] of lines.entries()) {
@@ -1812,6 +1813,48 @@ const post = (port, body) =>
       const previous = letters.at(-1);
       assert(stars.every(s => Math.abs(s.y - previous.y) < .01 && s.x - s.r > previous.x &&
         s.x + s.r < marks[0].x), "inline stars fit between the earned and unearned letters");
+    }
+    {
+      const frames = vm.runInContext(`(() => {
+        W = 390; H = 780;
+        const stage = STAGES.findIndex(s => s.id === "bryusov:3");
+        unlockStages(stage);
+        const s = signalFor(stage);
+        store(s.key, "1".repeat(s.rows[17].offset));
+        selectStage(stage); press();
+        land(mkNode(0, -600, 20), true, 0, 20, 0);
+        let cue, glyphs;
+        drawQuestStars = (r, x, y) => cue = [r.letter, x, y];
+        drawLetter = (_, i, x, y, size) => glyphs[i] = { x, y, size };
+        function sample(t) {
+          scrT = w.runT = t;
+          glyphs = [];
+          drawJourney(1);
+          return { cue, glyphs, gap: glyphs[13].x - glyphs[12].x };
+        }
+        const before = sample(1);
+        w.p.keyFlight = true;
+        keyQueue.length = s.rows[17].needs.length - 1;
+        followTaps(queuedPosition());
+        const queued = sample(1.3);
+        w.p.keyFlight = false;
+        keyQueue.length = 0;
+        while (s.index < 18) recordSignal({ type: "plain", r: 20 }, 0);
+        const mid = sample(1.42), packed = sample(1.6);
+        beginSignal(s);
+        return { before, queued, mid, packed, resumed: sample(2) };
+      })()`, hudGame());
+      const { before, queued, mid, packed, resumed } = frames;
+      assert.equal(before.cue[0], "R");
+      assert.equal(queued.cue[0], "S");
+      assert.equal(before.gap, queued.gap, "queued marks leave HARDER open until the R lands");
+      assert(queued.gap > mid.gap && mid.gap > packed.gap, "letters close smoothly");
+      assert.equal(packed.glyphs[12].size, 13);
+      assert(packed.glyphs[7].x > 16, "GROWS and HARDER both fit on a phone");
+      assert(packed.glyphs[12].x - packed.glyphs[11].x > packed.gap, "words stay separated");
+      assert.deepEqual(mid.cue, queued.cue);
+      assert.deepEqual(packed.cue, queued.cue);
+      assert.deepEqual(resumed, packed);
     }
     const lift = vm.runInContext(`(() => {
       W = 1050; H = 700;

@@ -4335,8 +4335,7 @@
               const start = row.ends[digit - 1] || 0, end = row.ends[digit];
               const part = digits === 1 ? row : { needs: row.needs.slice(start, end), slots: row.slots.slice(start, end), lit: [] };
               widest = Math.max(widest, row.widths[digit]);
-              groups.push({ letter, digit, column, line: digits > 1 ? digit : n, height, start, end, part,
-                left: 20 * letter + (lang === "zh" ? 0 : column * 12) });
+              groups.push({ letter, digit, column, line: digits > 1 ? digit : n, height, start, end, part });
             }
             if (digits > 1) column++;
           }
@@ -4347,7 +4346,7 @@
       function verseLines(stage, s, width) {
         if (s.verseLayout?.width === width) return s.verseLayout.lines;
         const source = stage.work ? pageText(stage, false).verse : [s.words.join(" ")];
-        const lines = [], centers = [];
+        const lines = [], centers = [], widths = [];
         let end = 0, start = 0, span = 0;
         function finish() {
           if (start === end) return;
@@ -4377,6 +4376,7 @@
             if (span && (next > limit || (length > limit && span + next > 2 * balance))) finish();
             if (span) span += space;
             for (const advance of run.advances) {
+              widths.push(advance);
               centers.push(span + advance / 2);
               span += advance;
               end++;
@@ -4385,7 +4385,7 @@
           finish();
         }
         g.font = font;
-        s.verseLayout = { width, lines };
+        s.verseLayout = { width, lines, widths };
         return lines;
       }
       function liftedLines(s, lines, room) {
@@ -4422,15 +4422,35 @@
       }
       function wordPose(layout, index, open) {
         const { stacks, pitch, width } = layout, { groups, column } = stacks;
-        const next = groups[index], last = groups.at(-1);
-        const left = next ? next.left : last.left + 20;
+        const next = groups[index], count = next?.letter ?? layout.s.rows.length;
         const gap = open && next ? Math.min(92, width * .44) : 0;
         const stack = groups[index + Number(gap > 0)];
         const first = stack?.column ?? column;
-        let origin = -left - Math.min(46, width * .22);
-        if (!left && !open) origin = -Math.min(width, column * pitch) / 2;
-        return { index, open, origin, focus: origin + left + gap / 2, pending: origin + left + gap, first, gap,
+        const edge = !count && !open ? -Math.min(width, column * pitch) / 2 : -Math.min(46, width * .22);
+        return { index, open, count, edge, focus: edge + gap / 2, pending: edge + gap, first, gap,
           skip: stack?.line ?? 0 };
+      }
+      function inlineLetters(layout, start, end) {
+        const { s, stacks } = layout, widths = s.verseLayout.widths;
+        const letters = [];
+        let span = 0;
+        for (let i = start; i < end;) {
+          const group = stacks.groups[stacks.starts[i]];
+          const count = lang === "zh" ? 1 : group.height;
+          const limit = i + count, at = s.rows[limit - 1].revealed;
+          const close = limit > s.index ? 0 : RM || at < 0 ? 1 : smooth((w.runT - at) / .24);
+          const word = { start: span, close };
+          for (; i < end && i < limit; i++) {
+            const loose = widths[i] * 16 / 13;
+            const advance = loose + (widths[i] - loose) * close;
+            const mid = span + advance / 2;
+            span += advance;
+            if (lang !== "zh" && i + 1 === limit) span += 5;
+            letters.push({ mid, after: span, size: 16 - 3 * close, word });
+          }
+          word.width = span - word.start;
+        }
+        return letters;
       }
       function drawWords(layout) {
         const { s, stacks, target, cursor, index, step, mark, pitch, width, half, u } = layout;
@@ -4449,8 +4469,12 @@
         const mix = (a, b) => a + (b - a) * t;
         const { lifted, cut } = liftedLines(s, layout.lines, layout.room);
         const y = (layout.room + half + 5) * u;
+        const firstLetter = lifted[0]?.line.start ?? Math.min(cut, target);
+        const letters = inlineLetters(layout, firstLetter, Math.max(before.count, now.count));
         function position(p, i, group) {
-          if (i < p.index) return p.origin + group.left + 10;
+          if (group.letter < p.count)
+            return p.edge + letters[group.letter - firstLetter].mid - letters[p.count - firstLetter - 1].after;
+          if (i < p.index) return p.edge + 10;
           if (i === p.index && p.open) return p.focus;
           return p.pending + (group.column - p.first + .5) * pitch;
         }
@@ -4461,10 +4485,9 @@
         }
         g.save();
         g.beginPath();
-        g.rect((W - width * u) / 2, 0, width * u, y * 2);
+        const left = y - 10 * u >= journeyBack(u) ? W / (2 * u) - 4 : width / 2;
+        g.rect(W / 2 - left * u, 0, (left + width / 2) * u, y * 2);
         g.clip();
-        const visible = Math.max(0, target - Math.ceil((width / 2 + 50) / 20));
-        const firstLetter = lifted[0]?.line.start ?? Math.min(target, Math.max(cut, visible));
         for (let i = stacks.starts[firstLetter]; i < groups.length; i++) {
           const group = groups[i], { letter, digit, line, height, start, end, part } = group;
           const row = s.rows[letter], active = i === index && open;
@@ -4479,7 +4502,7 @@
             x += (dest - x) * align;
           }
           if (x > width / 2 + 50) break;
-          if (x < -width / 2 - 50) continue;
+          if (x < -left - 50) continue;
           const mid = W / 2 + x * u;
           const top = y + u * mix(stackY(before, i, group), stackY(now, i, group));
           const edge = width / 2 - Math.abs(x);
@@ -4503,10 +4526,18 @@
             const grow = RM ? 1 : smooth((w.runT - row.revealed) / .13);
             const rise = past?.rise ?? 0;
             const baseline = past ? y + (past.y * u - y) * rise : y;
-            const size = past ? 16 + (13 * past.line.scale - 16) * rise : 16;
-            g.globalAlpha = reveal * (past?.opacity ?? 1) * smooth((edge - 6) / 10);
-            drawLetter(s, letter, mid, baseline, size * u * (.65 + .35 * grow * reveal),
-              u, s.best[letter], 10 * sweep + 7 * flash);
+            const inline = letters[letter - firstLetter], word = inline.word;
+            const size = past ? inline.size + (13 * past.line.scale - inline.size) * rise : inline.size;
+            const room = x + left;
+            const glyph = smooth((room - size / 2) / 7);
+            const whole = smooth((room - (inline.mid - word.start)) / 7);
+            const fade = word.width <= left + now.edge ? word.close * (1 - rise) : 0;
+            const opacity = reveal * (past?.opacity ?? 1) * (glyph + (whole - glyph) * fade);
+            if (opacity > .001) {
+              g.globalAlpha = opacity;
+              drawLetter(s, letter, mid, baseline, size * u * (.65 + .35 * grow * reveal),
+                u, s.best[letter], 10 * sweep + 7 * flash);
+            }
           } else if (reveal && letter < target && !digit) {
             g.globalAlpha = reveal * smooth((edge - 3) / 10);
             questStar(mid, y, 3 * u, RATI.mint, true, 1);
