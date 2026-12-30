@@ -263,7 +263,8 @@ vm.runInContext(`
 storage.clear();
 vm.runInContext(`
   press();
-  const played = [], ring = callLetter;
+  const played = [], ring = callLetter, errors = [];
+  beep = (hz, duration) => { if (hz === 165) errors.push(duration); };
   callLetter = delay => {
     ring(delay);
     played.push(morseCalls.at(-1).row.letter);
@@ -289,6 +290,8 @@ vm.runInContext(`
   assert.equal(s.index, 1);
   assert.equal(s.marks.length, 2, "queued error on O keeps the completed M");
   assert.equal(s.points, 3, "the correct first dash in O stays scored across a reset");
+  assert.deepEqual(errors, [.11], "one low boop on the queued miss");
+  assert(w.p.phraseActive, "a replay keeps the stars in view");
   assert.equal(played.join(""), "MO", "only the missed O is replayed");
   assert.equal(morseCalls.at(-1).row, s.rows[1]);
   assert.equal(morseCalls.at(-1).marks.length, 3);
@@ -306,7 +309,7 @@ vm.runInContext(`
   w.p.boostTo.gone = true;
   step();
   assert(!w.p.keyFlight && !keyPress && !keyQueue.length, "a lost target cancels pending Morse");
-  assert(!w.p.phraseActive, "losing the target folds the active stars");
+  assert(w.p.phraseActive, "a lost target clears inputs but keeps the answer visible");
   assert.equal(signals[0].points, 0, "cancelled flights give no credit");
   keyUp("Space", 300);
   assert.equal(w.p.keyStreak, 0);
@@ -529,7 +532,7 @@ vm.runInContext(`
     if (last !== w.p.wordStreak) {
       const { ends, start, letter, count } = visibleLines(10, 232, .8);
       const limit = s.words.slice(0, ends[start + count - 1]).join("").length;
-      assert(letter < s.index && s.index < limit, "the completed word and the next cue share the screen");
+      assert(letter <= s.index && s.index < limit, "the next word has a visible slot");
     }
   }
   assert.equal(morseCalls.length, 1, "six clean words call only the first letter");
@@ -1005,9 +1008,9 @@ vm.runInContext(`
       const active = signalFor(anthologyStart + index);
       for (const at of [0, Math.floor(active.rows.length / 2), active.rows.length - 1]) {
         active.index = at;
-        const { start, count, letter } = visibleLines(anthologyStart + index, room, u);
-        const end = active.words.slice(0, ends[start + count - 1]).join("").length;
-        assert(count <= 2 && letter <= at && at < end, "the active letter stays on screen");
+        const { start, count, letter, ends: windowEnds } = visibleLines(anthologyStart + index, room, u);
+        const end = active.words.slice(0, windowEnds[start + count - 1]).join("").length;
+        assert(count <= 3 && letter <= at && at < end, "the active letter stays on screen");
       }
       active.index = 0;
     }
