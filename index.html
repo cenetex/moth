@@ -3189,7 +3189,7 @@
           burst(
             deep ? n.x : w.p.x,
             deep ? n.y : w.p.y,
-            deep ? 40 : perfect ? 22 : 8,
+            deep ? 22 : perfect ? 14 : 8,
             perfect ? RATI.flareLight : "#2fe6ff",
             perfect ? 260 : 140,
           );
@@ -3442,7 +3442,7 @@
         rebound(ux, uy, v);
         if (!paid) {
           pops.push({ on: w.p, up: 40, text: t("FREE"), t: 0, life: 1.2, col: RATI.mint });
-          burst(w.p.x, w.p.y, 30, RATI.mint, 300);
+          burst(w.p.x, w.p.y, 16, RATI.mint, 300);
           beep(660, 0.3, "triangle", 0.12);
           beep(990, 0.35, "sine", 0.08);
           return;
@@ -3464,7 +3464,7 @@
           size: 32,
           life: 1.8,
         });
-        burst(w.p.x, w.p.y, 30, "#ff3ca0", 300);
+        burst(w.p.x, w.p.y, 16, "#ff3ca0", 300);
         beep(330, 0.3, "triangle", 0.14);
         beep(660, 0.35, "sine", 0.1);
       }
@@ -4891,7 +4891,7 @@
               w.gate.bounced = true;
               resetLift(w.p);
               rebound(ux, uy, 300);
-              burst(w.p.x, w.p.y, 24, RATI.mint, 240);
+              burst(w.p.x, w.p.y, 12, RATI.mint, 240);
               beep(330, 0.32, "triangle", 0.08);
             } else bounceOff(ux, uy, speed() * 2.5);
           }
@@ -7050,24 +7050,50 @@ void main(){
         return { fore: spread(phase), hind: spread(phase - 0.8), sweep: 0, length: 1, bank: 0 };
       }
 
+      // Project only the next four frames. A near miss should never fold the wings.
+      function foldAt(m, dx, dy, r) {
+        const approach = dx * m.vx + dy * m.vy;
+        if (approach <= 0) return 0;
+        const gap = dx * dx + dy * dy - r * r, lead = STEP * 4;
+        if (gap > 2 * approach * lead) return 0;
+        const hit = approach * approach - gap * (m.vx * m.vx + m.vy * m.vy);
+        return hit > 0 ? 1 - smooth(gap / (approach + Math.sqrt(hit)) / lead) : 0;
+      }
+      function landingFold(m) {
+        let fold = foldAt(m, -m.x, -m.y, w.hz + 6);
+        if (!w.gate) for (const h of w.holes)
+          fold = Math.max(fold, foldAt(m, h.x - m.x, h.y - m.y, h.r));
+        if (m.comet) return fold;
+        const margin = catchMargin(), target = m.boostTo;
+        if (target) return Math.max(fold, foldAt(m, target.x - m.x, target.y - m.y, catchReach(target, target.r, margin)));
+        for (const n of w.nodes) {
+          if (n.gone || (n === m.from && !m.left) || sinking(n)) continue;
+          fold = Math.max(fold, foldAt(m, n.x - m.x, n.y - m.y, catchReach(n, n.r, margin)));
+        }
+        return fold;
+      }
+      function catchBeat(pose, age) {
+        if (age >= .26) return pose;
+        const flare = 1 - smooth((age - .024) / .112);
+        pose.fore += (1.22 - pose.fore) * flare;
+        pose.hind += (.55 + .59 * smooth(age / .05) - pose.hind) * (1 - smooth((age - .06) / .12));
+        pose.sweep *= 1 - flare;
+        pose.length += (.84 - pose.length) * flare + .08 * Math.sin(Math.PI * smooth((age - .08) / .18));
+        pose.flex = 2.6 * Math.sin(TAU * age / .26) * (1 - age / .26);
+        return pose;
+      }
+
       // Pose around the hit point. Never ease the heading or delay a tap.
       function mothPose(m, gather = 0) {
         if (inPublicWorld && m.canLift && canRecover(m)) return { ...wingBeat(0), fore: 1.22, hind: 1.14 };
         if (RM) return wingBeat(0);
+        const age = Math.max(0, w.stepN - Math.max(m.landAt, m.bounceAt) - 1) * STEP;
         if (m.node) {
           const pose = wingBeat(time * 17);
-          // Catch with wide wings, spring back, then settle into the orbit.
-          const age = clamp01(((w.stepN - m.landAt - 1) * STEP) / 0.26),
-            catchWing = Math.cos(age * TAU) * (1 - age) ** 2;
-          pose.fore += (1.18 - pose.fore) * catchWing;
-          pose.hind += (1.08 - pose.hind) * catchWing;
-          pose.length -= 0.16 * catchWing;
-          pose.bank = m.dir * 0.11 * (1 - catchWing);
-          // Spread before a possible boost without masking the landing.
-          const ready = age * gather;
-          pose.fore += (1.06 - pose.fore) * ready;
-          pose.hind += (0.96 - pose.hind) * ready;
-          return pose;
+          pose.bank = m.dir * .11 * smooth(age / .15);
+          pose.fore += (1.06 - pose.fore) * gather;
+          pose.hind += (.96 - pose.hind) * gather;
+          return catchBeat(pose, age);
         }
         // Strike a streamlined pose on launch, then open into a quicker beat.
         const rush = (1 - clamp01(m.fly / 0.2)) ** 2,
@@ -7082,6 +7108,15 @@ void main(){
           pose.hind += (0.29 + 0.85 * smooth((w.arrival - 0.07) / 0.13) - pose.hind) * weight;
           pose.sweep += (1 - flare - pose.sweep) * weight;
           pose.length += (1.36 - 0.41 * flare - pose.length) * weight;
+        }
+        if (m.state === "play") {
+          const fold = landingFold(m);
+          pose.fore += (.28 - pose.fore) * fold;
+          pose.hind += (.36 - pose.hind) * fold;
+          pose.sweep += (1 - pose.sweep) * fold;
+          pose.length += (1.26 - pose.length) * fold;
+          // A queued jump can take off on the same step as contact.
+          if (m.keyFlight || m.bounceAt > m.landAt) catchBeat(pose, age);
         }
         return pose;
       }
@@ -7205,7 +7240,7 @@ void main(){
         g.lineWidth = 0.9;
         g.lineCap = "round";
         g.beginPath();
-        const feeler = 5 - 2 * sweep;
+        const feeler = 5 - 2 * sweep + (pose.flex || 0);
         g.moveTo(4 * length, 0);
         g.quadraticCurveTo(8 * length, -1, 10 * length, -feeler);
         g.moveTo(4 * length, 0);
