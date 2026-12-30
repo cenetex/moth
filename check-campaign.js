@@ -310,6 +310,18 @@ storage.clear();
 vm.runInContext(`
   press();
   for (let i = 0; i < 100 && !w.p.node; i++) step();
+  keyDown(1, 0); keyUp(1, 300);
+  keyDown(1, 0); keyUp(1, 60);
+  land(mkNode(0, -600, 20), true, 0, 20, 0);
+  land(mkNode(0, -800, 20, { power: "comet" }), true, 0, 20, 0);
+  assert(w.p.charged && w.p.node, "a queued retry keeps the comet ready for a manual leap");
+  assert(!signals[0].marks && !keyQueue.length && morseCalls.length === 2,
+    "a comet finishing the preceding dash still resets and recalls M");
+`, campaignContext());
+storage.clear();
+vm.runInContext(`
+  press();
+  for (let i = 0; i < 100 && !w.p.node; i++) step();
   for (let i = 0; i < 3; i++) {
     keyDown(2, 0);
     keyUp(2, 270);

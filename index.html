@@ -2945,7 +2945,8 @@
         if (sent === RETRY) {
           resetGroup(signals[w.stage]);
           w.p.needsPerch = true;
-          press();
+          if (w.p.charged) breakRhythm();
+          else press();
           callLetter(.12);
           return;
         }
@@ -3223,7 +3224,7 @@
           if (second) launch(second, false, true);
         }
         if (before !== null && !w.p.keyFlight) {
-          if (!nextMark() || signals[w.stage].marks === before) clearKeys();
+          if (signals[w.stage].marks === before || (!nextMark() && keyQueue[0] !== RETRY)) clearKeys();
           else if (keyQueue.length) playMark(keyQueue.shift());
         }
         if (!soloCampaign && w.stage >= 0 && w.p.active) {
