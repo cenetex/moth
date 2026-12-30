@@ -446,7 +446,9 @@ storage.clear();
 vm.runInContext(`
   setLang("zh");
   const s = signals[0], row = s.rows[0];
-  store(s.key, "1".repeat(row.ends[0]));
+  const firstDigit = "12345";
+  store(s.key, firstDigit);
+  store(s.key + ".row", firstDigit + "/" + firstDigit.padEnd(row.needs.length, "0"));
   selectStage(0);
   press();
   for (let i = 0; i < 100 && !w.p.node; i++) step();
@@ -455,9 +457,26 @@ vm.runInContext(`
   s.pairs.add("drift");
   keyDown(1, 0);
   keyUp(1, 350);
-  assert.equal(s.marks, "", "a Chinese retry starts at the first digit of the character");
-  assert(!s.pairs.size && row.lit.every(mark => !mark));
-  assert.deepEqual(morseCalls.at(-1).marks.map(m => m.i), [0,1,2,3,4], "only the newly active first digit calls on retry");
+  const checkRetry = () => {
+    assert.equal(s.marks, firstDigit, "a Chinese retry keeps the first digit");
+    assert.equal(store(s.key), firstDigit);
+    assert.deepEqual(row.lit.slice(0, 5).map(k => kindRank[k]), [1,2,3,4,5]);
+    assert(!s.pairs.size && row.lit.slice(5).every(mark => !mark));
+    assert.deepEqual(morseCalls.at(-1).marks.map(m => m.i), [5,6,7,8,9], "repeat the second digit from its first mark");
+  };
+  checkRetry();
+  land(mkNode(0, -400, 20), true, 0, 20, 0);
+  for (const duration of [60,60,300,60]) {
+    keyDown(1, 0);
+    keyUp(1, duration);
+  }
+  for (let i = 0; i < 300 && w.p.keyFlight; i++) step();
+  assert(!keyQueue.length && !w.p.keyStreak, "a queued miss drops later inputs");
+  assert.equal(morseCalls.length, 3);
+  checkRetry();
+  s.marks = "";
+  beginSignal(s);
+  checkRetry();
 `, campaignContext());
 storage.clear();
 vm.runInContext(`
