@@ -887,10 +887,8 @@
           signal.pairs.add(kind);
           return;
         }
+        const points = signal.points, offset = signal.marks.length;
         if (w.p.keyFlight) attempt(signal, row, group, row.needs[group]);
-        const offset = signal.marks.length;
-        if (!offset || signal.beats[offset - 1].boundary)
-          w.p.cleanWord = !!w.p.keyFlight;
         row.lit[group] = kind;
         signal.marks += kindRank[kind];
         if (!row.lit.includes("")) {
@@ -905,7 +903,7 @@
           if (signal.index === signal.rows.length) finishAccuracy(signal);
           syncLetters(signal, improved);
           if (signal.beats[offset].boundary) {
-            if (w.p.cleanWord && w.p.keyFlight) {
+            if (signal.points > points) {
               w.p.wordStreak++;
               w.p.wordAt = w.runT;
               w.p.wordEnd = signal.index;
@@ -2716,7 +2714,6 @@
           combo: 0,
           maxCombo: 0,
           needsPerch: true,
-          cleanWord: false,
           wordStreak: 0,
           wordAt: -1,
           wordEnd: 0,
@@ -2820,7 +2817,7 @@
         burst(m.x, m.y, 12, RATI.mint, 145);
         beep(620, 0.13, "triangle", 0.08);
       }
-      const DASH_MS = 240;
+      const DASH_MS = 240, RETRY = 0;
       const keyQueue = [];
       let keyPress = null;
       function clearKeys() {
@@ -2838,7 +2835,9 @@
       // The current flight owns one mark, even between the two hits of a dash.
       function queuedPosition() {
         const s = signals[w.stage];
-        let skip = keyQueue.length + 1;
+        // A miss holds the cursor while the preceding flights finish.
+        const retry = keyQueue.at(-1) === RETRY;
+        let skip = keyQueue.length + (retry ? 0 : 1);
         for (let j = s.index; j < s.rows.length; j++) {
           const row = s.rows[j];
           if (j !== s.index && skip >= row.needs.length) {
@@ -2846,7 +2845,7 @@
             continue;
           }
           for (let i = 0; i < row.needs.length; i++)
-            if (!row.lit[i] && skip-- === 0) return { letter: j, slot: i, mark: row.needs[i] };
+            if (!row.lit[i] && skip-- === 0) return { letter: j, slot: i, mark: retry ? 0 : row.needs[i] };
         }
         return { letter: s.rows.length, slot: 0, mark: 0 };
       }
@@ -2916,8 +2915,16 @@
         const held = releaseKey();
         if (inputMark() !== held.mark) return;
         const sent = sentMark(at - held.at);
-        if (w.p.keyFlight) keyQueue.push(sent);
-        else playMark(sent);
+        const mark = sent === held.mark ? sent : RETRY;
+        if (mark === RETRY) {
+          beep(165, .11, "sine", .14);
+          const s = signals[w.stage];
+          const { letter, slot } = w.p.keyFlight ? queuedPosition() :
+            { letter: s.index, slot: s.rows[s.index].lit.indexOf("") };
+          attempt(s, s.rows[letter], slot, sent);
+        }
+        if (w.p.keyFlight) keyQueue.push(mark);
+        else playMark(mark);
         if (w.p.keyFlight) followTaps(queuedPosition());
       }
       // Move the cue with input. Only landings can reveal letters or grant points.
@@ -2935,13 +2942,10 @@
           since: moved ? scrT : last.since, from: moved ? last?.letter ?? letter : last.from };
       }
       function playMark(sent) {
-        if (sent !== nextMark()) {
-          const s = signals[w.stage], row = s.rows[s.index];
-          attempt(s, row, row.lit.indexOf(""), sent);
-          resetGroup(s);
+        if (sent === RETRY) {
+          resetGroup(signals[w.stage]);
           w.p.needsPerch = true;
           press();
-          beep(165, .11, "sine", .14);
           callLetter(.12);
           return;
         }
@@ -2962,7 +2966,6 @@
           w.p.needsPerch = true;
           w.p.heardCall = false;
         }
-        w.p.cleanWord = false;
         w.p.keyStreak = w.p.wordStreak = w.p.wordEnd = 0;
         w.p.keyBurst = null;
       }
