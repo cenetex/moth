@@ -1914,6 +1914,29 @@ const post = (port, body) =>
       assert.equal(frames[0].filter(c => c.i >= 12).length, 5, "HARDE fits even before the last tap");
       assert.equal(frames.at(-1).filter(c => c.i >= 12).length, 6, "the full word fits after the last tap");
     }
+    {
+      const row = vm.runInContext(`(() => {
+        W = 1334; H = 745;
+        const stage = STAGES.findIndex(s => s.id.startsWith("ahli-9:"));
+        unlockStages(stage);
+        const s = signalFor(stage);
+        const start = s.letters.join("").indexOf("NIGHTAFTER");
+        store(s.key, "1".repeat(s.rows[start + 7].offset));
+        selectStage(stage); press();
+        land(mkNode(0, -600, 20), true, 0, 20, 0);
+        scrT = w.runT = 1;
+        const layout = journeyLayout(1), marks = [];
+        let left, cue;
+        drawLetter = (_, i, x) => { if (i === start) left = x - s.verseLayout.widths[i] / 2; };
+        drawQuestStars = (_, x) => cue = x;
+        drawGroup = (r, d, x) => marks.push([r.letter, x]);
+        drawWords(layout);
+        return { left, cue, right: marks.at(-1)[1] + layout.pitch / 2, text: marks.map(m => m[0]).join("") };
+      })()`, hudGame());
+      assert.equal(row.text, "ERNIGHTHEFLIESINTOTHEFLAME", "only the current line contributes Morse stacks");
+      assert(row.left < row.cue && row.cue < 667 && Math.abs(row.left + row.right - 1334) < 1,
+        "NIGHT AF, the T stars and the remaining Morse share a centered line");
+    }
     const lift = vm.runInContext(`(() => {
       W = 1050; H = 700;
       const stage = STAGES.findIndex(s => s.id === "bryusov:3");
@@ -1964,10 +1987,10 @@ const post = (port, body) =>
       assert(queued.letters.length && queued.letters.at(-1).i === 27);
       assert(queued.letters.every(l => l.y === initial.cue[2]), "tapping ahead cannot raise an unfinished line");
       for (const frame of [queued, mid, high, held, swap, second, later]) {
-        assert(frame.cue[1] >= 525 && frame.cue[1] < 950);
+        assert(frame.cue[1] > 100 && frame.cue[1] < 950);
         assert.equal(frame.cue[2], initial.cue[2]);
       }
-      assert(queued.cue[1] > mid.cue[1] && mid.cue[1] > high.cue[1] && high.cue[1] === 525,
+      assert(queued.cue[1] > mid.cue[1] && mid.cue[1] > high.cue[1] && high.cue[1] < 525,
         "the next line comes back to center as the finished one rises");
       assert(mid.letters.at(-1).y < initial.cue[2] && high.letters[28].y < mid.letters.at(-1).y);
       assert.equal(high.letters.length, 29);

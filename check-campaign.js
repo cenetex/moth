@@ -554,7 +554,11 @@ vm.runInContext(`
     assert.equal(s.points, w.p.wordStreak, "a clean streak scores each word on landing");
     if (last !== w.p.wordStreak) {
       const hud = journeyLayout(.8), pose = wordPose(hud, hud.index, true);
-      assert(hud.target === s.index && Math.abs(pose.focus) + pose.gap / 2 <= hud.width / 2, "the next word has a visible slot");
+      assert.equal(hud.target, s.index);
+      for (const text of [0, hud.width]) {
+        const focus = wordFocus(hud, pose, text);
+        assert(Math.abs(focus) + pose.gap / 2 <= hud.width / 2, "the next word has a visible slot");
+      }
     }
   }
   assert.equal(morseCalls.length, 1, "six clean words call only the first letter");
