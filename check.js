@@ -472,6 +472,23 @@ function frameWork() {
   assert(run("paints === before + 3"), "input, resizing and a camera turn repaint between steps");
   run('w.freeze = 0; w.p.state = "dead"; frame(2008); frame(2010)');
   assert(run("paints === before + 5"), "results animation still draws on every frame");
+  const phone = game("", "", { innerWidth: 390, innerHeight: 780, devicePixelRatio: 3 });
+  const sky = src => vm.runInContext(src, phone);
+  sky(`
+    gx = {};
+    w.p.state = "play";
+    function sample(ms, windows = 1) {
+      for (let i = 0; i < 90 * windows; i++) pace(ms / 1000);
+      return GLS;
+    }
+  `);
+  assert(sky("GLS === 2 && glc.width === 780 && glc.height === 1560"), "full phone detail under the pixel budget");
+  assert(sky("sample(42); sample(32); sample(24) === 1"), "sustained load can reduce sky cost");
+  assert(sky("sample(16.7, 15) === 2"), "restores detail after sustained recovery");
+  assert(sky("sample(33, 2) === 2 && sample(33, 11) === 2"), "a fixed 30 Hz cap keeps full quality");
+  assert(sky("pace(.5); sample(16.7) === 2"), "resuming a tab does not penalize resolution");
+  assert(sky("innerWidth = 2400; innerHeight = 1600; resize(); glc.width * glc.height <= 2503000"),
+    "large screens stay within the shader budget");
   const idle = game();
   vm.runInContext(`
     let paints = 0;

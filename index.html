@@ -1375,6 +1375,7 @@
       const glc = document.getElementById("gl");
       let GLS = 1,
         sharp = 1,
+        software = false,
         gx = null,
         redraw = true;
       function resize() {
@@ -1385,9 +1386,11 @@
         if (cv.width !== floor(W * dpr)) cv.width = W * dpr;
         if (cv.height !== floor(H * dpr)) cv.height = H * dpr;
         // At most about 2.5 million shader pixels, however big the screen.
-        GLS = Math.min(dpr, 1.25, Math.sqrt(2.5e6 / (W * H))) * sharp;
-        glc.width = Math.round(W * GLS);
-        glc.height = Math.round(H * GLS);
+        const ceiling = Math.min(dpr, software ? 1.25 : 2, Math.sqrt(2.5e6 / (W * H)));
+        GLS = ceiling * sharp;
+        const width = Math.round(W * GLS), height = Math.round(H * GLS);
+        if (glc.width !== width) glc.width = width;
+        if (glc.height !== height) glc.height = height;
         S = Math.min(W / 400, H / 640);
         OX = (W - 400 * S) / 2;
       }
@@ -4934,9 +4937,8 @@ uniform vec4 uFlow;
 uniform vec2 uR;
 uniform vec3 uG[2];
 uniform vec2 uV;
-uniform vec4 uA[40];
-uniform vec4 uB[40];
-uniform vec3 uK[40];
+uniform vec4 uA[LIGHTS];
+uniform vec4 uB[LIGHTS];
 uniform vec3 uH[3];
 uniform vec3 uM;
 uniform vec3 uMC;
@@ -5053,11 +5055,11 @@ void main(){
     col += mix(hem, top, smoothstep(0., 130., h)) * body * veil * G.z;
   }
   col = col * open + add;
-  for (int i = 0; i < 40; i++) {
+  for (int i = 0; i < LIGHTS; i++) {
     vec4 A = uA[i]; if (A.w <= 0.) break;
-    vec4 B = uB[i]; vec3 c = uK[i];
+    vec4 B = uB[i]; vec3 c = B.rgb;
     vec2 d = w - A.xy; float r = length(d) + .001, R = A.z;
-    if (B.x > .5) {
+    if (B.w > 0.) {
       float disc = smoothstep(R, R - 1.5, r), rays = .86;
       // Rays only show close by. Further out they even out to their mean.
       // Eight rays turn slowly, worked out without an angle.
@@ -5083,9 +5085,9 @@ void main(){
         k8 *= k8;
         col += c * (1.1 * k8 * k2 + .5 * k2 * k + .12 * k);
         col += vec3(.8) * smoothstep(1.3, 0., e);
-        if (B.z > 4.5) col += vec3(.1, 1., .55) * (.7 + .3 * sin(uT * 5.)) * exp(-e / 7.);
+        if (B.w < -4.5) col += vec3(.1, 1., .55) * (.7 + .3 * sin(uT * 5.)) * exp(-e / 7.);
       }
-      if (B.z > 1.5 && B.z < 2.5 && r < A.w * 16.) {
+      if (B.w == -2. && r < A.w * 16.) {
         float beam = abs(d.x * cos(uT * 4.) - d.y * sin(uT * 4.)) / r;
         beam *= beam * beam;
         beam *= beam;
@@ -5146,14 +5148,11 @@ void main(){
           });
           if (!gl) return;
           const info = gl.getExtension("WEBGL_debug_renderer_info");
-          if (
-            /swiftshader|llvmpipe|software|basic render/i.test(
-              info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "",
-            )
-          ) {
-            sharp = 0.65;
-            resize();
-          }
+          software = /swiftshader|llvmpipe|software|basic render/i.test(
+            info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : "");
+          sharp = software ? .8 : 1;
+          resize();
+          const limit = Math.min(40, Math.max(1, Math.floor((gl.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS) - 24) / 2)));
           const sh = (type, src) => {
             const s = gl.createShader(type);
             gl.shaderSource(s, src);
@@ -5172,7 +5171,7 @@ void main(){
           );
           gl.attachShader(
             pr,
-            sh(gl.FRAGMENT_SHADER, FRAG),
+            sh(gl.FRAGMENT_SHADER, "#define LIGHTS " + limit + "\n" + FRAG),
           );
           gl.linkProgram(pr);
           if (!gl.getProgramParameter(pr, gl.LINK_STATUS))
@@ -5206,7 +5205,6 @@ void main(){
             "uDanger",
             "uA",
             "uB",
-            "uK",
             "uH",
             "uM",
             "uMC",
@@ -5220,16 +5218,14 @@ void main(){
           gx = {
             gl,
             u,
-            A: new Float32Array(160),
-            B: new Float32Array(160),
-            K: new Float32Array(120),
+            limit,
+            A: new Float32Array(limit * 4),
+            B: new Float32Array(limit * 4),
             Hh: new Float32Array(9),
             err: "",
           };
-          glc.addEventListener("webglcontextlost", () => {
-            gx = null;
-            glc.style.display = "none";
-          });
+          glc.style.display = "";
+          glErr = "";
         } catch (e) {
           gx = null;
           glErr = String(e && e.message);
@@ -5237,6 +5233,18 @@ void main(){
         }
       }
       let glErr = "";
+      glc.addEventListener?.("webglcontextlost", event => {
+        event.preventDefault();
+        gx = null;
+        glc.style.display = "none";
+        redraw = true;
+      });
+      glc.addEventListener?.("webglcontextrestored", () => {
+        if (scenery) scenery.uploaded = false;
+        resetPace();
+        initGL();
+        redraw = true;
+      });
       initGL();
       // A height in points, as a distance from the hole. It follows the score, so what marks a height
       // sinks as you climb and rises as you drop.
@@ -5318,7 +5326,7 @@ void main(){
       const near = [], lights = [];
       function drawGL(rc, rs, paper, flow) {
         if (!gx) return false;
-        const { gl, u, A, B, K, Hh } = gx,
+        const { gl, u, A, B, limit, Hh } = gx,
           vx = (x, y) => (x - camX) * rc - (y - camY) * rs,
           vy = (x, y) => (x - camX) * rs + (y - camY) * rc;
         if (paper && !paper.uploaded) {
@@ -5328,7 +5336,6 @@ void main(){
         gl.uniform3f(u.uPaper, W / (W + 32), paper ? -paper.x / (W + 32) : 0, paper?.alpha || 0);
         gl.viewport(0, 0, glc.width, glc.height);
         A.fill(0);
-        B.fill(0);
         Hh.fill(0);
         // Stars in view, nearest first. Those past the edge dim out before they drop.
         near.length = 0;
@@ -5348,7 +5355,7 @@ void main(){
           near.push(light);
         }
         near.sort((a, b) => a.past - b.past || a.distance - b.distance);
-        for (let i = 0; i < near.length && i < 40; i++) {
+        for (let i = 0; i < near.length && i < limit; i++) {
           const { n, x, y, dim } = near[i];
           const lit = n.seen,
             depth = Math.max(0, 1 - n.o / n.r),
@@ -5360,21 +5367,12 @@ void main(){
               ? Math.max(4, n.o * 0.5) * (1 + n.pulse * 0.2)
               : n.r * (n.power ? 0.45 : 0.33);
           A[i * 4 + 3] = n.r;
-          B[i * 4] = lit ? 1 : 0;
-          B[i * 4 + 1] = (2400 + depth * 4600) * (0.55 + 0.45 * fade);
-          B[i * 4 + 2] =
-            WORLD && n.power && !lit
-              ? 5
-              : n.gold && !lit
-                ? 4
-                : n.type === "pulsar"
-                  ? 2
-                  : n.type === "fade"
-                    ? 1
-                    : 0;
-          B[i * 4 + 3] = (0.3 + 0.7 * fade) * dim;
-          const c = lit ? blackbody(B[i * 4 + 1]) : WORLD ? TINT[B[i * 4 + 2]] : starTint(starKind(n));
-          for (let j = 0; j < 3; j++) K[i * 3 + j] = c[j] * (lit ? 1 : dim);
+          const type = WORLD && n.power ? 5 : n.gold ? 4 : n.type === "pulsar" ? 2 : n.type === "fade" ? 1 : 0;
+          const c = lit ? blackbody((2400 + depth * 4600) * (0.55 + 0.45 * fade))
+            : WORLD ? TINT[type] : starTint(starKind(n));
+          for (let j = 0; j < 3; j++) B[i * 4 + j] = c[j] * (lit ? 1 : dim);
+          // Pack lit intensity or unlit type beside RGB so all 40 stars fit a 128-vector GPU.
+          B[i * 4 + 3] = lit ? (0.3 + 0.7 * fade) * dim : -type;
         }
         [...w.holes]
           .sort(
@@ -5408,7 +5406,6 @@ void main(){
         gl.uniform4f(u.uFlow, flow.power, flow.spin, flow.depth, flow.hue / 360);
         gl.uniform4fv(u.uA, A);
         gl.uniform4fv(u.uB, B);
-        gl.uniform3fv(u.uK, K);
         gl.uniform3fv(u.uH, Hh);
         {
           // The moth's glow is its tier colour, brighter at each tier.
@@ -7881,35 +7878,40 @@ void main(){
           flown.sc.push(w.p.pot.score);
         }
       }
-      // On a slow phone the sky is drawn with fewer pixels. If that does not help, it goes back.
-      let paceN = 0,
-        paceT = 0,
-        paceWas = 0,
-        paceEnd = !gx;
-      // On a slow device the sky is drawn with fewer pixels, in steps. A step that does not help is
-      // undone, and pacing stops. Software renderers start at the second step.
+      let paceN = 0, paceT = 0, paceWas = 0, priorSharp = 1, fast = 0, capped = 0;
+      function resetPace() {
+        paceN = paceT = paceWas = fast = capped = 0;
+      }
       function pace(d) {
-        if (paceEnd || w.p.state !== "play") return;
-        if (d > 0.2) {
-          paceN = paceT = 0;
+        if (!gx || w.p.state !== "play" || tunnel || document.hidden || d > .2) {
+          if (paceN || paceWas || fast || capped) resetPace();
           return;
         }
         paceT += d;
         if (++paceN < 90) return;
         const avg = paceT / paceN;
         paceN = paceT = 0;
-        if (paceWas && avg > paceWas * 0.92) {
-          sharp = Math.min(1, sharp / 0.8);
-          paceEnd = true;
-        } else if (avg > 1 / 50) {
+        fast = avg < 1 / 55 ? fast + 1 : 0;
+        if (capped && Math.abs(avg - capped) < capped * .09) return;
+        capped = 0;
+        if (paceWas && avg >= paceWas * .92) {
+          // A browser frame cap won't improve with fewer pixels.
+          sharp = priorSharp;
+          capped = paceWas;
+        } else if (avg > 1 / 48 && sharp > .5) {
           paceWas = avg;
-          if (sharp > 0.65) sharp *= 0.8;
-          else if (sharp > 0.5) sharp = 0.5;
-          else paceEnd = true;
+          priorSharp = sharp;
+          sharp = sharp > .65 ? sharp * .8 : .5;
+          resize();
+          return;
+        } else if (fast >= 3 && sharp < 1) {
+          sharp = Math.min(1, sharp / .8);
+          fast = 0;
         } else {
           paceWas = 0;
           return;
         }
+        paceWas = 0;
         resize();
       }
       function frame(t) {
