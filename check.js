@@ -1689,11 +1689,13 @@ const post = (port, body) =>
     for (const pair of [stacks.a, stacks.b, stacks.c]) {
       assert.equal(pair.map(g => g[0]).join(""), "AL");
       assert(pair[0][1] < pair[1][1], "the two groups stay in reading order");
-      assert.deepEqual(pair[1].slice(1, 3), stacks.first[0].slice(1, 3),
-        "the next pattern blooms at the typing position from the first frame");
+      assert.equal(pair[1][2], stacks.first[0][2], "the typing baseline stays fixed during the slide");
     }
     assert(stacks.a[0][3] > stacks.b[0][3] && stacks.b[0][3] > stacks.c[0][3], "A shrinks");
     assert(stacks.a[1][3] < stacks.b[1][3] && stacks.b[1][3] < stacks.c[1][3], "L expands");
+    assert(stacks.first[0][1] < stacks.a[1][1] && stacks.a[1][1] < stacks.b[1][1] &&
+      stacks.b[1][1] < stacks.c[1][1] && stacks.c[1][1] < stacks.last[0][1],
+      "words and active stars slide toward center together");
     assert.equal(stacks.last.length, 1);
     assert.equal(stacks.last[0][2], stacks.first[0][2], "the next stars settle on the same baseline");
     for (const language of ["es", "zh", "en", "ru"]) {
@@ -1870,13 +1872,15 @@ const post = (port, body) =>
       const { before, queued, mid, packed, resumed } = frames;
       assert.equal(before.cue[0], "R");
       assert.equal(queued.cue[0], "S");
-      assert.equal(before.gap, queued.gap, "queued marks leave HARDER open until the R lands");
+      assert(Math.abs(before.gap - queued.gap) < 1e-6, "queued marks leave HARDER open until the R lands");
       assert(queued.gap > mid.gap && mid.gap > packed.gap, "letters close smoothly");
       assert.equal(packed.glyphs[12].size, 13);
       assert(packed.glyphs[7].x > 16, "GROWS and HARDER both fit on a phone");
       assert(packed.glyphs[12].x - packed.glyphs[11].x > packed.gap, "words stay separated");
-      assert.deepEqual(mid.cue, queued.cue);
-      assert.deepEqual(packed.cue, queued.cue);
+      assert(queued.cue[1] >= mid.cue[1] && mid.cue[1] >= packed.cue[1] && packed.cue[1] > 195);
+      assert.equal(queued.cue[2], packed.cue[2]);
+      assert(packed.glyphs[0].x > 35 && packed.cue[1] > 240,
+        "the phone keeps the first word while making room for the next stack");
       assert.deepEqual(resumed, packed);
     }
     {
@@ -1954,13 +1958,17 @@ const post = (port, body) =>
     {
       const { initial, queued, mid, high, held, swap, second, later, restored } = lift;
       assert.equal(initial.cue[0], "R");
+      assert(Math.abs(initial.letters[0].x - 4 + initial.cue[1] + 46 - 1050) < 1,
+        "earned words and the active stars share the center of the line");
       assert.equal(queued.cue[0], "E");
       assert(queued.letters.length && queued.letters.at(-1).i === 27);
       assert(queued.letters.every(l => l.y === initial.cue[2]), "tapping ahead cannot raise an unfinished line");
       for (const frame of [queued, mid, high, held, swap, second, later]) {
-        assert.equal(frame.cue[1], 525);
+        assert(frame.cue[1] >= 525 && frame.cue[1] < 950);
         assert.equal(frame.cue[2], initial.cue[2]);
       }
+      assert(queued.cue[1] > mid.cue[1] && mid.cue[1] > high.cue[1] && high.cue[1] === 525,
+        "the next line comes back to center as the finished one rises");
       assert(mid.letters.at(-1).y < initial.cue[2] && high.letters[28].y < mid.letters.at(-1).y);
       assert.equal(high.letters.length, 29);
       assert(high.letters.every(l => l.rank === 1 && l.y === high.letters[0].y),
@@ -2068,7 +2076,7 @@ const post = (port, body) =>
       assert(frames.held.stars[0].lit && !frames.held.stars[1].lit);
       assert.equal(frames.held.stars[1].color, "#4f7dff");
       assert.equal(frames.held.stars[1].x, (frames.held.letters[1].x + frames.held.letters[4].x) / 2);
-      assert.deepEqual(frames.start.stars, frames.held.stars, "the first dive frame inherits the word anchors");
+      assert.deepEqual(frames.start.stars, frames.held.stars, "the falling line inherits the word anchors");
       assert.equal(frames.start.letters.length, 5);
       assert.equal(frames.page.stars.length, 2);
       assert(frames.moving.stars[1].y > frames.start.stars[1].y && frames.moving.stars[1].y < frames.page.stars[1].y);
@@ -2096,6 +2104,32 @@ const post = (port, body) =>
       assert(mid.at(-1) > .9 && mid[0] < mid.at(-1) * .75, "the final line leads the returning verse");
       assert.equal(page.length, count);
       assert(page.every(a => a === 1), "all words and stars settle together on the page");
+    }
+    {
+      const fall = vm.runInContext(`(() => {
+        W = 390; H = 780;
+        drawGas = () => {};
+        selectStage(0); press();
+        const s = signals[0];
+        while (s.index < s.rows.length) recordSignal({type:"plain",r:20}, 0);
+        openWormhole();
+        let stars;
+        recordStar = (_, x, y) => stars.push(y);
+        function sample(age) {
+          w.gate.age = scrT = w.runT = age;
+          stars = [];
+          drawTunnel();
+          return stars;
+        }
+        const closing = sample(.14), closed = sample(.26), falling = sample(1);
+        enterWormhole();
+        const entry = sample(1);
+        return { closing, closed, falling, entry };
+      })()`, hudGame());
+      assert.equal(fall.falling.length, 1);
+      assert(fall.closing[0] < fall.closed[0] && fall.closed[0] < fall.falling[0],
+        "the winning word falls as it closes while the player still flies");
+      assert.deepEqual(fall.entry, fall.falling, "entering the hole continues the same page");
     }
     const moon = marks(1);
     const gap = i => moon[i].x - moon[i - 1].x - moon[i - 1].width;

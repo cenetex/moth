@@ -4484,10 +4484,11 @@
         const gap = open && next ? Math.min(92, width * .44) : 0;
         const stack = groups[index + Number(gap > 0)];
         const first = stack?.column ?? column;
-        const edge = !count && !open ? -Math.min(width, column * pitch) / 2 : -Math.min(46, width * .22);
+        const edge = !next ? 0 : !count && !open ? -Math.min(width, column * pitch) / 2 : -Math.min(46, width * .22);
         return { index, open, count, edge, focus: edge + gap / 2, pending: edge + gap, first, gap,
           skip: stack?.line ?? 0 };
       }
+      const WORD_CLOSE = .24;
       function inlineLetters(layout, start, end, room) {
         const { s, stacks } = layout, widths = s.verseLayout.widths;
         const letters = [];
@@ -4496,7 +4497,7 @@
           const group = stacks.groups[stacks.starts[i]];
           const count = lang === "zh" ? 1 : group.height;
           const limit = i + count, at = s.rows[limit - 1].revealed;
-          const close = limit > s.index ? 0 : RM || at < 0 ? 1 : smooth((w.runT - at) / .24);
+          const close = limit > s.index ? 0 : RM || at < 0 ? 1 : smooth((w.runT - at) / WORD_CLOSE);
           const gap = lang === "zh" ? 0 : 5;
           let width = 0;
           for (let j = i; j < limit; j++) width += widths[j];
@@ -4519,7 +4520,11 @@
         const { groups } = stacks, open = !!w.p.phraseActive, flow = w.p.starFlow;
         const now = wordPose(layout, index, open);
         const carry = w.gate?.passage;
-        if (carry) carry.origins = new Map();
+        if (carry) {
+          carry.origins = new Map();
+          carry.ready = RM || w.gate.age >= WORD_CLOSE;
+        }
+        const drop = carry && !RM ? 18 * u * smooth(w.gate.age / WORD_CLOSE) : 0;
         let motion = w.p.wordMotion;
         if (!motion || motion.index !== index || motion.open !== open) {
           const previous = motion?.index ?? index;
@@ -4536,6 +4541,16 @@
         const firstLetter = lifted[0]?.line.start ?? Math.min(cut, target);
         const left = y - 10 * u >= journeyBack(u) ? W / (2 * u) - 4 : width / 2;
         const letters = inlineLetters(layout, firstLetter, Math.max(before.count, now.count), left + now.edge);
+        const spanTo = n => letters[n - firstLetter - 1]?.after ?? 0;
+        function center(p) {
+          const last = lifted.at(-1);
+          const active = Math.max(0, spanTo(p.count) - spanTo(cut));
+          const trailing = last && !carry ? (1 - last.rise) * (spanTo(Math.min(cut, p.count)) - spanTo(last.line.start)) : 0;
+          const text = carry ? spanTo(p.count) - spanTo(last?.line.start) : active + trailing;
+          const preview = p.first < stacks.column ? pitch : 0;
+          return Math.max(0, Math.min(text / 2, width / 2 + p.edge - preview));
+        }
+        const shift = mix(center(before), center(now));
         function position(p, i, group) {
           if (group.letter < p.count)
             return p.edge + letters[group.letter - firstLetter].mid - letters[p.count - firstLetter - 1].after;
@@ -4550,7 +4565,7 @@
         }
         g.save();
         g.beginPath();
-        g.rect(W / 2 - left * u, 0, (left + width / 2) * u, y * 2);
+        g.rect(W / 2 - left * u, 0, (left + width / 2) * u, y * 2 + drop);
         g.clip();
         for (let i = stacks.starts[firstLetter]; i < groups.length; i++) {
           const group = groups[i], { letter, digit, line, height, start, end, part } = group;
@@ -4560,7 +4575,7 @@
           const past = letter < cut && !digit ? lifted.find(l => letter >= l.line.start && letter < l.line.end) : null;
           if (letter < cut && !past && !leaving) continue;
           const from = position(before, i, group), to = position(now, i, group);
-          let x = leaving ? from + (to - from) * eOut(t) : mix(from, to);
+          let x = shift + (leaving ? from + (to - from) * eOut(t) : mix(from, to));
           if (past) {
             const align = smooth((past.rise - .22) / .78);
             const dest = past.line.x[letter - past.line.start];
@@ -4583,7 +4598,7 @@
             if (part !== row) part.lit = row.lit.slice(start, end);
             const gap = Math.min(21, ((active ? now : before).gap - 6) / questSpan(part));
             g.globalAlpha = smooth(focus / .45);
-            drawQuestStars(part, active ? W / 2 : mid, y, gap * u * (.12 + .88 * focus), -1, live,
+            drawQuestStars(part, active ? W / 2 + shift * u : mid, y, gap * u * (.12 + .88 * focus), -1, live,
               live && first >= start && first < end ? s.pairs : null,
               live ? calledMark(row) - start : -1, !active || cursor == null ? null : cursor - start,
               active && flow?.letter === letter ? flow : null, start);
@@ -4595,7 +4610,7 @@
               .28 * (line + 1) / height) / .5));
             const grow = RM ? 1 : smooth((w.runT - row.revealed) / .13);
             const rise = past?.rise ?? 0;
-            const baseline = past ? y + (past.y * u - y) * rise : y;
+            const baseline = y + (past ? (past.y * u - y) * rise : 0) + drop;
             const size = past ? inline.size + (13 * past.line.scale - inline.size) * rise : inline.size;
             const opacity = reveal * (past?.opacity ?? 1) * inline.word.opacity;
             if (opacity > .001) {
@@ -4723,17 +4738,21 @@
         }
         g.restore();
       }
-      function drawJourney(u) {
-        const back = journeyBack(u), layout = journeyLayout(u);
-        const middle = (layout.room / 2 + layout.half + 5) * u;
-        shadeQuest(W / 2, middle, W * .82, middle + 19 * u);
+      function drawJourney(u, falling = false) {
+        const back = journeyBack(u), layout = falling ? null : journeyLayout(u);
+        if (layout) {
+          const middle = (layout.room / 2 + layout.half + 5) * u;
+          shadeQuest(W / 2, middle, W * .82, middle + 19 * u);
+        }
         g.save();
         g.shadowColor = RATI.void;
         g.shadowBlur = 4 * u;
         text("‹", 24 * u, 31 * u, 24 * u, RATI.ink, 700);
         menu.hits.push([0, 0, back, back, leaveSky, "Leave"]);
-        drawWords(layout);
-        drawStageLabel(w.stage, W / 2, H - 16 * u, u);
+        if (layout) {
+          drawWords(layout);
+          drawStageLabel(w.stage, W / 2, H - 16 * u, u);
+        }
         if (w.p.phraseActive) drawWordStreak(W - back / 2, u);
         g.restore();
       }
@@ -6282,11 +6301,15 @@ void main(){
       }
 
       const CROSS = 0.46, FLIGHT_SECONDS = RM ? 0.32 : 0.64;
+      // Close the last word, then let the verse descend while the sky drains.
+      function passageAge(gate) {
+        return Math.max(0, gate.age - WORD_CLOSE) * .48;
+      }
       function enterWormhole() {
         const m = w.p;
         const passage = w.gate.passage;
         const seconds = passage.lines.join(" ").length / (passage.code === "zh" ? 5 : 15);
-        tunnel = { t: 0, passage, remaining: Math.min(15, 2 + seconds), read: 0, hue: skyFor((w.stage + 1) % STAGES.length).hue,
+        tunnel = { t: 0, passage, lead: passageAge(w.gate), remaining: Math.min(15, 2 + seconds), read: 0, hue: skyFor((w.stage + 1) % STAGES.length).hue,
           radius: far(m.x, m.y), angle: Math.atan2(m.y, m.x), head: Math.atan2(m.vy, m.vx) };
         m.node = m.boostTo = null;
         menu.hits = [];
@@ -6965,6 +6988,13 @@ void main(){
         for (const m of w.moths)
           if (m !== w.p && m.state !== "dead") drawPlayer(m);
         if (phraseRoom && w.p.state === "play" && !w.gate && !tunnel) drawPhrasePeers();
+        const falling = !tunnel && w.gate?.passage.ready;
+        if (falling) {
+          g.save();
+          g.setTransform(dpr, 0, 0, dpr, 0, 0);
+          drawPassage(w.gate.passage, 1, passageAge(w.gate), .42);
+          g.restore();
+        }
         if (tunnel) drawCrossing(tunnel.t);
         if (!tunnel && target) drawBoostAim(target);
         if (!tunnel && w.p.state !== "dead") drawPlayer(w.p, gather);
@@ -7006,9 +7036,9 @@ void main(){
             g.fillRect(0, 0, W, H);
           }
           const glow = 1 - smooth((p - CROSS) / .29);
-          if (glow && (tunnel.read || !tunnel.boost)) {
-            const age = Math.min(p, CROSS) * FLIGHT_SECONDS + tunnel.read;
-            drawPassage(tunnel.passage, glow, age);
+          if (glow) {
+            const age = tunnel.lead + Math.min(p, CROSS) * FLIGHT_SECONDS + tunnel.read;
+            drawPassage(tunnel.passage, glow, age, .42 + .58 * smooth(p / CROSS));
           }
           return;
         }
@@ -7059,7 +7089,7 @@ void main(){
         }
         if (WORLD && (!inPublicWorld || w.p.state !== "dead")) drawWorld(u);
         if (soloCampaign) {
-          drawJourney(u);
+          drawJourney(u, falling);
           drawAccuracy(u);
         }
         if (pad) drawPad(u);
@@ -7991,7 +8021,7 @@ void main(){
           }
         }
       }
-      function drawPassage(passage, opacity, age) {
+      function drawPassage(passage, opacity, age, artOpacity = 1) {
         if (opacity <= 0) return;
         const { index, work, lines, code, title, color } = passage;
         const art = typeof Image !== "undefined" && illustration(index, work);
@@ -8027,7 +8057,7 @@ void main(){
           const x = spread ? W * .25 : cx;
           const settle = smooth((turn - .42) / .58);
           const drift = (1 - settle) * 12 * u;
-          g.globalAlpha = opacity * settle;
+          g.globalAlpha = opacity * settle * artOpacity;
           g.shadowBlur = (1 - settle) * 8 * u;
           g.shadowColor = RATI.flare;
           const y = spread ? (H - h) / 2 + drift : top - shift - drift;
