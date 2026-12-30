@@ -1596,11 +1596,11 @@ const post = (port, body) =>
       bump();
       w.runT += .3;
       sample();
-      return JSON.stringify({frames, total: signals[0].beats.length});
+      return JSON.stringify({frames, total: signals[0].beats.length, cue: signals[0].rows[0].ends[0]});
     })()`, hudGame());
-    const {frames, total} = JSON.parse(activation);
-    assert.deepEqual(frames, [["",0,0,total],["",0,0,total],["22111",1,2,0],["22111",1,2,0]],
-      "show the full code until contact and keep the called group open after a bump");
+    const {frames, total, cue} = JSON.parse(activation);
+    assert.deepEqual(frames, [["",0,0,total + cue],["",0,0,total + cue],["22111",1,2,total],["22111",1,2,total]],
+      "keep every Chinese group in its slot before contact, during a call and after a bump");
     const opening = vm.runInContext(`(() => {
       press();
       land(mkNode(0, -600, 20), true, 0, 20, 0);
@@ -1658,10 +1658,10 @@ const post = (port, body) =>
       panel = () => marks++;
       questStar = () => stars++;
       drawJourney(1);
-      return [decoded, marks, stars, s.beats.length - prefix];
+      return [decoded, marks, stars, s.beats.length - prefix + s.rows[s.index].ends[0]];
     })()`, hudGame());
     assert.equal(preview[0], "不知哪个恶天使在");
-    assert.equal(preview[1], preview[3], "the preview includes every outstanding mark on a long page");
+    assert.equal(preview[1], preview[3], "preview every outstanding mark once plus the separate centered cue");
     assert.equal(preview[2], 0);
     const journey = hudGame(), flight = hudGame();
     const trail = src => vm.runInContext(src, journey);
@@ -1740,23 +1740,26 @@ const post = (port, body) =>
     assert.deepEqual(high[3], ["#f4f0ff", false], "the second A has its own record");
     for (const [stage, prefix, pairs] of [[0, "MO", 1], [9, "THEMOONCALLSMEH", 3]]) {
       const bank = Array.from(prefix, code).join("").length;
-      const { stars, links, marks, last } = vm.runInContext(`(() => {
+      const { stars, links, marks } = vm.runInContext(`(() => {
         W = 320; unlockStages(${stage});
         store(signalFor(${stage}).key, "1".repeat(${bank})); selectStage(${stage}); press();
         land(mkNode(0, -600, 20), true, 0, 20, 0);
         w.runT += 1;
         const stars = [], marks = [];
-        let links = 0, last;
+        let links = 0;
         questStar = (x, y, r, color, lit, stroke) => { if (!stroke) stars.push({ x, y, r }); };
         questLink = () => links++;
-        text = (s, x) => last = x;
-        panel = (x, y, width, height) => marks.push({ x, y: y + height / 2, right: x + width });
+        panel = (x, y, width, height) => marks.push({ x, y, width, height });
         drawJourney(1);
-        return { stars, links, marks, last };
+        return { stars, links, marks };
       })()`, hudGame());
       assert.equal(links, pairs);
       assert.equal(stars.length, pairs * 2);
-      assert.equal(marks.length, 0, "only the centered answer remains under the slots during play");
+      const pending = lines[stage].replaceAll(" ", "").slice(prefix.length);
+      assert.equal(marks.map(m => m.width === m.height ? "." : "-").join(""), Array.from(pending, code).join(""),
+        "each locked letter shows its own code, including the current target");
+      assert(marks.every(m => m.height === marks[0].height && m.y + m.height < stars[0].y &&
+        m.x >= 44 && m.x + m.width <= 276), "uniform inline marks fit above the centered answer");
       assert(stars.every(s => s.y === stars[0].y && s.y > 30 && s.x - s.r > 44 && s.x + s.r < 276),
         "the answer has its own centered row on a narrow phone");
       assert(Math.abs(stars[0].x + stars.at(-1).x - 320) < .01);
