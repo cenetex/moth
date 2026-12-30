@@ -1830,7 +1830,9 @@ const post = (port, body) =>
         scrT = w.runT = t;
         letters.length = 0;
         drawJourney(1);
-        return { cue, letters: [...letters] };
+        const { lines, room } = journeyLayout(1);
+        const poses = h => liftedLines(s, lines, h).lifted.map(({ opacity, y }) => [opacity, y]);
+        return { cue, letters: [...letters], normal: poses(room), compact: poses(21) };
       }
       const initial = sample(1);
       w.p.keyFlight = true;
@@ -1845,26 +1847,39 @@ const post = (port, body) =>
       };
       complete(29);
       const mid = sample(1.67), high = sample(2.1);
+      const held = sample(62);
       complete(51);
-      const second = sample(3), gone = sample(9);
-      return { initial, queued, mid, high, second, gone };
+      const swap = sample(62.38), second = sample(63), later = sample(125);
+      beginSignal(s);
+      const restored = sample(0);
+      return { initial, queued, mid, high, held, swap, second, later, restored };
     })()`, hudGame());
     {
-      const { initial, queued, mid, high, second, gone } = lift;
+      const { initial, queued, mid, high, held, swap, second, later, restored } = lift;
       assert.equal(initial.cue[0], "R");
       assert.equal(queued.cue[0], "E");
       assert(queued.letters.length && queued.letters.at(-1).i === 27);
       assert(queued.letters.every(l => l.y === initial.cue[2]), "tapping ahead cannot raise an unfinished line");
-      for (const frame of [queued, mid, high, second, gone]) {
+      for (const frame of [queued, mid, high, held, swap, second, later]) {
         assert.equal(frame.cue[1], 525);
         assert.equal(frame.cue[2], initial.cue[2]);
       }
       assert(mid.letters.at(-1).y < initial.cue[2] && high.letters[28].y < mid.letters.at(-1).y);
       assert.equal(high.letters.length, 29);
       assert(high.letters.every(l => l.rank === (l.i % 2 ? 4 : 1) && l.y === high.letters[0].y));
-      assert.equal(second.letters.length, 51);
-      assert(second.letters[28].y < second.letters[29].y && second.letters[29].y < second.cue[2]);
-      assert.equal(gone.letters.length, 0);
+      assert.deepEqual(held, high, "the last line waits for the player");
+      assert(swap.letters[28].y < held.letters[28].y && swap.letters[28].y < swap.letters[29].y);
+      for (const size of ["normal", "compact"]) {
+        const [[alpha, y]] = held[size], [[fading, up], [, incomingY]] = swap[size];
+        assert(fading > 0 && fading < alpha && up < y && up > 0);
+        assert.equal(incomingY, y);
+        assert.deepEqual(second[size], held[size]);
+        assert.deepEqual(restored[size], second[size], "only the latest line returns on resume");
+      }
+      assert.equal(second.letters.length, 22);
+      assert.equal(second.letters[0].i, 29);
+      assert.equal(second.letters[0].y, held.letters[0].y);
+      assert.deepEqual(later, second, "the replacement also stays visible");
     }
     const fixed = vm.runInContext(`(() => {
       W = 390; H = 760;
