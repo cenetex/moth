@@ -2823,6 +2823,7 @@
       const keyQueue = [];
       let keyPress = null;
       function clearKeys() {
+        if (w.p) w.p.starFlow = null;
         keyQueue.length = 0;
         releaseKey();
       }
@@ -2916,6 +2917,21 @@
         const sent = sentMark(at - held.at);
         if (w.p.keyFlight) keyQueue.push(sent);
         else playMark(sent);
+        if (w.p.keyFlight) followTaps(queuedPosition());
+      }
+      // Move the cue with input. Only landings can reveal letters or grant points.
+      function followTaps({ letter, slot }) {
+        const rows = signals[w.stage].rows;
+        if (letter === rows.length) {
+          letter--;
+          slot = rows[letter].needs.length;
+        }
+        const row = rows[letter], last = w.p.starFlow;
+        const digit = row.ends.findIndex(end => end > Math.min(slot, row.needs.length - 1));
+        const moved = !last || letter !== last.letter;
+        const group = moved || digit !== last.digit;
+        w.p.starFlow = { letter, slot, digit, tap: scrT, open: group ? scrT : last.open,
+          since: moved ? scrT : last.since, from: moved ? last?.letter ?? letter : last.from };
       }
       function playMark(sent) {
         if (sent !== nextMark()) {
@@ -3127,6 +3143,10 @@
               w.p.keyStar = n;
               if (n.power === "comet") foldPhrase();
               else {
+                if (!w.p.phraseActive) {
+                  const s = signals[w.stage], row = s.rows[s.index];
+                  if (row) followTaps({ letter: s.index, slot: row.lit.indexOf("") });
+                }
                 w.p.phraseActive = true;
                 if (!w.p.heardCall) callLetter();
               }
@@ -4235,7 +4255,8 @@
           // Keep the word that just lit up beside the next cue until its first mark lands.
           const hold = !onTrail && w.p.wordEnd && w.p.wordEnd === active.index &&
             active.beats[active.marks.length - 1]?.boundary;
-          const at = onTrail && cleared(stage) ? 0 : active.index - (hold ? 1 : 0);
+          const at = onTrail && cleared(stage) ? 0 : !onTrail && w.p.keyFlight && w.p.starFlow
+            ? w.p.starFlow.letter : active.index - (hold ? 1 : 0);
           let next = 0;
           while (start < ends.length - count) {
             for (let i = start ? ends[start - 1] : 0; i < ends[start]; i++) next += active.words[i].length;
@@ -4246,8 +4267,9 @@
         }
         return { ends, start, letter, count };
       }
-      function drawTelegraph(row, mid, y, width, u, size, live, pairs, compact = false, path = null, cursor = null) {
-        const current = row.lit.indexOf(""), call = live ? calledMark(row) : -1;
+      function drawTelegraph(row, mid, y, width, u, size, live, pairs, compact = false, path = null, cursor = null, flow = null) {
+        const current = cursor == null ? row.lit.indexOf("") : Math.min(cursor, row.needs.length - 1);
+        const call = live ? calledMark(row) : -1;
         const narrow = current < 0 ? width / 4 : width * .155;
         let x = mid - width / 2, start = 0;
         for (const [digit, end] of row.ends.entries()) {
@@ -4257,7 +4279,9 @@
             const part = { needs: row.needs.slice(start, end), lit: row.lit.slice(start, end),
               slots: row.slots.slice(start, end) };
             const gap = Math.min(17 * u, (span - 4 * u) / questSpan(part));
-            drawQuestStars(part, x + span / 2, y, gap, -1, live, pairs, call - start, cursor == null ? null : cursor - start);
+            const first = row.lit.indexOf("");
+            drawQuestStars(part, x + span / 2, y, gap, -1, live, first >= start && first < end ? pairs : null,
+              call - start, cursor == null ? null : cursor - start, flow, start);
           } else {
             const marks = row.marks.slice(start, end);
             const length = marks.reduce((a, n) => a + n + 1, -1);
@@ -4310,10 +4334,17 @@
         const cell = (lang === "zh" ? 14.4 : 7.5) * unit;
         const count = onTrail && cleared(stage) ? active.rows.length : active.index;
         const typing = !onTrail && w.p.keyFlight ? queuedPosition() : null;
+        const flow = !onTrail && w.p.phraseActive && w.p.starFlow;
         function decoded(i) {
           if (i < 0) return 1;
           if (i >= count) return 0;
           return onTrail ? 1 : smooth(seg(w.runT, active.rows[i].revealed, 0.38));
+        }
+        function passed(i) {
+          if (!flow || flow.letter < count) return decoded(i);
+          if (i < flow.from) return 1;
+          if (i >= flow.letter) return 0;
+          return RM ? 1 : smooth((scrT - flow.since) / .18);
         }
         let j = letter;
         function line(i, baseline) {
@@ -4321,8 +4352,8 @@
           const punctuate = question && to === words.length;
           let end = j;
           for (let i = from; i < to; i++) end += words[i].length;
-          let entered = decoded(j - 1);
-          const extra = room * expansion * (entered - decoded(end - 1));
+          let entered = passed(j - 1);
+          const extra = room * expansion * (entered - passed(end - 1));
           let x = cx - (spans[i] * unit + extra) / 2;
           for (let i = from; i < to; i++) {
             const current = j <= count && count < j + words[i].length;
@@ -4333,18 +4364,21 @@
               const cursor = typing && j >= count && j <= typing.letter
                 ? (j === typing.letter ? typing.slot : row.needs.length) : null;
               const done = decoded(j);
-              const focus = expansion * (entered - done);
+              const exit = passed(j);
+              const focus = expansion * (entered - exit);
+              const wave = flow?.letter === j ? flow : null;
               const advance = row.pitch * unit + room * focus;
               const mid = x + advance / 2;
-              const reveal = smooth((done - 0.61) / 0.39);
-              entered = done;
+              const reveal = flow && j < count && j < flow.letter
+                ? (1 - focus) * (.6 + .4 * done) : smooth((done - 0.61) / 0.39);
+              entered = exit;
               x += advance;
               g.save();
               if (focus > 0) {
                 const gap = Math.min(23 * u, (row.pitch * unit + room - 6 * u) / questSpan(row));
                 g.globalAlpha = smooth(focus / 0.3);
-                if (row.ends.length > 1) drawTelegraph(row, mid, baseline, advance, u, unit, live, active.pairs, false, null, cursor);
-                else drawQuestStars(row, mid, baseline, gap * focus, -1, live, active.pairs, live ? calledMark(row) : -1, cursor);
+                if (row.ends.length > 1) drawTelegraph(row, mid, baseline, advance, u, unit, live, active.pairs, false, null, cursor, wave);
+                else drawQuestStars(row, mid, baseline, gap * focus, -1, live, active.pairs, live ? calledMark(row) : -1, cursor, wave);
               }
               if (j > count && cursor == null && typeof Path2D !== "undefined" && Path2D.prototype.roundRect) {
                 g.translate(mid, baseline);
@@ -7368,7 +7402,7 @@ void main(){
         g.stroke();
         g.restore();
       }
-      function drawQuestStars(row, cx, y, gap, age = -1, live = false, pairs, call = -1, cursor = null) {
+      function drawQuestStars(row, cx, y, gap, age = -1, live = false, pairs, call = -1, cursor = null, flow = null, offset = 0) {
         const span = questSpan(row);
         const pending = live && pairs?.size ? [...pairs] : null;
         const current = live && pairs ? row.lit.indexOf("") : -1;
@@ -7385,14 +7419,21 @@ void main(){
             : !lit && cursor != null && i < cursor ? { color: RATI.mint, power: .3 } : null;
           const filled = lit ? need : (i === active ? Math.min(need, streak) : 0);
           const startX = x + gap * 0.5, step = gap * QUEST_STEP;
+          let scale = 1;
+          if (flow && !RM) {
+            const t = clamp01((scrT - flow.open - .028 * i) / .21);
+            const beat = clamp01((scrT - flow.tap) / .17);
+            scale = .48 + .52 * eOut(t) + .19 * Math.sin(Math.PI * t);
+            if (flow.slot === i + offset && flow.tap > flow.open) scale += .27 * Math.sin(Math.PI * beat);
+          }
           for (let j = 0; j < need - 1; j++) {
             const pulse = RM ? 0 : Math.sin(Math.PI * clamp01((age - (starIdx + j) * 0.045) / 0.32));
-            const r = gap * (0.35 + pulse * 0.09);
+            const r = gap * (0.35 + pulse * 0.09) * scale;
             questLink(startX + j * step, startX + (j + 1) * step, y, r, light?.color || color, !!light || lit || j + 1 < filled);
           }
           for (let j = 0; j < need; j++) {
             const pulse = RM ? 0 : Math.sin(Math.PI * clamp01((age - starIdx++ * 0.045) / 0.32));
-            const r = gap * (0.35 + pulse * 0.09);
+            const r = gap * (0.35 + pulse * 0.09) * scale;
             const mid = startX + j * step;
             if (i !== call && i === active && pending?.length > 1 && j === 0) {
               for (let k = 0; k < pending.length; k++) {

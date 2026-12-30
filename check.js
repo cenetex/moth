@@ -1601,6 +1601,32 @@ const post = (port, body) =>
     const {frames, total} = JSON.parse(activation);
     assert.deepEqual(frames, [["",0,0,total],["",0,0,total],["22111",1,2,total-5],["",1,0,total]],
       "show the full code until contact and again after a bump");
+    const opening = vm.runInContext(`(() => {
+      press();
+      land(mkNode(0, -600, 20), true, 0, 20, 0);
+      const radii = [];
+      questStar = (x, y, r) => radii.push(r);
+      questLink = () => {};
+      const sample = t => {
+        scrT = t;
+        radii.length = 0;
+        drawJourney(1);
+        return radii.slice(0, 4);
+      };
+      const sizes = [sample(0), sample(.095), sample(.4)];
+      const send = () => { keyDown(1, 0); keyUp(1, 280); };
+      send();
+      sizes.push(sample(.49));
+      send();
+      let active;
+      drawQuestStars = row => { active = row.letter; };
+      sample(.72);
+      return { sizes, active, points: signals[0].points };
+    })()`, hudGame());
+    const [small, pop, rest, tap] = opening.sizes;
+    assert(small[0] < rest[0] && pop[0] > rest[0] && pop[0] > pop[2], "linked stars pop from left to right");
+    assert(tap[2] > rest[2] && tap[0] === rest[0], "a tap pulses the following dash");
+    assert(opening.active === "O" && !opening.points, "open O while the two dashes for M are still in flight");
     const preview = vm.runInContext(`(() => {
       W = 390; H = 760;
       setLang("zh"); unlockStages(13);
