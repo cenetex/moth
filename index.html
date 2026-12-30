@@ -4517,7 +4517,8 @@
           if (i < index && digit && !leaving) continue;
           const past = letter < cut && !digit ? lifted.find(l => letter >= l.line.start && letter < l.line.end) : null;
           if (letter < cut && !past && !leaving) continue;
-          let x = mix(position(before, i, group), position(now, i, group));
+          const from = position(before, i, group), to = position(now, i, group);
+          let x = leaving ? from + (to - from) * eOut(t) : mix(from, to);
           if (past) {
             const align = smooth((past.rise - .22) / .78);
             const dest = past.line.x[letter - past.line.start];
@@ -4533,14 +4534,14 @@
           const mid = W / 2 + x * u;
           const top = y + u * mix(stackY(before, i, group), stackY(now, i, group));
           const edge = width / 2 - Math.abs(x);
-          const focus = active ? before.open && i === before.index ? 1 : t : leaving ? 1 - t : 0;
+          const focus = active ? before.open && i === before.index ? 1 : t : leaving ? (1 - t) ** 2 : 0;
           g.save();
           if (active || leaving) {
             const live = active && letter === s.index, first = row.lit.indexOf("");
             if (part !== row) part.lit = row.lit.slice(start, end);
             const gap = Math.min(21, ((active ? now : before).gap - 6) / questSpan(part));
             g.globalAlpha = smooth(focus / .45);
-            drawQuestStars(part, mid, top, gap * u * (.12 + .88 * focus), -1, live,
+            drawQuestStars(part, active ? W / 2 : mid, y, gap * u * (.12 + .88 * focus), -1, live,
               live && first >= start && first < end ? s.pairs : null,
               live ? calledMark(row) - start : -1, !active || cursor == null ? null : cursor - start,
               active && flow?.letter === letter ? flow : null, start);
