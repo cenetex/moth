@@ -617,7 +617,8 @@
           const marks = needs.map(n => n === 2 ? 2.4 : 1);
           const units = marks.reduce((n, length) => n + length + 1, -1);
           position += needs.length;
-          return { letter, offset, needs, ends, marks, units, slots: needs.map(() => "any"), lit: needs.map(() => "") };
+          const pitch = ends.length > 1 ? 14.4 : Math.max(7.5, units + 2.7);
+          return { letter, offset, needs, ends, marks, units, pitch, slots: needs.map(() => "any"), lit: needs.map(() => "") };
         });
         const key = worldsKey + "groups." + id + "." + word;
         if (stage.work) carryPage(stage, key, letters);
@@ -4187,7 +4188,7 @@
         const signal = signalFor(stage);
         const { wrap, cells, words, question } = signal;
         const reserve = onTrail ? 0 : lang === "zh" ? 154 : 80;
-        const limit = Math.max(lang === "zh" ? 5 : 12, (width / u - reserve) / (lang === "zh" ? 23 : 14));
+        const limit = Math.max(lang === "zh" ? 5 : 10, (width / u - reserve) / (lang === "zh" ? 23 : onTrail ? 14 : 18));
         if (signal.layout?.width === width && signal.layout.u === u && signal.layout.onTrail === onTrail) return signal.layout.ends;
         let ends = [words.length];
         if (!STAGES[stage].work) {
@@ -4209,7 +4210,19 @@
           ends = [];
           for (let i = 0; i < words.length; i = next[i]) ends.push(next[i]);
         }
-        signal.layout = { width, u, ends, onTrail };
+        let widest = 0, first = 0, letter = 0;
+        const spans = ends.map(end => {
+          let span = (end - first - 1) * 6 + (question && end === words.length ? 6 : 0);
+          let cells = (end - first - 1) * .72;
+          while (first < end) {
+            const count = words[first++].length;
+            cells += count;
+            for (let i = 0; i < count; i++) span += signal.rows[letter++].pitch;
+          }
+          widest = Math.max(widest, cells);
+          return span;
+        });
+        signal.layout = { width, u, ends, onTrail, widest, spans, longest: Math.max(...spans) };
         return ends;
       }
       const phraseStep = 30;
@@ -4233,7 +4246,7 @@
         }
         return { ends, start, letter, count };
       }
-      function drawTelegraph(row, mid, y, width, u, live, pairs, compact = false, path = null, cursor = null) {
+      function drawTelegraph(row, mid, y, width, u, size, live, pairs, compact = false, path = null, cursor = null) {
         const current = row.lit.indexOf(""), call = live ? calledMark(row) : -1;
         const narrow = current < 0 ? width / 4 : width * .155;
         let x = mid - width / 2, start = 0;
@@ -4248,7 +4261,7 @@
           } else {
             const marks = row.marks.slice(start, end);
             const length = marks.reduce((a, n) => a + n + 1, -1);
-            const unit = Math.min((compact ? 2 : 2.5) * u, span * .81 / length);
+            const unit = compact ? size : Math.min(size, span / 14.4);
             const top = y - unit / 2 + (compact ? (digit - 1.5) * 4.1 * u : 0);
             const color = compact && live ? RATI.mint : "#bfcee5";
             let dx = x + (span - unit * length) / 2;
@@ -4268,29 +4281,33 @@
       }
       // One outline per visible Morse character, independent of colour and position.
       const codeShapes = new Map();
-      function codeShape(row, cell, u) {
+      function codeShape(row, unit, u) {
         const cached = codeShapes.get(row);
-        if (cached && cached.cell === cell && cached.u === u) return cached.path;
+        if (cached && cached.unit === unit && cached.u === u) return cached.path;
         const path = new Path2D();
-        if (row.ends.length > 1) drawTelegraph(row, 0, 0, cell, u, false, null, true, path);
+        if (row.ends.length > 1) drawTelegraph(row, 0, 0, 0, u, unit, false, null, true, path);
         else {
-          const unit = Math.min(3.4 * u, cell / (row.units + 3.5));
           let x = -unit * row.units / 2;
           for (const mark of row.marks) {
-            const length = mark * unit, height = Math.min(length, Math.max(2.4 * u, unit));
-            path.roundRect(x, -height / 2, length, height, height / 2);
+            const length = mark * unit;
+            path.roundRect(x, -unit / 2, length, unit, unit / 2);
             x += length + unit;
           }
         }
         if (codeShapes.size >= 256) codeShapes.clear();
-        codeShapes.set(row, { path, cell, u });
+        codeShapes.set(row, { path, unit, u });
         return path;
       }
       function drawPhrase(stage, cx, y, width, u, onTrail = false, layout = null) {
         const active = signalFor(stage);
         const { ends, start, letter, count: visible, expansion = onTrail ? 0 : 1, step = phraseStep * u } =
           layout || visibleLines(stage, width, u, onTrail);
-        const { words, question } = active;
+        const { words, question, layout: { widest, spans, longest } } = active;
+        const room = lang === "zh" ? Math.min(154 * u, width * .55) : STAGES[stage].work ? Math.min(80 * u, width * .25)
+          : Math.min(80 * u, Math.max(0, width - widest * 16 * u));
+        // Size the ink once for the phrase, including space for the expanded answer.
+        const unit = Math.min((lang === "zh" ? 1.85 : 2.95) * u, (width - room * expansion) / longest);
+        const cell = (lang === "zh" ? 14.4 : 7.5) * unit;
         const count = onTrail && cleared(stage) ? active.rows.length : active.index;
         const typing = !onTrail && w.p.keyFlight ? queuedPosition() : null;
         function decoded(i) {
@@ -4299,17 +4316,14 @@
           return onTrail ? 1 : smooth(seg(w.runT, active.rows[i].revealed, 0.38));
         }
         let j = letter;
-        function line(from, to, baseline) {
+        function line(i, baseline) {
+          const from = i ? ends[i - 1] : 0, to = ends[i];
           const punctuate = question && to === words.length;
           let end = j;
           for (let i = from; i < to; i++) end += words[i].length;
-          const cells = end - j + (to - from - 1) * 0.72 + (punctuate ? 0.66 : 0);
-          const room = !expansion ? 0 : lang === "zh" ? Math.min(154 * u, width * .55) : STAGES[stage].work ? Math.min(80 * u, width * .25)
-            : Math.min(80 * u, Math.max(0, width - cells * 16 * u));
-          const cell = Math.min(26 * u, (width - room * expansion) / cells);
           let entered = decoded(j - 1);
           const extra = room * expansion * (entered - decoded(end - 1));
-          let x = cx - (cells * cell + extra) / 2;
+          let x = cx - (spans[i] * unit + extra) / 2;
           for (let i = from; i < to; i++) {
             const current = j <= count && count < j + words[i].length;
             const litWord = !onTrail && !RM && w.runT - w.p.wordAt < .78 && j + words[i].length === w.p.wordEnd;
@@ -4320,42 +4334,40 @@
                 ? (j === typing.letter ? typing.slot : row.needs.length) : null;
               const done = decoded(j);
               const focus = expansion * (entered - done);
-              const advance = cell + room * focus;
+              const advance = row.pitch * unit + room * focus;
               const mid = x + advance / 2;
               const reveal = smooth((done - 0.61) / 0.39);
               entered = done;
               x += advance;
               g.save();
               if (focus > 0) {
-                const gap = Math.min(23 * u, (cell + room - 6 * u) / questSpan(row));
+                const gap = Math.min(23 * u, (row.pitch * unit + room - 6 * u) / questSpan(row));
                 g.globalAlpha = smooth(focus / 0.3);
-                if (row.ends.length > 1) drawTelegraph(row, mid, baseline, advance, u, live, active.pairs, false, null, cursor);
+                if (row.ends.length > 1) drawTelegraph(row, mid, baseline, advance, u, unit, live, active.pairs, false, null, cursor);
                 else drawQuestStars(row, mid, baseline, gap * focus, -1, live, active.pairs, live ? calledMark(row) : -1, cursor);
               }
               if (j > count && cursor == null && typeof Path2D !== "undefined" && Path2D.prototype.roundRect) {
                 g.translate(mid, baseline);
                 g.globalAlpha = 1;
                 g.fillStyle = current && row.ends.length === 1 ? RATI.ink : "#bfcee5";
-                g.fill(codeShape(row, cell, u));
+                g.fill(codeShape(row, unit, u));
               } else if (j >= count && focus < 0.28 && row.ends.length > 1) {
                 g.globalAlpha = 1 - smooth(focus / .28);
-                drawTelegraph(row, mid, baseline, cell, u, live, active.pairs, true, null, cursor);
+                drawTelegraph(row, mid, baseline, cell, u, unit, live, active.pairs, true, null, cursor);
               } else if (j >= count && focus < 0.28) {
                 const call = live && !onTrail ? calledMark(row) : -1;
-                const unit = Math.min(3.4 * u, cell / (row.units + 3.5));
                 let dx = mid - unit * row.units / 2;
                 g.globalAlpha = 1 - smooth(focus / 0.28);
                 for (let k = 0; k < row.marks.length; k++) {
                   const length = row.marks[k] * unit;
-                  const height = Math.min(length, Math.max(2.4 * u, unit));
                   const color = k === call ? RATI.flareLight : live ? (questColors[row.lit[k]] || RATI.mint) : (current ? RATI.ink : "#bfcee5");
                   if (keyLight && (cursor == null ? live && k === row.lit.indexOf("") : k === cursor)) {
                     g.save();
                     g.shadowColor = keyLight.color;
                     g.shadowBlur = 10 * u * keyLight.power;
-                    panel(dx, baseline - height / 2, length, height, height / 2, keyLight.color);
+                    panel(dx, baseline - unit / 2, length, unit, unit / 2, keyLight.color);
                     g.restore();
-                  } else panel(dx, baseline - height / 2, length, height, height / 2, cursor != null && k < cursor && !row.lit[k] ? RATI.mint : color);
+                  } else panel(dx, baseline - unit / 2, length, unit, unit / 2, cursor != null && k < cursor && !row.lit[k] ? RATI.mint : color);
                   dx += length + unit;
                 }
               }
@@ -4376,11 +4388,11 @@
               if (onTrail || expansion > .5) questStar(mid, baseline + 13 * u, Math.min((high ? 4.5 : 3.5) * u, cell * .32),
                 high ? KINDS[high - 1][1] : "#585574", high > 0 && best === high, 1);
             }
-            x += cell * 0.72;
+            x += 6 * unit;
           }
         }
         for (let i = start; i < start + visible; i++)
-          line(i ? ends[i - 1] : 0, ends[i], y + (i - start - (visible - 1) / 2) * step);
+          line(i, y + (i - start - (visible - 1) / 2) * step);
       }
       function sentMark(ms) {
         return ms >= DASH_MS ? 2 : 1;
@@ -5547,6 +5559,146 @@ void main(){
           ? hueCur : sky.hue;
       }
 
+      function paintNight(c, sky, width, noise) {
+        const { kind, tilt, phase, drift } = sky;
+        const snow = kind === "winter", peaks = kind === "peaks", moon = kind === "moon";
+        const size = Math.min(width, H, 800), side = sky.seed & 1 ? 1 : -1;
+        const x0 = width * (.5 + side * (.18 + .12 * tilt)), y0 = H * (.21 + .18 * phase);
+        const lake = H * (.84 + .06 * drift);
+        const hue = (snow ? 194 : moon ? 213 : peaks ? 257 : 235) + (tilt - .5) * 32;
+        const tint = (h, l, a = 1) => "hsla(" + h + ",52%," + l + "%," + a + ")";
+        function wash(x, y, rx, ry, color) {
+          c.save();
+          c.translate(x, y);
+          c.scale(rx, ry);
+          const light = c.createRadialGradient(0, 0, 0, 0, 0, 1);
+          light.addColorStop(0, color);
+          light.addColorStop(1, "transparent");
+          c.fillStyle = light;
+          c.fillRect(-1, -1, 2, 2);
+          c.restore();
+        }
+        const skyLight = c.createLinearGradient(0, 0, 0, lake);
+        skyLight.addColorStop(0, "#050619ce");
+        skyLight.addColorStop(.4, tint(hue, 13, .54));
+        skyLight.addColorStop(.72, tint(hue - 8, 25, .84));
+        skyLight.addColorStop(.92, tint(hue + 12, 49));
+        skyLight.addColorStop(1, tint(hue + 25, 64));
+        c.fillStyle = skyLight;
+        c.fillRect(0, 0, width, H);
+        const haze = snow ? 165 : moon ? 192 : peaks ? 347 : 25;
+        wash(x0, lake, width * .8, size * .43, tint(haze, 76, .85));
+
+        // A loose band of dust, with a dark lane running through it.
+        const arc = t => y0 + H * (.19 + .48 * side * (t - .5) - .14 * Math.sin(4 * t + phase));
+        c.globalCompositeOperation = "lighter";
+        for (let i = 0; i < 64; i++) {
+          const t = noise(), r = (.03 + .14 * noise()) * size;
+          const y = arc(t) + (noise() - .5) * size * .22;
+          wash(width * t, y, r, r * .72, tint(hue + noise() * 65 - 38, 68, .025 + .055 * noise()));
+        }
+        for (let i = 0; i < 1200; i++) {
+          const t = noise(), offset = (noise() + noise() + noise() - 1.5) * size * .21;
+          const x = t * width, y = arc(t) + offset;
+          if (Math.abs(offset + size * .017 * Math.sin(21 * t)) < size * .015) continue;
+          const r = .35 + .95 * noise() ** 5;
+          c.fillStyle = tint(i % 7 ? hue - 10 : 39, 85, .1 + .46 * noise());
+          c.fillRect(x, y, r, r);
+          if (r > 1.23) wash(x, y, 5, 5, tint(hue - 15, 76, .38));
+        }
+        c.globalCompositeOperation = "source-over";
+        if (moon || snow) {
+          const r = size * (.043 + drift * .022);
+          wash(x0, y0, 5 * r, 5 * r, tint(201, 77, .42));
+          wash(x0, y0, 2 * r, 2 * r, tint(195, 89, .38));
+          c.save();
+          c.translate(x0, y0);
+          c.rotate(-side * (.38 + phase * .68));
+          c.beginPath();
+          c.arc(0, 0, r, 0, TAU);
+          c.clip();
+          c.fillStyle = tint(hue, 21, .64);
+          c.fillRect(-r, -r, r * 2, r * 2);
+          const cut = r * (snow ? 1.7 : .42 + tilt * .56);
+          c.beginPath();
+          c.arc(0, 0, r, 0, TAU);
+          c.arc(cut, -.12 * r, r * 1.02, 0, TAU);
+          c.clip("evenodd");
+          c.fillStyle = "#d5eeff";
+          c.fillRect(-r, -r, r * 2, r * 2);
+          for (let i = 0; i < 48; i++) {
+            c.beginPath();
+            c.arc((noise() * 2 - 1) * r, (noise() * 2 - 1) * r, r * noise() * .24, 0, TAU);
+            c.fillStyle = "#7184a126";
+            c.fill();
+          }
+          c.restore();
+        }
+
+        // Broken ridgelines recede into the glow at the waterline.
+        for (let layer = 0; layer < 4; layer++) {
+          const n = Math.ceil(width / 3), shift = noise() * TAU;
+          const ridge = c.createLinearGradient(0, lake - size * .3, 0, lake);
+          ridge.addColorStop(0, tint(hue + layer * 4, 25 - layer * 5));
+          ridge.addColorStop(1, tint(hue, 41 - layer * 9));
+          c.beginPath();
+          c.moveTo(0, lake);
+          let rough = 0;
+          for (let i = 0; i <= n; i++) {
+            const t = i / n, x = t * width, a = x / size;
+            const edge = Math.abs(t - .48) * 2;
+            rough = rough * .83 + (noise() - .5) * .015;
+            const crags = .052 * Math.sin(a * 12 + shift) + .02 * Math.sin(a * 31 - shift) +
+              .009 * Math.sin(a * 81 + shift) + rough;
+            const height = (.19 - .066 * layer + edge * edge * .18 + crags) * (peaks ? 1.55 : 1);
+            c.lineTo(x, lake - Math.max(0, height) * size);
+          }
+          c.lineTo(width, lake);
+          c.fillStyle = ridge;
+          c.fill();
+          if (layer < 3) wash(x0, lake, width * .67, size * .19, tint(haze, 82, .38));
+        }
+        const water = c.createLinearGradient(0, lake, 0, H);
+        water.addColorStop(0, tint(hue, 25));
+        water.addColorStop(1, "#06081c");
+        c.fillStyle = water;
+        c.fillRect(0, lake, width, H - lake);
+        for (let i = 0; i < 260; i++) {
+          const d = noise(), x = x0 + (noise() - .5) * (.11 + d * .31) * size;
+          c.fillStyle = tint(haze, 84, .36 * (1 - d) * noise());
+          c.fillRect(x, lake + d * (H - lake), (2 + 19 * noise()) * (1 + d), .45 + noise());
+        }
+        for (const sign of [-1, 1]) {
+          c.save();
+          c.translate(sign > 0 ? 0 : width, H);
+          c.scale(sign * size, -size);
+          c.fillStyle = "#05081c";
+          c.beginPath();
+          c.moveTo(0, 0);
+          c.lineTo(0, .2);
+          c.quadraticCurveTo(.14, .085, .49, 0);
+          c.fill();
+          for (let i = 0; i < 50; i++) {
+            const x = noise() * .39, base = .165 * (1 - x / .42) ** 2;
+            const h = (.035 + .27 * noise() ** 3) * (1 - x / .42);
+            c.beginPath();
+            c.moveTo(x, base + h);
+            for (let j = 1; j <= 10; j++) {
+              const y = base + h * (1 - j / 10), b = h * (.03 + .01 * j);
+              c.lineTo(x + b * (.65 + .5 * noise()), y);
+              c.lineTo(x + b * .37, y + .045 * h);
+            }
+            for (let j = 10; j >= 1; j--) {
+              const y = base + h * (1 - j / 10), b = h * (.03 + .01 * j);
+              c.lineTo(x - b * (.65 + .5 * noise()), y);
+              c.lineTo(x - b * .37, y + .045 * h);
+            }
+            c.fill();
+          }
+          c.restore();
+        }
+      }
+
       // Paint the distant paper silhouettes once, outside the simulation's random stream.
       let scenery;
       function paintHorizon(sky) {
@@ -5559,6 +5711,11 @@ void main(){
         canvas.height = Math.ceil(H * scale);
         const c = canvas.getContext("2d");
         c.scale(scale, scale);
+        const result = { canvas, sky, width: W, height: H, dpr };
+        if (["wings", "moon", "peaks", "winter"].includes(kind)) {
+          paintNight(c, sky, width, noise);
+          return result;
+        }
         const unit = Math.min(W, H, 650);
         const ink = (h, l, a = 1) => "hsla(" + h + ",68%," + l + "%," + a + ")";
         const warm = ink(accent, 76, .74), dark = ink(hue, 8);
@@ -5591,12 +5748,12 @@ void main(){
         const side = sky.seed & 1 ? 1 : -1;
         const mx = width * (.5 + side * (.25 + tilt * .1));
         const my = H * (.19 + phase * .19);
-        const r = unit * (kind === "moon" ? .117 : .065 + .046 * sky.drift);
+        const r = unit * (.065 + .046 * sky.drift);
         glow(mx, my, 5 * r, accent, .29);
         c.save();
         c.translate(mx, my);
         c.rotate((tilt - .5) * 1.6);
-        if (["moon", "city", "winter", "dunes"].includes(kind)) for (let i = 0; i < 3; i++) {
+        if (["city", "dunes"].includes(kind)) for (let i = 0; i < 3; i++) {
           c.beginPath();
           c.arc(0, 0, r * (1.23 + i * .18), i * .43, TAU - .28 - i * .45);
           c.strokeStyle = ink(accent, 80, .32 - i * .08);
@@ -5604,16 +5761,7 @@ void main(){
           c.stroke();
         }
         c.scale(r, r);
-        if (kind === "wings") {
-          for (const sign of [-1, 1]) {
-            c.save();
-            c.scale(sign, 1);
-            const points = [[0, 0], [.48,-.51], [1.34,-.86], [1.14,-.18], [.59,.13], [.76,.55], [.42,.94], [0,.32]];
-            path("M0 .32L0 -.26Q.16 -.7 .42 -.78M" + points.join("L") + "ZM0 0L.59 .13L.42 .94", warm, .016);
-            for (const [x,y] of points) oval(x, y, .046, .046, warm);
-            c.restore();
-          }
-        } else if (kind === "lantern") {
+        if (kind === "lantern") {
           for (let i = 0; i < 4; i++) {
             const x = (i - 2) * .9, y = noise() * 2 - 1.4;
             glow(x, y, 1.2, accent, .45);
@@ -5626,7 +5774,7 @@ void main(){
             path("M0 0Q-.84 -.62 0 -1.34Q.84 -.62 0 0", ink(accent, 81, .46), .017);
             c.rotate(TAU / petals);
           }
-        } else if (kind === "cinders" || kind === "peaks") {
+        } else if (kind === "cinders") {
           for (let i = 0; i < 7; i++) {
             const x = noise() * 3 - 1.5, y = noise() * 3 - 1.5;
             path("M" + x + " " + y + "l" + (side * 3) + " -3", ink(accent, 80, .34), .014);
@@ -5640,7 +5788,7 @@ void main(){
           }
           oval(0, 0, 1, 1, ink(accent, 74, .66));
         } else {
-          const cut = kind === "moon" ? -.84 + .25 * tilt : 1.25 - phase * 2.2;
+          const cut = 1.25 - phase * 2.2;
           path("M0 -1A1 1 0 0 0 0 1C" + cut + " .5 " + cut + " -.5 0 -1", ink(accent, 83, .55));
           oval(0, 0, 1, 1, ink(hue, 54, .14));
         }
@@ -5734,14 +5882,13 @@ void main(){
               for (let j = 0; j < 6; j++) {
                 const y = .25 + j * .1, b = .155 - .018 * j;
                 path("M-" + b + " " + y + "l" + b + " .26 " + b + " -.26Z", dark);
-                if (kind === "winter") path("M-" + b + " " + y + "l" + b + " .26", warm, .008);
               }
             }
             c.restore();
           }
           c.restore();
         }
-        return { canvas, sky, width: W, height: H, dpr };
+        return result;
       }
       function horizonFor(sky) {
         if (!sky || reading || tunnel?.t === CROSS || typeof Path2D === "undefined") return;
@@ -5757,8 +5904,8 @@ void main(){
         g.save();
         g.globalAlpha = alpha;
         if (!glOn) g.drawImage(canvas, x, 0, W + 32, H);
-        const wings = sky.kind === "wings", flakes = sky.kind === "winter";
-        const count = wings ? 6 : 21;
+        const flakes = sky.kind === "winter";
+        const count = sky.kind === "wings" || sky.kind === "moon" || sky.kind === "peaks" ? 0 : 21;
         for (let i = 0; i < count; i++) {
           const phase = i * 2.4 + sky.tilt * TAU;
           const speed = (i % 4 + 2) * (.004 + sky.drift * .006);
@@ -5770,14 +5917,7 @@ void main(){
           g.save();
           g.translate(x, y);
           g.rotate(.55 * Math.sin(t * .8 + phase));
-          if (wings) {
-            const spread = 2 + 4 * (.5 + .5 * Math.sin(t * 4 + phase));
-            for (const sign of [-1, 1]) {
-              g.beginPath();
-              g.ellipse(sign * spread / 2, 0, spread * .67, 1.8, -sign * .64, 0, TAU);
-              g.fill();
-            }
-          } else g.fillRect(-.8, -1, 1.6, flakes ? 1.6 : 3);
+          g.fillRect(-.8, -1, 1.6, flakes ? 1.6 : 3);
           g.restore();
         }
         g.restore();
