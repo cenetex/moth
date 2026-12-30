@@ -7169,14 +7169,11 @@ void main(){
       function drawQuest(u, title = false) {
         const age = !title && quest.last ? scrT - quest.last.time : -1;
         const row = age >= 0 && age < .7 ? quest.last : quest;
-        const number = String(quest.done + (row === quest ? 1 : 0));
-        const label = (number.length * 10 + 10) * u, span = questSpan(row);
+        const span = questSpan(row), y = title ? H * .838 : 30 * u;
         const size = title ? Math.min(34 * u, H * .068) : 23 * u;
-        const gap = Math.min(size, (W - 40 * u - label) / span);
-        const half = (gap * span + label) / 2, y = title ? H * .838 : 30 * u;
-        shadeQuest(W / 2, y, half + size, size * 1.4);
-        text(number, W / 2 - half, y + 5 * u, 15 * u, RATI.flare, 800, "left");
-        drawQuestStars(row, (W + label) / 2, y, gap, age, !title && row === quest);
+        const gap = Math.min(size, (W - 40 * u) / span);
+        shadeQuest(W / 2, y, gap * span / 2 + size, size * 1.4);
+        drawQuestStars(row, W / 2, y, gap, age, !title && row === quest);
       }
       function drawHud(cx, u) {
         if (soloFlight()) drawQuest(u);

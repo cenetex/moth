@@ -161,8 +161,8 @@ function questStars(reduced) {
     const paint = t => { clearRow(); scrT = t; drawQuest(1); };
     paint(0);
   `);
-  assert(run('labels.join() === "1" && shapes.length === 1 && shapes[0].points === 8 && shapes[0].color === questColors.plain && !shapes[0].lit && Math.abs(shapes[0].x - W / 2 - 10) < 1'),
-    "the first goal shows a 1 and one hollow blue star");
+  assert(run('!labels.length && shapes.length === 1 && shapes[0].points === 8 && shapes[0].color === questColors.plain && !shapes[0].lit && Math.abs(shapes[0].x - W / 2) < 1'),
+    "the first goal shows one centered hollow blue star");
   run(`
     quest.done = 9;
     quest.last = { slots: ["plain"], needs: [1], lit: ["plain"], time: 1 };
@@ -173,14 +173,15 @@ function questStars(reduced) {
     quest.streakKind = "plain";
     paint(1.1);
   `);
-  assert(run('labels.join() === "9" && shapes.length === 1 && shapes[0].points === 8 && shapes[0].lit && shapes[0].color === questColors.plain'),
+  assert(run('!labels.length && shapes.length === 1 && shapes[0].points === 8 && shapes[0].lit && shapes[0].color === questColors.plain'),
     "completed stars stay filled without a banner");
   run("paint(2.5)");
   assert(run(`
     (() => {
       const lines = shapes.filter(s => s.points === 2);
       const stars = shapes.filter(s => s.points === 8);
-      return labels.join() === "10" && stars.length === 5 && lines.length === 3 &&
+      return !labels.length && stars.length === 5 && lines.length === 3 &&
+        Math.abs(stars[0].x + stars.at(-1).x - W) < 1 &&
         lines.filter(l => l.lit && l.color === questColors.plain).length === 1 &&
         lines.filter(l => !l.lit && l.color === questColors.plain).length === 2 &&
         stars[0].color === questColors.fade && stars[0].lit &&
@@ -193,7 +194,8 @@ function questStars(reduced) {
     (() => {
       const lines = shapes.filter(s => s.points === 2);
       const stars = shapes.filter(s => s.points === 8);
-      return labels.includes("TAP TO LEAP") && labels.includes("10") && stars.length === 5 && lines.length === 3 &&
+      return labels.includes("TAP TO LEAP") && !labels.includes("10") && stars.length === 5 && lines.length === 3 &&
+        Math.abs(stars[0].x + stars.at(-1).x - W) < 1 &&
         lines.every(l => !l.lit) && stars[0].lit && stars.slice(1).every(s => !s.lit);
     })()
   `), "the title keeps the linked stars without in-flight streak fill");
