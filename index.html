@@ -1093,9 +1093,9 @@
             leaveSky();
           } else {
             selectedStage = campaignStage = next;
-            const { wordStreak, heardCall } = w.p;
+            const { wordStreak } = w.p;
             reset();
-            Object.assign(w.p, { wordStreak, heardCall, node: null, x: 0, y: 0, state: "play", active: true });
+            Object.assign(w.p, { wordStreak, node: null, x: 0, y: 0, state: "play", active: true });
             camY = -w.hz - 72;
           }
         }
@@ -2865,8 +2865,14 @@
         }
         launch(target, false, true);
       }
+      function foldPhrase() {
+        if (!w.p.phraseActive) return;
+        w.p.phraseActive = false;
+        w.p.foldAt = w.runT;
+      }
       function breakRhythm() {
         clearKeys();
+        foldPhrase();
         if (w.p.keyStreak) {
           w.p.needsPerch = true;
           w.p.heardCall = false;
@@ -3046,8 +3052,11 @@
           if (soloCampaign && !w.gate) {
             if (perfect && !through && (!c || c.done)) {
               w.p.keyStar = n;
-              w.p.phraseActive = true;
-              if (!w.p.heardCall) callLetter();
+              if (n.power === "comet") foldPhrase();
+              else {
+                w.p.phraseActive = true;
+                if (!w.p.heardCall) callLetter();
+              }
             }
             if (!w.p.keyStar || !w.p.needsPerch || c) recordSignal(n, cr);
             if (w.p.keyStar) w.p.needsPerch = false;
@@ -3309,6 +3318,7 @@
       // A black hole throws the moth back, along (ux, uy) from its centre.
       function rebound(ux, uy, v) {
         if (w.p.keyFlight) breakRhythm();
+        else if (w.p.keyStar) foldPhrase();
         w.p.keyFlight = false;
         w.p.keyStar = null;
         const k = w.p.vx * ux + w.p.vy * uy;
@@ -4204,9 +4214,10 @@
         codeShapes.set(row, { path, cell, u });
         return path;
       }
-      function drawPhrase(stage, cx, y, width, u, onTrail = false) {
+      function drawPhrase(stage, cx, y, width, u, onTrail = false, layout = null) {
         const active = signalFor(stage);
-        const { ends, start, letter, count: visible } = visibleLines(stage, width, u, onTrail);
+        const { ends, start, letter, count: visible, expansion = onTrail ? 0 : 1, step = phraseStep * u } =
+          layout || visibleLines(stage, width, u, onTrail);
         const { words, question } = active;
         const count = onTrail && cleared(stage) ? active.rows.length : active.index;
         const typing = !onTrail && w.p.keyFlight ? queuedPosition() : null;
@@ -4221,11 +4232,11 @@
           let end = j;
           for (let i = from; i < to; i++) end += words[i].length;
           const cells = end - j + (to - from - 1) * 0.72 + (punctuate ? 0.66 : 0);
-          const room = onTrail ? 0 : lang === "zh" ? Math.min(154 * u, width * .55) : STAGES[stage].work ? Math.min(80 * u, width * .25)
+          const room = !expansion ? 0 : lang === "zh" ? Math.min(154 * u, width * .55) : STAGES[stage].work ? Math.min(80 * u, width * .25)
             : Math.min(80 * u, Math.max(0, width - cells * 16 * u));
-          const cell = Math.min(26 * u, (width - room) / cells);
+          const cell = Math.min(26 * u, (width - room * expansion) / cells);
           let entered = decoded(j - 1);
-          const extra = room * (entered - decoded(end - 1));
+          const extra = room * expansion * (entered - decoded(end - 1));
           let x = cx - (cells * cell + extra) / 2;
           for (let i = from; i < to; i++) {
             const current = j <= count && count < j + words[i].length;
@@ -4236,7 +4247,7 @@
               const cursor = typing && j >= count && j <= typing.letter
                 ? (j === typing.letter ? typing.slot : row.needs.length) : null;
               const done = decoded(j);
-              const focus = onTrail ? 0 : entered - done;
+              const focus = expansion * (entered - done);
               const advance = cell + room * focus;
               const mid = x + advance / 2;
               const reveal = smooth((done - 0.61) / 0.39);
@@ -4258,13 +4269,14 @@
                 g.globalAlpha = 1 - smooth(focus / .28);
                 drawTelegraph(row, mid, baseline, cell, u, live, active.pairs, true, null, cursor);
               } else if (j >= count && focus < 0.28) {
+                const call = live && !onTrail ? calledMark(row) : -1;
                 const unit = Math.min(3.4 * u, cell / (row.units + 3.5));
                 let dx = mid - unit * row.units / 2;
                 g.globalAlpha = 1 - smooth(focus / 0.28);
                 for (let k = 0; k < row.marks.length; k++) {
                   const length = row.marks[k] * unit;
                   const height = Math.min(length, Math.max(2.4 * u, unit));
-                  const color = live ? (questColors[row.lit[k]] || RATI.mint) : (current ? RATI.ink : "#bfcee5");
+                  const color = k === call ? RATI.flareLight : live ? (questColors[row.lit[k]] || RATI.mint) : (current ? RATI.ink : "#bfcee5");
                   if (keyLight && (cursor == null ? live && k === row.lit.indexOf("") : k === cursor)) {
                     g.save();
                     g.shadowColor = keyLight.color;
@@ -4289,14 +4301,14 @@
                   text("?", mid + cell * 0.74, baseline + size * 0.36, size, color, 800);
               }
               g.restore();
-              questStar(mid, baseline + 13 * u, Math.min((high ? 4.5 : 3.5) * u, cell * .32),
+              if (onTrail || expansion > .5) questStar(mid, baseline + 13 * u, Math.min((high ? 4.5 : 3.5) * u, cell * .32),
                 high ? KINDS[high - 1][1] : "#585574", high > 0 && best === high, 1);
             }
             x += cell * 0.72;
           }
         }
         for (let i = start; i < start + visible; i++)
-          line(i ? ends[i - 1] : 0, ends[i], y + (i - start - (visible - 1) / 2) * phraseStep * u);
+          line(i ? ends[i - 1] : 0, ends[i], y + (i - start - (visible - 1) / 2) * step);
       }
       function sentMark(ms) {
         return ms >= DASH_MS ? 2 : 1;
@@ -4375,20 +4387,27 @@
         }
         g.restore();
       }
+      function journeyLayout(u) {
+        const width = W - 2 * journeyBack(u);
+        const expansion = w.p.phraseActive ? 1 : RM || w.p.foldAt == null ? 0 : 1 - smooth((w.runT - w.p.foldAt) / .2);
+        if (expansion) return { ...visibleLines(w.stage, width, u), expansion, width, u, step: phraseStep * u };
+        const height = H * .28, cells = signals[w.stage].cells;
+        const scale = Math.min(u, Math.sqrt(width * height / (cells * 24 * 22)));
+        const ends = phraseLines(w.stage, width, scale, true);
+        const step = Math.min(22 * scale, height / ends.length);
+        return { ends, start: 0, letter: 0, count: ends.length, expansion, width, u: step / 22, step };
+      }
       function drawJourney(u) {
-        const back = journeyBack(u), width = W - 2 * back;
-        const half = w.p.phraseActive ? (visibleLines(w.stage, width, u).count - 1) * phraseStep / 2 : 0;
-        const y = (half + 16) * u;
-        if (w.p.phraseActive) shadeQuest(W / 2, y + 5 * u, W * 0.82, (half + 33) * u);
+        const back = journeyBack(u), layout = journeyLayout(u);
+        const half = (layout.count - 1) * layout.step / 2, y = half + 16 * u;
+        shadeQuest(W / 2, y + 5 * u, W * 0.82, half + 33 * u);
         g.save();
         g.shadowColor = RATI.void;
         g.shadowBlur = 4 * u;
         text("‹", 24 * u, 31 * u, 24 * u, RATI.ink, 700);
         menu.hits.push([0, 0, back, back, leaveSky, "Leave"]);
-        if (w.p.phraseActive) {
-          drawPhrase(w.stage, W / 2, y, width, u);
-          drawWordStreak(W - back / 2, u);
-        }
+        drawPhrase(w.stage, W / 2, y, layout.width, layout.u, false, layout);
+        if (w.p.phraseActive) drawWordStreak(W - back / 2, u);
         g.restore();
       }
       function drawWorld(u) {
@@ -7181,7 +7200,8 @@ void main(){
         const held = [];
         if (w.p.charged || w.p.comet) held.push("comet");
         if (w.slow) held.push("slow");
-        const offset = soloCampaign ? (visibleLines(w.stage, W - 2 * journeyBack(u), u).count - 1) * phraseStep + 8 : 0;
+        const layout = soloCampaign && (held.length || w.p.signMul > 1) && journeyLayout(u);
+        const offset = layout ? (layout.count - 1) * layout.step / u + 8 : 0;
         if ((WORLD || soloCampaign) && w.p.signMul > 1)
           text("×" + w.p.signMul, cx, ((held.length ? 82 : 48) + offset) * u, 24 * u, "#6fe9ff", 800);
         held.forEach((k, i) =>
