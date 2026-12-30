@@ -506,6 +506,26 @@
         if (MORSE[letter]) return [MORSE[letter]];
         return Array.from(telegraph.get(letter), digit => shortDigits[digit]);
       }
+      function signalWords(stage, code, word) {
+        return stage.work && code === "zh" ? word.match(/.{1,5}/gu) : word.split(" ");
+      }
+      function morsePattern(words) {
+        return words.map(word => Array.from(word, letter => letterCodes(letter).join("")).join("")
+          .replaceAll(".", "1").replaceAll("-", "2"));
+      }
+      function morseResult(pattern, answers) {
+        let points = 0, streak = 0, run = 0, i = 0;
+        for (const word of pattern) {
+          let clean = true;
+          for (const mark of word) {
+            if (answers[i++] === mark) points++;
+            else clean = false;
+          }
+          run = clean ? run + 1 : 0;
+          streak = Math.max(streak, run);
+        }
+        return { points, streak };
+      }
       function rhythm(words) {
         const beats = [];
         for (const part of words) {
@@ -575,7 +595,7 @@
       function signalFor(i) {
         if (signals[i]) return signals[i];
         const stage = STAGES[i], word = levelText(stage), id = recordId(stage);
-        const words = stage.work && lang === "zh" ? word.match(/.{1,5}/gu) : word.split(" ");
+        const words = signalWords(stage, lang, word);
         const letters = [...words.join("")];
         const question = stage.work ? /[?？]$/.test(pageText(stage, false).verse.at(-1)) : stage.question;
         const beats = lang === "en" ? skyBeats(stage) : rhythm(words);
@@ -586,7 +606,9 @@
           const diff = Math.abs(cells - 0.72 - 2 * left);
           if (diff < balance) { balance = diff; wrap = i; }
         }
+        let position = 0;
         const rows = letters.map(letter => {
+          const offset = position;
           const codes = letterCodes(letter), needs = [], ends = [];
           for (const code of codes) {
             for (const mark of code) needs.push(mark === "-" ? 2 : 1);
@@ -594,11 +616,13 @@
           }
           const marks = needs.map(n => n === 2 ? 2.4 : 1);
           const units = marks.reduce((n, length) => n + length + 1, -1);
-          return { letter, needs, ends, marks, units, slots: needs.map(() => "any"), lit: needs.map(() => "") };
+          position += needs.length;
+          return { letter, offset, needs, ends, marks, units, slots: needs.map(() => "any"), lit: needs.map(() => "") };
         });
         const key = worldsKey + "groups." + id + "." + word;
         if (stage.work) carryPage(stage, key, letters);
         return signals[i] = { rows, words, letters, beats, cells, wrap, question, key, id, marks: "", index: 0,
+          pattern: morsePattern(words), answers: [], points: 0,
           pairs: new Set(), best: rows.map(() => 0), global: rows.map(() => 0) };
       }
       const quest = { best: 0, signs: 0, added: 0, done: 0, earned: 0, last: null,
@@ -735,6 +759,38 @@
           redraw = true;
         } catch {}
       }
+      function loadAnswers(signal, suffix, fallback) {
+        const saved = store(signal.key + suffix);
+        return saved?.length === signal.beats.length && /^[012]+$/.test(saved) ? saved : fallback;
+      }
+      function startAccuracy(s) {
+        const empty = "0".repeat(s.beats.length);
+        const current = loadAnswers(s, ".answers", s.answers.join("") || empty);
+        s.answers = Array.from(current);
+        s.points = morseResult(s.pattern, current).points;
+        s.record = loadAnswers(s, ".record", s.record);
+        if (s.record) s.personal = morseResult(s.pattern, s.record);
+      }
+      function attempt(s, row, slot, sent) {
+        const i = row.offset + slot;
+        if (s.answers[i] !== "0") return;
+        s.answers[i] = String(sent);
+        if (sent === row.needs[slot]) s.points++;
+        store(s.key + ".answers", s.answers.join(""));
+      }
+      function finishAccuracy(s) {
+        const answers = s.answers.join("");
+        const result = morseResult(s.pattern, answers);
+        if (result.points && (!s.personal || result.points > s.personal.points ||
+            (result.points === s.personal.points && result.streak > s.personal.streak))) {
+          s.personal = result;
+          s.record = answers;
+          s.rank = null;
+          store(s.key + ".record", answers);
+        }
+        s.answers = [];
+        store(s.key + ".answers", "");
+      }
       async function syncLetters(signal, improved = false) {
         if (!API) return;
         const wait = (signal.nextSync || 0) - Date.now();
@@ -748,14 +804,22 @@
         if (signal.pending) clearTimeout(signal.pending);
         signal.pending = null;
         signal.nextSync = Date.now() + 3000;
+        const record = signal.record;
+        const answers = record !== signal.synced ? record : undefined;
         try {
           const res = await fetch(API + "/letters", {
             method: "POST", headers: { "content-type": "text/plain" },
-            body: JSON.stringify({ stage: signal.id, best: signal.best }),
+            body: JSON.stringify({ stage: signal.id, best: signal.best, id: pid, answers }),
             keepalive: true, signal: AbortSignal.timeout?.(8000),
           });
           if (!res.ok) return;
-          mergeLetters(signal.global, (await res.json()).best);
+          const { best, accuracy } = await res.json();
+          mergeLetters(signal.global, best);
+          if (record && record === signal.record) {
+            const matches = accuracy?.points === signal.personal.points && accuracy.streak === signal.personal.streak;
+            signal.rank = matches ? accuracy.rank : null;
+            if (matches) signal.synced = record;
+          }
           redraw = true;
         } catch (e) {}
       }
@@ -785,7 +849,8 @@
             lit && positions.replaceAll("0", "").split("").sort().join("") === signal.marks.slice(-lit).split("").sort().join(""))
             row.lit = Array.from(positions, rank => rank === "0" ? "" : KINDS[rank - 1][0]);
         }
-        if (!reading) syncLetters(signal);
+        startAccuracy(signal);
+        if (!reading || signal.record) syncLetters(signal);
       }
       function activeGroup(row) {
         const first = row.lit.indexOf("");
@@ -822,6 +887,7 @@
           signal.pairs.add(kind);
           return;
         }
+        if (w.p.keyFlight) attempt(signal, row, group, row.needs[group]);
         const offset = signal.marks.length;
         if (!offset || signal.beats[offset - 1].boundary)
           w.p.cleanWord = !!w.p.keyFlight;
@@ -836,6 +902,7 @@
             signal.best[i] = rank;
             store(signal.key + ".best", signal.best.join(""));
           }
+          if (signal.index === signal.rows.length) finishAccuracy(signal);
           syncLetters(signal, improved);
           if (signal.beats[offset].boundary) {
             if (w.p.cleanWord && w.p.keyFlight) {
@@ -2848,7 +2915,9 @@
       }
       function playMark(sent) {
         if (sent !== nextMark()) {
-          resetGroup(signals[w.stage]);
+          const s = signals[w.stage], row = s.rows[s.index];
+          attempt(s, row, row.lit.indexOf(""), sent);
+          resetGroup(s);
           w.p.needsPerch = true;
           press();
           callLetter(.12);
@@ -2990,7 +3059,7 @@
           x: n.x,
           y: n.y,
           up: n.r + 66,
-          text: signName(c.z).toUpperCase() + "  ×" + w.p.signMul,
+          text: signName(c.z).toUpperCase() + (soloCampaign ? "" : "  ×" + w.p.signMul),
           t: 0,
           life: 1.6,
           col: "#6fe9ff",
@@ -3001,7 +3070,7 @@
       }
       // The score, counting from what it was to what it is. Only the newest one shows.
       function popScore(was, at) {
-        if (inPublicWorld && w.p !== mine()) return;
+        if (soloCampaign || (inPublicWorld && w.p !== mine())) return;
         pops = pops.filter((q) => q.was === undefined);
         pops.push({ was, n: w.p.pot.bounceN, text: w.p.pot.score, t: 0, life: 1.4, ...at });
       }
@@ -3360,7 +3429,7 @@
           beep(990, 0.35, "sine", 0.08);
           return;
         }
-        if (w.p.signMul > 1)
+        if (!soloCampaign && w.p.signMul > 1)
           pops.push({
             on: w.p,
             up: 62,
@@ -4368,6 +4437,23 @@
         }
         g.restore();
       }
+      function drawAccuracy(u) {
+        const s = signals[w.stage], total = s.beats.length, side = journeyBack(u);
+        const x = W - side / 2, score = s.points + "/" + total;
+        const ink = s.points ? RATI.flareLight : RATI.muted;
+        g.save();
+        g.shadowColor = RATI.void;
+        g.shadowBlur = 5 * u;
+        if (score.length <= 6) {
+          text(score, x, 22 * u, Math.min(14 * u, (side - 5 * u) / (.63 * score.length)), ink, 700);
+        } else {
+          text(String(s.points), x, 15 * u, 13 * u, ink, 700);
+          g.fillStyle = RATI.muted;
+          g.fillRect(x - 13 * u, 18 * u, 26 * u, u);
+          text(String(total), x, 30 * u, 11 * u, RATI.muted);
+        }
+        g.restore();
+      }
       function drawWordStreak(x, u) {
         const count = w.p.wordStreak;
         if (!count) return;
@@ -4375,7 +4461,7 @@
         const color = streakColors[tier], age = w.runT - w.p.wordAt;
         const pulse = RM || age >= .48 ? 0 : Math.sin(Math.PI * age / .48);
         g.save();
-        g.translate(x, 26 * u);
+        g.translate(x, 56 * u);
         g.scale(u, u);
         g.shadowColor = color;
         g.shadowBlur = 4 + pulse * 7;
@@ -6105,7 +6191,7 @@ void main(){
               g.stroke();
             }
         }
-        if (!w.gate && !tunnel) drawBest(onScreen);
+        if (!soloCampaign && !w.gate && !tunnel) drawBest(onScreen);
         // A mint ring marks each unspent bounce, even without WebGL.
         for (const h of w.holes) {
           if (!glOn) {
@@ -6606,7 +6692,10 @@ void main(){
           drawLang();
         }
         if (WORLD && (!inPublicWorld || w.p.state !== "dead")) drawWorld(u);
-        if (soloCampaign) drawJourney(u);
+        if (soloCampaign) {
+          drawJourney(u);
+          drawAccuracy(u);
+        }
         if (pad) drawPad(u);
       }
 
@@ -7200,9 +7289,9 @@ void main(){
         const held = [];
         if (w.p.charged || w.p.comet) held.push("comet");
         if (w.slow) held.push("slow");
-        const layout = soloCampaign && (held.length || w.p.signMul > 1) && journeyLayout(u);
+        const layout = soloCampaign && held.length && journeyLayout(u);
         const offset = layout ? (layout.count - 1) * layout.step / u + 8 : 0;
-        if ((WORLD || soloCampaign) && w.p.signMul > 1)
+        if (WORLD && w.p.signMul > 1)
           text("×" + w.p.signMul, cx, ((held.length ? 82 : 48) + offset) * u, 24 * u, "#6fe9ff", 800);
         held.forEach((k, i) =>
           icon(
@@ -7677,6 +7766,12 @@ void main(){
           const side = Math.min(gap / 2, Math.max(22, 24 * u));
           if (!current || (!reading && cleared(i))) menu.hits.push([x - side, h - side, x + side, h + side,
             cleared(i) || i === frontier ? () => selectStage(i, true) : null, STAGES[i].id]);
+        }
+        const s = signalFor(stage);
+        const points = s.personal?.points || s.points;
+        if (points) {
+          const rank = s.rank ? "   ·   #" + s.rank : "";
+          text(points + "/" + s.beats.length + rank, cx, reading ? y + wave + 26 * u : H * .25 + Math.max(32, 35 * u), 13 * u, RATI.flareLight, 700);
         }
         if (reading) {
           menu.hits.push([0, y + wave + 20 * u, W, H, press]);

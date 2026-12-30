@@ -117,14 +117,19 @@ function saveJSON(file, value) {
 const recordsFile = path.join(DATA, "moths.v" + SIM + ".json");
 const records = fs.existsSync(recordsFile) ? JSON.parse(fs.readFileSync(recordsFile, "utf8")) : {};
 const recordKey = (id) => crypto.createHash("sha256").update("moth-record:" + id).digest("hex");
-const { stageIds, stages, letterKinds, phraseIds } = vm.runInContext(`({
+const { stageIds, stages, letterKinds, phraseIds, morseResult } = vm.runInContext(`({
+  morseResult,
   stageIds: PUBLIC_STAGES.map(s => s.id),
   phraseIds: new Set(STAGES.map(s => s.id)),
-  stages: STAGES.flatMap(stage => languages.map(code => ({
-    id: recordId(stage, code), word: levelText(stage, code), mix: stage.mix, plain: stage.plain,
-    legacy: legacyId(stage, code), excerpt: excerptText(stage, code),
-    previous: code === "en" ? stage.previous : undefined,
-  }))),
+  stages: STAGES.flatMap(stage => languages.map(code => {
+    const word = levelText(stage, code);
+    return {
+      id: recordId(stage, code), word, mix: stage.mix, plain: stage.plain,
+      pattern: morsePattern(signalWords(stage, code, word)),
+      legacy: legacyId(stage, code), excerpt: excerptText(stage, code),
+      previous: code === "en" ? stage.previous : undefined,
+    };
+  })),
   letterKinds: KINDS.slice(0, 6).map(([kind]) => kind),
 })`, gameContext());
 const letterStages = new Map();
@@ -137,13 +142,17 @@ for (const stage of stages) {
   const previous = stage.previous?.word.replaceAll(" ", "") || excerpt;
   const offset = stage.previous?.offset || 0;
   letterStages.set(stage.legacy, { length: excerpt.length, size: previous.length, offset, ranks });
-  if (stage.id === stage.legacy) continue;
+  const rules = { pattern: stage.pattern, marks: stage.pattern.join("").length };
+  if (stage.id === stage.legacy) {
+    Object.assign(letterStages.get(stage.id), rules);
+    continue;
+  }
   const page = stage.word.replaceAll(" ", "");
   const match = page.includes(previous) ? previous : excerpt;
   const at = page.indexOf(match);
   const source = at < 0 || at !== page.lastIndexOf(match) ? null
     : { id: stage.legacy, at, start: match === previous ? 0 : offset, count: match.length };
-  letterStages.set(stage.id, { length: page.length, size: page.length, offset: 0, ranks, source });
+  letterStages.set(stage.id, { length: page.length, size: page.length, offset: 0, ranks, source, ...rules });
 }
 const lettersFile = path.join(DATA, "letters.v1.json");
 let letters = fs.existsSync(lettersFile) ? JSON.parse(fs.readFileSync(lettersFile, "utf8")) : {};
@@ -162,7 +171,33 @@ function excerptRanks(id) {
   const { offset, length } = letterStages.get(id);
   return savedRanks(id)?.slice(offset, offset + length) || [];
 }
-function communityLetters(res, { stage, best, stages }) {
+const validPlayer = id => typeof id === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(id);
+const byAccuracy = (a, b) => b.points - a.points || b.streak - a.streak;
+function stageAccuracy(stage, rules, id, answers) {
+  if (!rules.board) {
+    const hash = crypto.createHash("sha256").update(stage + ":" + rules.pattern.join(" ")).digest("hex");
+    rules.file = path.join(DATA, "morse.v1." + hash + ".json");
+    rules.board = fs.existsSync(rules.file) ? JSON.parse(fs.readFileSync(rules.file, "utf8")) : [];
+  }
+  const key = recordKey(id);
+  let best = rules.board.find(row => row.key === key);
+  if (answers) {
+    const result = morseResult(rules.pattern, answers);
+    if (result.points && (!best || byAccuracy(result, best) < 0)) {
+      const next = rules.board.filter(row => row.key !== key);
+      best = { key, points: result.points, streak: result.streak };
+      next.push(best);
+      next.sort(byAccuracy);
+      if (next.length > 1000 && next.pop() === best) return;
+      saveJSON(rules.file, next);
+      rules.board = next;
+    }
+  }
+  if (!best) return;
+  const rank = rules.board.findIndex(row => byAccuracy(row, best) === 0) + 1;
+  return { rank, points: best.points, streak: best.streak };
+}
+function communityLetters(res, { stage, best, stages, id, answers }) {
   if (stages !== undefined) {
     if (!Array.isArray(stages) || !stages.length || stages.length > 10 || stages.some(id => !letterStages.has(id)))
       return send(res, 400, { error: "invalid stages" });
@@ -174,20 +209,25 @@ function communityLetters(res, { stage, best, stages }) {
   const full = best?.length === size;
   const start = full ? 0 : offset, count = full ? size : length;
   if (best !== undefined && !validRanks(best, count, rules.ranks)) return send(res, 400, { error: "invalid letters" });
+  if (id !== undefined && !validPlayer(id)) return send(res, 400, { error: "bad id" });
+  if (answers !== undefined && (!id || typeof answers !== "string" || answers.length !== rules.marks || /[^012]/.test(answers)))
+    return send(res, 400, { error: "invalid answers" });
   const saved = savedRanks(stage) || Array(size).fill(0);
   const old = saved.slice(start, start + count);
-  if (!best || !best.some((n, i) => n > old[i])) return send(res, 200, { best: old });
-  const merged = best.map((n, i) => Math.max(n, old[i]));
-  saved.splice(start, count, ...merged);
-  const next = { ...letters, [stage]: saved };
+  const merged = best ? best.map((n, i) => Math.max(n, old[i])) : old;
   try {
-    saveJSON(lettersFile, next);
+    if (merged.some((n, i) => n > old[i])) {
+      saved.splice(start, count, ...merged);
+      const next = { ...letters, [stage]: saved };
+      saveJSON(lettersFile, next);
+      letters = next;
+    }
+    const accuracy = id && rules.pattern ? stageAccuracy(stage, rules, id, answers) : undefined;
+    return send(res, 200, { best: merged, accuracy });
   } catch (err) {
     console.error("Letter save failed", err.code);
     return send(res, 503, { error: "save failed" });
   }
-  letters = next;
-  return send(res, 200, { best: merged });
 }
 
 const campaignFile = path.join(DATA, "campaign.v1.json");
@@ -448,7 +488,7 @@ function submit(req, res, route) {
     if (route === "/api/letters") return communityLetters(res, m || {});
     const { day, id, taps } = m || {};
     if (!dayOk(day)) return send(res, 400, { error: "bad day" });
-    if (typeof id !== "string" || !/^[A-Za-z0-9_-]{16,64}$/.test(id))
+    if (!validPlayer(id))
       return send(res, 400, { error: "bad id" });
     if (m.v !== SIM) return send(res, 409, { error: "version", sim: SIM });
     if (route === "/api/board") return send(res, 200, view(day, id));

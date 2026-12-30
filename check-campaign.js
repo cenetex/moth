@@ -154,6 +154,7 @@ vm.runInContext(`
   tickToCatch();
   assert.equal(nextMark(), 2);
   assert(!signals[0].pairs.size, "the opening hit earns no half dash");
+  assert.equal(signals[0].points, 0, "the opening hit gives no Morse points");
   assert.equal(keyFeedback(2, null).width, 24);
   assert.equal(keyFeedback(1, null).width, 8);
   assert.equal(keyFeedback(2, 0).width, 8);
@@ -181,7 +182,9 @@ vm.runInContext(`
     const streak = keyed.length + 1;
     assert.equal(w.p.keyStreak, streak);
     assert.equal(w.p.keyBurst.count, streak % 2 ? streak : streak - 1, "only odd streaks fan out");
+    assert.equal(signals[0].points, keyed.length, "a launch alone gives no points");
     tickToCatch();
+    assert.equal(signals[0].points, streak, "a dot or a two-hop dash earns exactly one point");
     assert.equal(w.p.keyStreak, streak, "automatic hops do not count as inputs");
     keyed.push(w.p.hops);
   }
@@ -197,6 +200,7 @@ vm.runInContext(`
   flyThrough(16);
   assert.equal(w.stage, 1);
   assert.equal(w.p.wordStreak, 1, "a wormhole carries the count into MOON");
+  assert.equal(signals[1].points, 0, "the next level starts a fresh score");
   assert(!w.p.phraseActive, "the next phrase waits for contact");
   assert.deepEqual(morseCalls, [opening], "no call on emergence");
   tickToCatch();
@@ -241,11 +245,17 @@ vm.runInContext(`
   assert.equal(w.p.keyStreak, 1);
   assert(w.p.phraseActive, "buffered jumps keep the stars open");
   assert.equal(s.marks, "", "typing ahead earns no marks until landing");
+  assert.equal(s.points, 0);
+  for (let i = 0; i < 100 && w.p.hops < 2; i++) step();
+  assert.equal(w.p.hops, 2);
+  assert.equal(s.points, 0, "half a dash gives no credit");
   assert(w.p.buf <= 0, "queued taps do not trigger a free leap");
   for (let i = 0; i < 900 && !w.gate; i++) step();
   assert(w.gate && s.index === 4, "a buffered MOTH opens the wormhole");
   assert.equal(morseCalls.length, 1, "queued answers add no calls");
   assert.equal(w.p.hops, 17);
+  assert.equal(s.points, 10, "a perfect MOTH scores ten despite seventeen landings");
+  assert.deepEqual(s.personal, { points: 10, streak: 1 });
   assert.equal(w.p.keyStreak, 10);
   assert.equal(w.p.wordStreak, 1);
   assert(!keyQueue.length && !keyPress);
@@ -278,6 +288,7 @@ vm.runInContext(`
   const s = signals[0];
   assert.equal(s.index, 1);
   assert.equal(s.marks.length, 2, "queued error on O keeps the completed M");
+  assert.equal(s.points, 3, "the correct first dash in O stays scored across a reset");
   assert.equal(played.join(""), "MO", "only the missed O is replayed");
   assert.equal(morseCalls.at(-1).row, s.rows[1]);
   assert.equal(morseCalls.at(-1).marks.length, 3);
@@ -296,6 +307,7 @@ vm.runInContext(`
   step();
   assert(!w.p.keyFlight && !keyPress && !keyQueue.length, "a lost target cancels pending Morse");
   assert(!w.p.phraseActive, "losing the target folds the active stars");
+  assert.equal(signals[0].points, 0, "cancelled flights give no credit");
   keyUp("Space", 300);
   assert.equal(w.p.keyStreak, 0);
 `, campaignContext());
@@ -477,11 +489,13 @@ vm.runInContext(`
   }
   for (let i = 0; i < 300 && w.p.keyFlight; i++) step();
   assert(!keyQueue.length && !w.p.keyStreak, "a queued miss drops later inputs");
+  assert.equal(s.points, 1, "only the second dot was right on its first attempt");
   assert.equal(morseCalls.length, 3);
   checkRetry();
   s.marks = "";
   beginSignal(s);
   checkRetry();
+  assert.equal(s.points, 1, "neither saved colors nor a corrected Chinese digit inflate the score");
 `, campaignContext());
 storage.clear();
 vm.runInContext(`
@@ -549,11 +563,35 @@ vm.runInContext(`
   assert.equal(w.p.keyStreak, 0, "a wrong mark breaks the streak");
   assert.equal(signals[0].marks.length, 0);
   assert(!w.p.node && !w.p.keyFlight && !w.p.boostTo && w.p.canLift, "the wrong rhythm keeps the normal leap and recovery");
+  assert.equal(signals[0].points, 1);
+  const flight = w.p.pot.score;
+  bounceOff(0, -1, speed());
+  assert(w.p.pot.score < flight, "a rebound still costs flight energy");
+  assert.equal(signals[0].points, 1, "rebounds cannot spend Morse points");
   leaveSky();
   selectBoard(false);
   keyDown("Enter", 10);
   assert.equal(w.p.state, "play");
   assert(!keyPress && !w.p.keyFlight, "classic launches on press");
+`, campaignContext());
+vm.runInContext(`
+  selectStage(0);
+  press();
+  const s = signals[0];
+  assert.equal(s.points, 1, "first attempts survive reload even with no lit marks");
+  for (let i = 0; i < 100 && !w.p.node; i++) step();
+  for (const mark of "------....") {
+    keyDown(1, 0);
+    keyUp(1, mark === "-" ? 300 : 70);
+  }
+  for (let i = 0; i < 900 && !w.gate; i++) step();
+  assert(w.gate);
+  assert.equal(s.points, 9, "replaying M cannot farm its first dash or repay its missed dash");
+  leaveSky();
+  selectStage(0);
+  assert.equal(s.points, 0, "replaying a completed level resets first attempts");
+  assert.deepEqual(s.personal, { points: 9, streak: 0 }, "the corrected record survives a replay");
+  assert.deepEqual(morseResult(["12", "22", "1"], "11221"), { points: 4, streak: 2 });
 `, campaignContext());
 storage.clear();
 vm.runInContext(`
@@ -826,6 +864,7 @@ vm.runInContext(`
   completeFigure();
   assert.equal(s.best[1], 6, "two complete figures earn the dash across other colors");
   assert(s.pairs.has("fade"), "completing another color leaves fade waiting");
+  assert.equal(s.points, 0, "unkeyed hits earn colors without Morse points");
 `, campaignContext());
 storage.clear();
 vm.runInContext(`
