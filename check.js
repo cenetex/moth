@@ -1599,8 +1599,8 @@ const post = (port, body) =>
       return JSON.stringify({frames, total: signals[0].beats.length, cue: signals[0].rows[0].ends[0]});
     })()`, hudGame());
     const {frames, total, cue} = JSON.parse(activation);
-    assert.deepEqual(frames, [["",0,0,total + cue],["",0,0,total + cue],["22111",1,2,total],["22111",1,2,total]],
-      "keep every Chinese group in its slot before contact, during a call and after a bump");
+    assert.deepEqual(frames, [["",0,0,total],["",0,0,total],["22111",1,0,total - cue],["22111",1,0,total - cue]],
+      "only the active group becomes stars and no record badges appear during play");
     const opening = vm.runInContext(`(() => {
       press();
       land(mkNode(0, -600, 20), true, 0, 20, 0);
@@ -1633,7 +1633,11 @@ const post = (port, body) =>
         setLang("${language}"); unlockStages(10); selectStage(10); press();
         land(mkNode(0, -600, 20), true, 0, 20, 0);
         const s = signals[10], positions = [];
-        drawQuestStars = (row, x, y) => positions.push([x, y]);
+        drawQuestStars = (row, x, y, gap) => {
+          const { target, offsets, start, step } = journeyLayout(1);
+          const line = offsets.findIndex(end => end > target) - 1;
+          positions.push([x, y, gap * questSpan(row) / 2, 16 + (line - start) * step]);
+        };
         w.p.keyFlight = true;
         for (let i = 1; i <= s.beats.length; i++) {
           keyQueue.length = i - 1;
@@ -1644,8 +1648,8 @@ const post = (port, body) =>
         return { positions, total: s.beats.length };
       })()`, hudGame());
       assert.equal(samples.positions.length, samples.total);
-      assert(samples.positions.every(([x, y]) => Math.abs(x - 195) < .01 && y === samples.positions[0][1] && y > 30),
-        language + " keeps the next queued answer centered through word and group changes");
+      assert(samples.positions.every(([x, y, half, baseline]) => x - half >= 48 && x + half <= 342 && y === baseline),
+        language + " keeps every queued answer on its text line and clear of the side controls");
     }
     const preview = vm.runInContext(`(() => {
       W = 390; H = 760;
@@ -1658,10 +1662,12 @@ const post = (port, body) =>
       panel = () => marks++;
       questStar = () => stars++;
       drawJourney(1);
-      return [decoded, marks, stars, s.beats.length - prefix + s.rows[s.index].ends[0]];
+      const { offsets, start, count } = journeyLayout(1);
+      const limit = offsets[Math.min(start + count, offsets.length - 1)];
+      return [decoded, marks, stars, s.rows.slice(8, limit).reduce((n, row) => n + row.needs.length, 0)];
     })()`, hudGame());
     assert.equal(preview[0], "不知哪个恶天使在");
-    assert.equal(preview[1], preview[3], "preview every outstanding mark once plus the separate centered cue");
+    assert.equal(preview[1], preview[3], "preview exactly the marks in the visible lines without a second block below");
     assert.equal(preview[2], 0);
     const journey = hudGame(), flight = hudGame();
     const trail = src => vm.runInContext(src, journey);
@@ -1740,32 +1746,33 @@ const post = (port, body) =>
     assert.deepEqual(high[3], ["#f4f0ff", false], "the second A has its own record");
     for (const [stage, prefix, pairs] of [[0, "MO", 1], [9, "THEMOONCALLSMEH", 3]]) {
       const bank = Array.from(prefix, code).join("").length;
-      const { stars, links, marks } = vm.runInContext(`(() => {
+      const { stars, links, marks, letters } = vm.runInContext(`(() => {
         W = 320; unlockStages(${stage});
         store(signalFor(${stage}).key, "1".repeat(${bank})); selectStage(${stage}); press();
         land(mkNode(0, -600, 20), true, 0, 20, 0);
         w.runT += 1;
-        const stars = [], marks = [];
+        const stars = [], marks = [], letters = [];
+        text = (c, x, y, size) => { if (c !== "‹") letters.push({ x, y: y - size * .36 }); };
         let links = 0;
         questStar = (x, y, r, color, lit, stroke) => { if (!stroke) stars.push({ x, y, r }); };
         questLink = () => links++;
         panel = (x, y, width, height) => marks.push({ x, y, width, height });
         drawJourney(1);
-        return { stars, links, marks };
+        return { stars, links, marks, letters };
       })()`, hudGame());
       assert.equal(links, pairs);
       assert.equal(stars.length, pairs * 2);
-      const pending = lines[stage].replaceAll(" ", "").slice(prefix.length);
+      const pending = lines[stage].replaceAll(" ", "").slice(prefix.length + 1);
       assert.equal(marks.map(m => m.width === m.height ? "." : "-").join(""), Array.from(pending, code).join(""),
-        "each locked letter shows its own code, including the current target");
-      assert(marks.every(m => m.height === marks[0].height && m.y + m.height < stars[0].y &&
-        m.x >= 44 && m.x + m.width <= 276), "uniform inline marks fit above the centered answer");
-      assert(stars.every(s => s.y === stars[0].y && s.y > 30 && s.x - s.r > 44 && s.x + s.r < 276),
-        "the answer has its own centered row on a narrow phone");
-      assert(Math.abs(stars[0].x + stars.at(-1).x - 320) < .01);
+        "the active stars replace their own code and later letters retain their patterns");
+      assert(marks.every(m => m.height === marks[0].height && Math.abs(m.y + m.height / 2 - stars[0].y) < .01 &&
+        m.x >= 44 && m.x + m.width <= 276), "the next marks share the star baseline");
+      const previous = letters.at(-1);
+      assert(stars.every(s => Math.abs(s.y - previous.y) < .01 && s.x - s.r > previous.x &&
+        s.x + s.r < marks[0].x), "inline stars fit between the earned and unearned letters");
     }
     const fixed = vm.runInContext(`(() => {
-      W = 1046; H = 640;
+      W = 390; H = 760;
       setLang("es");
       const stage = STAGES.findIndex((_, i) => i >= 10 && signalFor(i).letters.join("").startsWith("HUYENDELGRIS"));
       unlockStages(stage);
@@ -1791,7 +1798,8 @@ const post = (port, body) =>
     assert.deepEqual(fixed.active, fixed.preview);
     assert.deepEqual(fixed.missed, fixed.preview);
     assert.equal(fixed.cues[0][0], "C");
-    assert.equal(fixed.cues[0][1], 523);
+    assert(fixed.cues[0][1] > fixed.active[1][1], "the active C follows LO");
+    assert(Math.abs(fixed.cues[0][2] - (fixed.active[1][2] - 16 * .36)) < .01, "C stays on the same line");
     assert.deepEqual(fixed.cues[0], fixed.cues[1]);
     function marks(stage) {
       return trail(`(() => {
