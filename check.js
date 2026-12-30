@@ -1568,6 +1568,8 @@ const post = (port, body) =>
       fly(`selectStage(${i}); press()`);
       assert.equal(fly('signals[w.stage].rows.map(row => row.letter).join("")'), letters);
       if (i < 2) assert(fly('w.nodes.every(n => n.type === "plain")'), line + " opens on plain stars");
+      fly("hit()");
+      assert(fly("!signals[w.stage].marks && !signals[w.stage].pairs.size"), "the setup star leaves every mark unplayed");
       revealed("");
       if (!i) {
         fly('for (let j = 0; j < 13; j++) hit("plain", 7, true)');
