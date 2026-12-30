@@ -1299,6 +1299,7 @@ vm.runInContext(`
   assert.equal(telegraph.get("飞"), "7378");
   assert.equal(telegraph.get("亮"), "0081");
   assert.equal(letterCodes("亮").join(" "), "- - -.. .-");
+  g.measureText = text => ({ width: text.length * 8 });
   const first = ["MOTH", "POLILLA", "飞蛾", "МОТЫЛЁК"];
   const sky = w.nodes.map(n => [n.x,n.y]);
   for (const [k, code] of languages.entries()) {
@@ -1319,6 +1320,13 @@ vm.runInContext(`
       if (stage.work) {
         const verse = pageText(stage, false).verse;
         assert.equal(line, morseWords(verse.join(" "), code));
+        const page = passageFor(i);
+        page.layout = fitVerse(page.lines, code, 290, 380, 18, true);
+        const runs = passageWords(page);
+        const words = runs.filter(r => r.word);
+        assert.equal(words.length, s.units.length, stage.id + " " + code + " one record per unit");
+        assert(words.every((r, j) => morseWords(r.value, code) === s.units[j]), stage.id + " " + code);
+        assert.equal(runs.map(r => r.value).join("").replace(/\\s/g, ""), verse.join("").replace(/\\s/g, ""));
         const layout = verseLines(stage, s, 290);
         let boundary = 0;
         for (const source of verse) {
