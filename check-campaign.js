@@ -1010,7 +1010,10 @@ vm.runInContext(`
       let first = 0;
       for (const end of ends) {
         const row = signalFor(anthologyStart + index).words.slice(first, end).join(" ");
-        assert(row.length && row.length <= room / u / 14 + 2, row);
+        const layout = signalFor(anthologyStart + index).codeLayout;
+        assert(row.length && layout.spans[ends.indexOf(end)] * u <= room + .01, row);
+        assert.equal(layout.columns.slice(first, end).map(c => c.height).join(","),
+          row.split(" ").map(word => word.length).join(","));
         first = end;
       }
       assert.equal(first, s.word.split(" ").length);

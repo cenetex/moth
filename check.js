@@ -1782,11 +1782,9 @@ const post = (port, body) =>
     })()`, hudGame());
     const { stars: high, letters: decoded } = JSON.parse(badges);
     assert.deepEqual(decoded, [["A", "#00dcff"], ["L", "#00dcff"]]);
-    assert.equal(high.length, 5, "A LAMP shows one record per position, including both As");
+    assert.equal(high.length, 2, "one record per word, including partially decoded LAMP");
     assert.deepEqual(high[0], ["#ff9a3c", false], "a better global record stays hollow");
-    assert.deepEqual(high[1], ["#00dcff", true], "a tie fills the record");
-    assert(!high[2][1] && !high[4][1], "an unclaimed position stays hollow");
-    assert.deepEqual(high[3], ["#f4f0ff", false], "the second A has its own record");
+    assert.deepEqual(high[1], ["#585574", false], "a partial word stays hollow");
     for (const [stage, prefix, pairs] of [[0, "MO", 1], [9, "THEMOONCALLSMEH", 3]]) {
       const bank = Array.from(prefix, code).join("").length;
       const { stars, links, marks, letters } = vm.runInContext(`(() => {
@@ -1855,6 +1853,37 @@ const post = (port, body) =>
       assert.deepEqual(mid.cue, queued.cue);
       assert.deepEqual(packed.cue, queued.cue);
       assert.deepEqual(resumed, packed);
+    }
+    {
+      const frames = vm.runInContext(`(() => {
+        W = 260; H = 380;
+        const stage = STAGES.findIndex(s => s.id === "bryusov:3");
+        unlockStages(stage);
+        const s = signalFor(stage);
+        store(s.key, "1".repeat(s.rows[17].offset));
+        selectStage(stage); press();
+        land(mkNode(0, -600, 20), true, 0, 20, 0);
+        g.measureText = () => ({ width: 14 });
+        let ink;
+        drawLetter = (_, i, x, y, size) => ink.push({ i, left: x - 7 * size / 13, alpha: g.globalAlpha });
+        function frame(t) {
+          scrT = w.runT = t;
+          ink = [];
+          drawJourney(1);
+          return ink;
+        }
+        const before = frame(1);
+        while (s.index < 18) recordSignal({ type: "plain", r: 20 }, 0);
+        return [before, ...Array.from({ length: 42 }, (_, i) => frame(1 + i / 60))];
+      })()`, hudGame());
+      for (const frame of frames) {
+        assert(frame.every(c => c.left >= 48), "no glyph crosses the back button boundary");
+        const older = frame.filter(c => c.i >= 7 && c.i < 12);
+        assert(!older.length || older.length === 5 && older.every(c => c.alpha === older[0].alpha),
+          "GROWS always fades as a whole word");
+      }
+      assert.equal(frames[0].filter(c => c.i >= 12).length, 5, "HARDE fits even before the last tap");
+      assert.equal(frames.at(-1).filter(c => c.i >= 12).length, 6, "the full word fits after the last tap");
     }
     const lift = vm.runInContext(`(() => {
       W = 1050; H = 700;
@@ -1957,7 +1986,7 @@ const post = (port, body) =>
     function marks(stage) {
       return trail(`(() => {
         const draw = panel, boxes = [];
-        panel = (x, y, width, height) => boxes.push({ x, width, dash: width > height });
+        panel = (x, y, width, height) => boxes.push({ x, y, width, dash: width > height });
         unlockStages(${stage}); selectStage(${stage}); drawStage(200, 1);
         panel = draw;
         return boxes;
@@ -1981,7 +2010,9 @@ const post = (port, body) =>
     }, "each word takes its lowest tier, with a separate record under each letter");
     const moon = marks(1);
     const gap = i => moon[i].x - moon[i - 1].x - moon[i - 1].width;
-    assert(gap(3) > 0 && gap(4) > 0 && gap(5) > 2 * gap(4), "the O groups in MOON stay distinct");
+    assert(gap(3) > 0 && gap(4) > 0 && moon[5].x === moon[2].x && moon[5].y > moon[2].y,
+      "both Os in MOON align vertically and their dashes stay distinct");
+    assert.equal(new Set(moon.map(m => m.y)).size, 4, "one Morse row per letter in MOON");
     assert.equal(marks(2).map(m => m.dash ? "-" : ".").join(""), Array.from("ALAMP", code).join(""),
       "both words are visible from the first tap");
     labels.length = 0;
@@ -2012,7 +2043,7 @@ const post = (port, body) =>
     const finale = lines.at(-1).replaceAll(" ", "");
     labels.length = 0;
     assert.equal(marks(9).map(m => m.dash ? "-" : ".").join(""), Array.from(finale, code).join(""),
-      "a wrapped phrase shows every mark across both lines");
+      "the stacked preview shows every mark across all words");
     assert.equal(labels.length, 0, "the trail keeps the chapter title hidden until the final clear");
     trail("unlockStages(10); drawStage(200, 1)");
     assert.equal(labels.join(""), finale + "THE LAMP AND THE MOON");
