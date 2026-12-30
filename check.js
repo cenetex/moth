@@ -511,7 +511,7 @@ function phraseWork() {
       panel = (x, y, w, h) => boxes.push([w, h]);
       questStar = g.save = g.restore = g.translate = () => {};
       g.fill = path => boxes.push(...path.boxes);
-      drawPhrase(9, width / 2, 40, width, 1, true);
+      drawPhrase(9, width / 2, 40, width, 1);
       const dots = boxes.filter(([w, h]) => w === h), dashes = boxes.filter(([w, h]) => w > h);
       assert.deepEqual(boxes.map(([w, h]) => w === h ? 1 : 2), signalFor(9).rows.flatMap(row => row.needs),
         "THE MOON CALLS ME HOME draws every dot and dash separately");
@@ -1592,7 +1592,7 @@ const post = (port, body) =>
       land(mkNode(0, -600, 20), false, 9, 20, 0);
       sample();
       land(mkNode(0, -600, 20), true, 0, 20, 0);
-      sample();
+      scrT += .3; sample();
       bump();
       w.runT += .3;
       sample();
@@ -1627,17 +1627,58 @@ const post = (port, body) =>
     assert(small[0] < rest[0] && pop[0] > rest[0] && pop[0] > pop[2], "linked stars pop from left to right");
     assert(tap[2] > rest[2] && tap[0] === rest[0], "a tap pulses the following dash");
     assert(opening.active === "O" && !opening.points, "open O while the two dashes for M are still in flight");
+    const stacks = vm.runInContext(`(() => {
+      W = 390; H = 760;
+      unlockStages(2); selectStage(2); press();
+      const marks = [], groups = [], stars = [];
+      const paint = drawGroup;
+      panel = (x, y, w, h) => marks.push([w, h]);
+      drawGroup = (r, digit, x, y, unit, color) => {
+        groups.push([r.letter, x, y, color]);
+        paint(r, digit, x, y, unit, color);
+      };
+      drawQuestStars = (r, x, y, gap) => stars.push([r.letter, x, y, gap]);
+      drawJourney(1);
+      const preview = { groups: [...groups], marks: [...marks], calls: morseCalls.length, stars: stars.length };
+      land(mkNode(0, -600, 20), true, 0, 20, 0);
+      function sample(t) {
+        stars.length = 0;
+        scrT = t;
+        drawJourney(1);
+        return [...stars];
+      }
+      const first = sample(.3);
+      keyDown(1, 0); keyUp(1, 60);
+      keyDown(1, 0); keyUp(1, 300);
+      const a = sample(.34), b = sample(.38), c = sample(.42), last = sample(.6);
+      return { preview, first, a, b, c, last, calls: morseCalls.length, points: signals[2].points };
+    })()`, hudGame());
+    const { groups, marks: pending } = stacks.preview;
+    assert.equal(stacks.preview.calls + stacks.preview.stars, 0);
+    assert.equal(groups.map(g => g[0]).join(""), "ALAMP");
+    assert(groups[0][1] < groups[1][1] && groups.slice(1).every((g, i) =>
+      g[1] === groups[1][1] && (!i || g[2] > groups[i][2])), "one vertical Morse stack per word");
+    assert(groups.every(g => g[3] === groups[0][3]), "no active highlight before contact");
+    assert(pending.every(([w,h]) => h === pending[0][1] && (w === h || w === 2.4 * h)),
+      "first and future letters use the same dots and dashes");
+    assert.equal(stacks.first[0][0], "A");
+    assert.equal(stacks.calls, 1);
+    assert.equal(stacks.points, 0);
+    for (const pair of [stacks.a, stacks.b, stacks.c]) {
+      assert.equal(pair.map(g => g[0]).join(""), "AL");
+      assert(pair[0][1] < pair[1][1], "the two groups stay in reading order");
+    }
+    assert(stacks.a[0][3] > stacks.b[0][3] && stacks.b[0][3] > stacks.c[0][3], "A shrinks");
+    assert(stacks.a[1][3] < stacks.b[1][3] && stacks.b[1][3] < stacks.c[1][3], "L expands");
+    assert.equal(stacks.last.length, 1);
+    assert.equal(stacks.last[0][2], stacks.first[0][2], "the next stars settle on the same baseline");
     for (const language of ["es", "zh", "en", "ru"]) {
       const samples = vm.runInContext(`(() => {
         W = 390; H = 760;
         setLang("${language}"); unlockStages(10); selectStage(10); press();
         land(mkNode(0, -600, 20), true, 0, 20, 0);
         const s = signals[10], positions = [];
-        drawQuestStars = (row, x, y, gap) => {
-          const { target, offsets, start, step } = journeyLayout(1);
-          const line = offsets.findIndex(end => end > target) - 1;
-          positions.push([x, y, gap * questSpan(row) / 2, 16 + (line - start) * step]);
-        };
+        drawQuestStars = (row, x, y, gap) => positions.push([x, y, gap * questSpan(row) / 2]);
         w.p.keyFlight = true;
         for (let i = 1; i <= s.beats.length; i++) {
           keyQueue.length = i - 1;
@@ -1648,7 +1689,7 @@ const post = (port, body) =>
         return { positions, total: s.beats.length };
       })()`, hudGame());
       assert.equal(samples.positions.length, samples.total);
-      assert(samples.positions.every(([x, y, half, baseline]) => x - half >= 48 && x + half <= 342 && y === baseline),
+      assert(samples.positions.every(([x, y, half]) => x - half >= 48 && x + half <= 342 && y === samples.positions[0][1]),
         language + " keeps every queued answer on its text line and clear of the side controls");
     }
     const preview = vm.runInContext(`(() => {
@@ -1657,18 +1698,16 @@ const post = (port, body) =>
       const s = signalFor(13), prefix = s.rows.slice(0, 8).reduce((n, r) => n + r.needs.length, 0);
       store(s.key, "4".repeat(prefix));
       selectStage(13); press();
-      let marks = 0, decoded = "", stars = 0;
-      text = c => { if (c !== "‹") decoded += c; };
-      panel = () => marks++;
-      questStar = () => stars++;
+      const marks = [], decoded = [];
+      text = c => { if (c !== "‹") decoded.push(c); };
+      drawGroup = (row, digit, x, y) => marks.push([digit,x,y]);
       drawJourney(1);
-      const { offsets, start, count } = journeyLayout(1);
-      const limit = offsets[Math.min(start + count, offsets.length - 1)];
-      return [decoded, marks, stars, s.rows.slice(8, limit).reduce((n, row) => n + row.needs.length, 0)];
+      return [decoded.join(""), marks.slice(0,4)];
     })()`, hudGame());
     assert.equal(preview[0], "不知哪个恶天使在");
-    assert.equal(preview[1], preview[3], "preview exactly the marks in the visible lines without a second block below");
-    assert.equal(preview[2], 0);
+    assert.equal(preview[1].length, 4);
+    assert(preview[1].every(([digit,x,y], i) => i === digit && x === preview[1][0][1] && (!i || y > preview[1][i-1][2])),
+      "Chinese keeps all four digits stacked");
     const journey = hudGame(), flight = hudGame();
     const trail = src => vm.runInContext(src, journey);
     const fly = src => vm.runInContext(src, flight);
@@ -1690,10 +1729,13 @@ const post = (port, body) =>
     `);
     assert(savedQuest);
     function revealed(prefix) {
-      fly("drawJourney(1); w.runT += 0.5");
+      fly("drawJourney(1); w.runT += 0.5; scrT += .5");
       labels.length = 0;
       fly("drawJourney(1)");
-      assert.equal(labels.join(""), "‹" + prefix);
+      assert.equal(labels[0], "‹");
+      const visible = labels.slice(1).join("");
+      assert(prefix.endsWith(visible) && visible.length >= Math.min(prefix.length, 5));
+      assert.equal(fly('signals[w.stage].letters.slice(0, signals[w.stage].index).join("")'), prefix.replace("?", ""));
     }
     for (const [i, line] of lines.entries()) {
       const letters = line.replaceAll(" ", "");
@@ -1734,7 +1776,7 @@ const post = (port, body) =>
       mergeLetters(signal.global, [1, 0, 0, 0, 0]);
       questStar = (x, y, r, color, filled) => stars.push([color, filled]);
       text = (letter, x, y, size, color) => letters.push([letter, color]);
-      drawPhrase(2, 200, 40, 348, 1, true);
+      drawPhrase(2, 200, 40, 348, 1);
       return JSON.stringify({ stars, letters });
     })()`, hudGame());
     const { stars: high, letters: decoded } = JSON.parse(badges);
@@ -1750,7 +1792,7 @@ const post = (port, body) =>
         W = 320; unlockStages(${stage});
         store(signalFor(${stage}).key, "1".repeat(${bank})); selectStage(${stage}); press();
         land(mkNode(0, -600, 20), true, 0, 20, 0);
-        w.runT += 1;
+        w.runT += 1; scrT += 1;
         const stars = [], marks = [], letters = [];
         text = (c, x, y, size) => { if (c !== "‹") letters.push({ x, y: y - size * .36 }); };
         let links = 0;
@@ -1765,8 +1807,8 @@ const post = (port, body) =>
       const pending = lines[stage].replaceAll(" ", "").slice(prefix.length + 1);
       assert.equal(marks.map(m => m.width === m.height ? "." : "-").join(""), Array.from(pending, code).join(""),
         "the active stars replace their own code and later letters retain their patterns");
-      assert(marks.every(m => m.height === marks[0].height && Math.abs(m.y + m.height / 2 - stars[0].y) < .01 &&
-        m.x >= 44 && m.x + m.width <= 276), "the next marks share the star baseline");
+      assert(marks.every(m => m.height === marks[0].height &&
+        m.x >= 44 && m.x + m.width <= 276), "the next word stack fits beside the answer");
       const previous = letters.at(-1);
       assert(stars.every(s => Math.abs(s.y - previous.y) < .01 && s.x - s.r > previous.x &&
         s.x + s.r < marks[0].x), "inline stars fit between the earned and unearned letters");
@@ -1783,7 +1825,7 @@ const post = (port, body) =>
       text = (c, x, y) => { if (c !== "‹") anchors.push([c, x, y]); };
       drawQuestStars = (row, x, y) => cues.push([row.letter, x, y]);
       const sample = () => {
-        anchors.length = 0;
+        anchors.length = 0; scrT += .3;
         drawJourney(1);
         return anchors.slice(-2);
       };

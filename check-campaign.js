@@ -530,9 +530,8 @@ vm.runInContext(`
     wait();
     assert.equal(w.p.wordStreak, last + Number(s.marks.length > before && !!s.beats[s.marks.length - 1].boundary));
     if (last !== w.p.wordStreak) {
-      const { ends, start, letter, count } = visibleLines(10, 232, .8);
-      const limit = s.words.slice(0, ends[start + count - 1]).join("").length;
-      assert(letter <= s.index && s.index < limit, "the next word has a visible slot");
+      const hud = journeyLayout(.8), pose = wordPose(hud, hud.index, true);
+      assert(hud.target === s.index && Math.abs(pose.focus) + pose.gap / 2 <= hud.width / 2, "the next word has a visible slot");
     }
   }
   assert.equal(morseCalls.length, 1, "six clean words call only the first letter");
@@ -1010,7 +1009,7 @@ vm.runInContext(`
         active.index = at;
         const { start, count, letter, ends: windowEnds } = visibleLines(anthologyStart + index, room, u);
         const end = active.words.slice(0, windowEnds[start + count - 1]).join("").length;
-        assert(count <= 3 && letter <= at && at < end, "the active letter stays on screen");
+        assert(count <= 4 && letter <= at && at < end, "the active letter stays in the trail preview");
       }
       active.index = 0;
     }
