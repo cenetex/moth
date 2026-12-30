@@ -4490,6 +4490,13 @@
         return { index, open, count, end, columns, edge: -gap / 2, first, gap,
           skip: stack?.line ?? 0 };
       }
+      function wordFocus({ width, pitch }, pose, text) {
+        const available = width - pose.gap;
+        const preview = pose.columns * pitch;
+        const offset = (text - preview) / 2;
+        const room = available / 2 - Math.min(preview, pitch);
+        return Math.min(room, Math.max(offset, text - available / 2 + 8));
+      }
       const WORD_CLOSE = .24;
       function inlineLetters(layout, start, end, room) {
         const { s, stacks } = layout, widths = s.verseLayout.widths;
@@ -4549,11 +4556,7 @@
           const active = Math.max(0, spanTo(p.count) - spanTo(cut));
           const trailing = last && !carry ? (1 - last.rise) * (spanTo(Math.min(cut, p.count)) - spanTo(last.line.start)) : 0;
           const text = carry ? spanTo(p.count) - spanTo(last?.line.start) : active + trailing;
-          const available = width - p.gap;
-          const preview = p.columns * pitch;
-          const offset = (text - preview) / 2;
-          const room = available / 2 - Math.min(preview, pitch);
-          return Math.min(room, Math.max(offset, text - available / 2 + 8));
+          return wordFocus(layout, p, text);
         }
         const shift = mix(center(before), center(now));
         function position(p, i, group) {
