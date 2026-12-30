@@ -126,6 +126,25 @@ function campaignContext() {
   return ctx;
 }
 vm.runInContext(`
+  unlockStages(7);
+  selectStage(7);
+  press();
+  const s = signals[7];
+  for (let i = 0; i < 100 && !w.p.node; i++) step();
+  assert.equal(morseCalls[0].row.letter, "W");
+  assert.equal(s.marks, "", "landing to start W leaves its dot for the player");
+  for (const mark of [1, 2, 2]) {
+    assert.equal(inputMark(), mark);
+    keyDown("Space", 0);
+    keyUp("Space", mark === 1 ? 60 : 300);
+  }
+  for (let i = 0; i < 400 && w.p.keyFlight; i++) step();
+  assert.equal(s.index, 1);
+  assert.equal(s.marks.length, 3);
+  assert.equal(w.p.keyStreak, 3);
+`, campaignContext());
+storage.clear();
+vm.runInContext(`
   press();
   assert.equal(morseCalls.length, 0, "launch waits for the first hit");
   const tickToCatch = () => {
@@ -134,6 +153,7 @@ vm.runInContext(`
   };
   tickToCatch();
   assert.equal(nextMark(), 2);
+  assert(!signals[0].pairs.size, "the opening hit earns no half dash");
   assert.equal(keyFeedback(2, null).width, 24);
   assert.equal(keyFeedback(1, null).width, 8);
   assert.equal(keyFeedback(2, 0).width, 8);
@@ -168,7 +188,7 @@ vm.runInContext(`
   assert.deepEqual(morseCalls, [opening], "no O, T or H call on a clean chain");
   assert(w.gate && !nextMark());
   assert.equal(signals[0].index, 4);
-  assert.equal(keyed.join(), "2,4,6,8,10,12,13,14,15,16", "every dash earns two centre hits, every dot one");
+  assert.equal(keyed.join(), "3,5,7,9,11,13,14,15,16,17", "every dash earns two centre hits, every dot one");
   assert.equal(campaignCleared(), 1);
   assert.equal(w.p.wordStreak, 1, "the final dot counts before the gate opens");
   draw = () => {};
@@ -177,9 +197,11 @@ vm.runInContext(`
   flyThrough(16);
   assert.equal(w.stage, 1);
   assert.equal(w.p.wordStreak, 1, "a wormhole carries the count into MOON");
+  assert(!w.p.phraseActive, "the next phrase waits for contact");
   assert.deepEqual(morseCalls, [opening], "no call on emergence");
   tickToCatch();
   assert.deepEqual(morseCalls, [opening], "crossing with a streak stays quiet");
+  assert(!signals[1].pairs.size, "a quiet arrival still leaves the opening dash untouched");
   press();
   assert.equal(w.p.wordStreak, 1, "the setup leap is free");
   die("test");
@@ -219,7 +241,7 @@ vm.runInContext(`
   for (let i = 0; i < 900 && !w.gate; i++) step();
   assert(w.gate && s.index === 4, "a buffered MOTH opens the wormhole");
   assert.equal(morseCalls.length, 1, "queued answers add no calls");
-  assert.equal(w.p.hops, 16);
+  assert.equal(w.p.hops, 17);
   assert.equal(w.p.keyStreak, 10);
   assert.equal(w.p.wordStreak, 1);
   assert(!keyQueue.length && !keyPress);
@@ -307,7 +329,7 @@ vm.runInContext(`
     }
   };
   const ms = t => Math.round(t * 1000);
-  for (const [code, expected] of [["es", ".--."], ["ru", "--"], ["zh", "--... ...-- --... -.."]]) {
+  for (const [code, expected] of [["es", ".--."], ["ru", "--"], ["zh", "--..."]]) {
     const before = tones.length;
     setLang(code);
     assert.equal(tones.length, before, "browsing stages is silent");
@@ -323,8 +345,7 @@ vm.runInContext(`
     for (const [i, m] of marks.entries()) {
       if (i) {
         const gap = ms(m.at - marks[i - 1].end);
-        assert(gap === 100 || gap === 300);
-        if (gap === 300) pattern += " ";
+        assert.equal(gap, 100);
       }
       ac.currentTime = m.at - .01;
       assert.equal(calledMark(row), -1);
@@ -412,6 +433,10 @@ vm.runInContext(`
   assert.equal(s.marks, "111111", "a miss on H keeps MOT");
   assert.equal(store(s.key), s.marks);
   assert(!store(s.key + ".row"));
+  land(mkNode(0, -400, 20), true, 0, 20, 0);
+  assert.equal(nextMark(), 1);
+  assert.equal(s.marks, "111111", "the recovery star leaves all four dots of H to play");
+  assert.equal(morseCalls.length, 2, "recovery keeps the existing retry call");
   beginSignal(s);
   assert.equal(s.index, 3);
   assert(s.rows[3].lit.every(mark => !mark), "the previous dots stay cleared after reload");
@@ -426,12 +451,13 @@ vm.runInContext(`
   press();
   for (let i = 0; i < 100 && !w.p.node; i++) step();
   assert.equal(nextMark(), 1);
+  assert.deepEqual(morseCalls[0].marks.map(m => m.i), [5,6,7,8,9], "only the expanded second digit calls on resume");
   s.pairs.add("drift");
   keyDown(1, 0);
   keyUp(1, 350);
   assert.equal(s.marks, "", "a Chinese retry starts at the first digit of the character");
   assert(!s.pairs.size && row.lit.every(mark => !mark));
-  assert.equal(morseCalls.at(-1).marks.length, row.needs.length);
+  assert.deepEqual(morseCalls.at(-1).marks.map(m => m.i), [0,1,2,3,4], "only the newly active first digit calls on retry");
 `, campaignContext());
 storage.clear();
 vm.runInContext(`
@@ -589,28 +615,30 @@ vm.runInContext(`
 storage.clear();
 const flight = campaignContext();
 flight.taps = [
-  [30, 134, 173, 226, 252, 296, 333, 359, 395, 440, 487, 517, 547, 598, 627, 664, 700],
-  [57, 99, 156, 197, 239, 282, 321, 358, 410, 437, 485, 527, 558, 583, 630, 651, 697, 745, 773],
-  [61, 87, 132, 171, 219, 266, 321, 375, 413, 451, 497, 532, 551, 599, 633, 691, 713, 748, 776, 803, 829,
-   868],
-  [58, 96, 136, 164, 212, 243, 300, 350, 385, 424, 435, 464, 487, 522, 535, 551, 576, 611, 631, 658, 703,
-   726, 779, 811, 851, 892, 936],
-  [57, 95, 137, 172, 232, 258, 291, 343, 379, 418, 446, 469, 485, 516, 548, 589, 614, 663, 687, 712, 744,
-   782, 833, 855, 893, 938, 979, 1018, 1044, 1064, 1085, 1102],
-  [57, 97, 155, 175, 209, 238, 293, 401, 439, 456, 498, 528, 553, 569, 628, 640, 680, 724, 766, 792, 817,
-   832, 856, 899, 916, 959, 977, 1012, 1042, 1098, 1146, 1193, 1232, 1273, 1290, 1313, 1413],
-  [55, 100, 150, 171, 192, 236, 255, 292, 311, 352, 386, 411, 455, 490, 515, 559, 595, 643, 669, 696, 742,
-   784, 830, 918, 947, 986, 1001, 1019, 1061, 1098, 1144, 1177, 1195, 1219, 1243, 1295, 1334, 1384, 1419, 1449, 1470],
-  [56, 97, 179, 212, 256, 283, 296, 337, 366, 409, 432, 475, 520, 564, 593, 618, 654, 704, 731, 776, 799,
-   859, 896, 920, 946, 976, 1023, 1055, 1093, 1135, 1160, 1208, 1246, 1282, 1312, 1341, 1381, 1417, 1451, 1490, 1511, 1567,
-   1589, 1624],
-  [56, 97, 179, 212, 256, 283, 296, 337, 366, 409, 432, 475, 520, 564, 593, 618, 654, 704, 731, 776, 799,
-   859, 896, 920, 946, 976, 1023, 1055, 1093, 1135, 1160, 1202, 1240, 1263, 1301, 1335, 1373, 1400, 1451, 1564, 1631, 1673,
-   1705, 1726, 1775, 1817, 1859, 1902, 1936, 1954, 1983, 2029, 2056],
-  [56, 137, 177, 202, 228, 275, 309, 359, 422, 469, 510, 539, 574, 600, 638, 681, 711, 740, 794, 835, 873,
-   909, 956, 985, 1028, 1081, 1108, 1131, 1173, 1226, 1246, 1278, 1296, 1311, 1324, 1368, 1400, 1452, 1492, 1542, 1568, 1605,
-   1663, 1731, 1770, 1819, 1837, 1863, 1879, 1941, 1966, 1986, 2021, 2064, 2095, 2133, 2176, 2216, 2233, 2267, 2305, 2316, 2348,
-   2414, 2456, 2519, 2545, 2578, 2599]
+  [30, 134, 190, 247, 281, 315, 364, 407, 445, 488, 534, 556, 585, 601, 637, 652, 678, 722],
+  [57, 99, 139, 159, 206, 250, 275, 310, 330, 371, 400, 445, 469, 492, 513, 553, 576, 631, 680, 724],
+  [61, 87, 133, 171, 219, 272, 303, 313, 362, 396, 444, 502, 554, 590, 611, 669, 704, 746, 770, 794, 833,
+   858],
+  [58, 96, 136, 164, 204, 283, 324, 352, 387, 433, 479, 511, 535, 546, 596, 627, 669, 698, 724, 761, 792,
+   835, 850, 892, 924, 968, 1001, 1015, 1047, 1079, 1132],
+  [57, 95, 137, 172, 231, 255, 296, 337, 373, 392, 421, 439, 470, 594, 606, 622, 667, 693, 711, 746, 771,
+   804, 844, 868, 895, 938, 955, 980, 1014, 1049, 1075, 1099],
+  [57, 97, 155, 175, 209, 258, 363, 400, 441, 492, 548, 572, 605, 639, 673, 696, 743, 788, 810, 833, 876,
+   898, 918, 974, 997, 1019, 1040, 1085, 1114, 1152, 1199, 1219, 1266, 1287, 1328, 1351, 1387, 1483, 1498, 1547, 1568, 1617,
+   1675, 1722, 1733, 1766],
+  [55, 100, 150, 171, 192, 236, 255, 292, 311, 352, 386, 417, 448, 496, 534, 565, 603, 643, 655, 697, 721,
+   761, 842, 891, 940, 963, 1063, 1100, 1159, 1202, 1226, 1244, 1285, 1307, 1350, 1384, 1419, 1449, 1474, 1502, 1518, 1542,
+   1583, 1603, 1635, 1653, 1691],
+  [56, 97, 154, 186, 242, 265, 320, 364, 393, 428, 468, 503, 535, 550, 571, 595, 643, 686, 713, 751, 762,
+   803, 833, 850, 897, 943, 977, 1025, 1051, 1086, 1131, 1177, 1232, 1299, 1329, 1349, 1398, 1443, 1468, 1517, 1547, 1593,
+   1624, 1659, 1693, 1706, 1746, 1769],
+  [56, 97, 154, 186, 242, 265, 320, 364, 393, 428, 468, 503, 535, 550, 571, 595, 643, 686, 713, 751, 762,
+   803, 833, 850, 897, 943, 977, 1025, 1051, 1086, 1131, 1177, 1232, 1301, 1344, 1378, 1407, 1446, 1495, 1600, 1636, 1699,
+   1738, 1753, 1768, 1782, 1835, 1867, 1882, 1910, 1957, 2004, 2032, 2049, 2167, 2196, 2220, 2300, 2345, 2369, 2402],
+  [56, 115, 166, 214, 247, 280, 300, 339, 381, 430, 460, 476, 513, 537, 581, 602, 631, 654, 687, 727, 759,
+   802, 839, 866, 903, 935, 976, 1074, 1094, 1121, 1147, 1185, 1249, 1279, 1299, 1341, 1374, 1403, 1443, 1468, 1520, 1540,
+   1558, 1603, 1625, 1685, 1739, 1845, 1901, 1931, 1976, 2032, 2053, 2092, 2128, 2170, 2187, 2226, 2251, 2290, 2327, 2386, 2423,
+   2458, 2473, 2521, 2569, 2594, 2630, 2671, 2700, 2751, 2819, 2889, 2952]
 ];
 vm.runInContext(`
   draw = () => {};
@@ -717,6 +745,7 @@ vm.runInContext(`
   unlockStages(2); selectStage(2); press();
   const s = signals[2];
   const hit = (type, cr = 0) => land(mkNode(0, -400, 20, { type }), !cr, cr, 20, 0);
+  hit("plain");
   hit("drift");
   hit("plain"); hit("drift");
   assert(s.pairs.has("plain") && s.pairs.has("drift"), "two colors can wait on one dash");
@@ -733,11 +762,13 @@ vm.runInContext(`
   assert.equal(s.best.join(""), "20000");
   assert.equal(s.rows[1].lit[0], "drift", "a saved dot keeps its color");
   const plain = () => land(mkNode(0, -400, 20), true, 0, 20, 0);
+  plain();
+  assert.deepEqual(s.rows[1].lit, ["drift","","",""], "resuming leaves the saved dot alone");
   for (let i = 0; i < 4; i++) plain();
   assert.equal(s.best[1], kindRank.drift);
   while (s.index < s.rows.length) plain();
   leaveSky(); selectStage(2); press();
-  plain(); plain(); plain();
+  plain(); plain(); plain(); plain();
   assert.equal(s.best[0], kindRank.drift, "a lower replay cannot dim a letter");
 `, campaignContext());
 storage.clear();
@@ -795,7 +826,7 @@ vm.runInContext(`
   press();
   const hit = () => land(mkNode(0, -400, 20), true, 0, 20, 0);
   const goal = signals[2];
-  for (let i = 0; i < 5; i++) hit();
+  for (let i = 0; i < 6; i++) hit();
   assert.equal(goal.index, 1, "A is complete before L starts");
   assert.deepEqual(goal.rows[1].lit, ["plain","","",""], "the dash of L must precede its last two dots");
   assert.equal(goal.pairs.size, 1);
@@ -821,6 +852,8 @@ vm.runInContext(`
   step();
   assert(!w.gate, "points cannot open a Worlds wormhole");
   const hit = () => land(mkNode(0, -400, 20), true, 0, 20, 0);
+  hit();
+  assert(!goal.pairs.size, "resuming a dash requires both hits");
   hit(); hit();
   assert.deepEqual(goal.rows[1].lit, ["plain","plain","",""], "two fresh hits complete the dash after a reload");
   hit(); hit();
@@ -830,14 +863,14 @@ vm.runInContext(`
   unlockStages(1); selectStage(1); press();
   const m = signals[1].rows[0];
   const catchStar = (cr = 0) => land(mkNode(0, -400, 20), !cr, cr, 20, 0);
-  catchStar(); catchStar(); catchStar(); catchStar(9);
+  catchStar(); catchStar(); catchStar(); catchStar(); catchStar(9);
   assert(m.lit[0] && !m.lit[1] && !signals[1].pairs.size, "a graze keeps the first dash and breaks the next pair");
 `, campaignContext());
 vm.runInContext(`
   unlockStages(1); selectStage(1); press();
   const goal = signals[1];
   assert(goal.rows[0].lit[0] && !goal.rows[0].lit[1], "reload restores one completed dash of M");
-  for (let i = 0; i < 2; i++) land(mkNode(0, -400, 20, { type: "drift" }), true, 0, 20, 0);
+  for (let i = 0; i < 3; i++) land(mkNode(0, -400, 20, { type: "drift" }), true, 0, 20, 0);
   assert.equal(goal.index, 1, "a different kind of pair finishes M");
 `, campaignContext());
 storage.clear();

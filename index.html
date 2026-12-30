@@ -814,7 +814,7 @@
         }
         const offset = signal.marks.length;
         if (!offset || signal.beats[offset - 1].boundary)
-          w.p.cleanWord = w.p.keyFlight || w.p.hops === 1;
+          w.p.cleanWord = !!w.p.keyFlight;
         row.lit[group] = kind;
         signal.marks += kindRank[kind];
         if (!row.lit.includes("")) {
@@ -1368,13 +1368,15 @@
         const last = morseCalls.at(-1);
         let at = now + delay;
         if (last) at = Math.max(at, last.until);
-        for (let i = 0; i < row.needs.length; i++) {
+        const first = row.lit.indexOf("");
+        if (first < 0) return;
+        const limit = row.ends.find(end => end > first);
+        for (let i = first; i < limit; i++) {
           if (row.lit[i]) continue;
           const end = at + MORSE_UNIT * (row.needs[i] === 2 ? 3 : 1);
           marks.push({ i, at, end });
-          at = end + MORSE_UNIT * (row.ends.includes(i + 1) ? 3 : 1);
+          at = end + MORSE_UNIT;
         }
-        if (!marks.length) return;
         w.p.heardCall = true;
         morseCalls.push({ row, marks, until: marks.at(-1).end + 3 * MORSE_UNIT });
         if (!ac) return;
@@ -2634,6 +2636,7 @@
           pot: { score: 0, peak: 0, bounceN: 0, free: 0, zoneTop: 0 },
           combo: 0,
           maxCombo: 0,
+          needsPerch: true,
           cleanWord: false,
           wordStreak: 0,
           wordAt: -1,
@@ -2770,14 +2773,16 @@
       function inputMark() {
         return w.p.keyFlight ? queuedPosition().mark : nextMark();
       }
+      const keyRange = 395;
+      const keyCandidate = n => n !== w.p.node && !n.gone && !n.eaten && !n.seen && !n.con && !n.rev && !n.burn;
       function keyTarget(kind) {
         const m = w.p, radial = far(m.x, m.y);
-        let target = null, best = Infinity;
+        const dash = !kind && nextMark() === 2 && !STAGES[w.stage].plain;
+        let target = null, best = Infinity, fallback = null, nearest = Infinity;
         for (const n of w.nodes) {
-          if (n === m.node || n.gone || n.eaten || n.seen || n.con || n.rev || n.burn ||
-            (kind && starKind(n) !== kind)) continue;
+          if (!keyCandidate(n) || (kind && starKind(n) !== kind)) continue;
           const dx = n.x - m.x, dy = n.y - m.y, d = far(dx, dy);
-          if (d < n.r || d > 395) continue;
+          if (d < n.r || d > keyRange) continue;
           const outward = far(n.x, n.y) - radial;
           const clear = (x, y, r) => {
             const t = clamp01(((x - m.x) * dx + (y - m.y) * dy) / (d * d));
@@ -2785,9 +2790,17 @@
           };
           if (!clear(0, 0, w.hz) || w.holes.some(h => !clear(h.x, h.y, h.r))) continue;
           const cost = d - .65 * outward + (n.power === "comet" ? 160 : 0);
-          if (cost < best) { target = n; best = cost; }
+          if (cost >= best) continue;
+          if (dash && !signals[w.stage].pairs.has(starKind(n)) && !w.nodes.some(other =>
+            other !== n && keyCandidate(other) && starKind(other) === starKind(n) &&
+            within(other.x - n.x, other.y - n.y, keyRange))) {
+            if (cost < nearest) { fallback = n; nearest = cost; }
+            continue;
+          }
+          target = n;
+          best = cost;
         }
-        return target;
+        return target || fallback;
       }
       function keyDown(id, at) {
         if (keyPress) return;
@@ -2829,6 +2842,7 @@
       function playMark(sent) {
         if (sent !== nextMark()) {
           resetLetter(signals[w.stage]);
+          w.p.needsPerch = true;
           press();
           callLetter(.12);
           return;
@@ -2846,7 +2860,10 @@
       }
       function breakRhythm() {
         clearKeys();
-        if (w.p.keyStreak) w.p.heardCall = false;
+        if (w.p.keyStreak) {
+          w.p.needsPerch = true;
+          w.p.heardCall = false;
+        }
         w.p.cleanWord = false;
         w.p.keyStreak = w.p.wordStreak = w.p.wordEnd = 0;
         w.p.keyBurst = null;
@@ -2975,7 +2992,7 @@
         pops = pops.filter((q) => q.was === undefined);
         pops.push({ was, n: w.p.pot.bounceN, text: w.p.pot.score, t: 0, life: 1.4, ...at });
       }
-      function land(n, perfect, cr, dx, dy) {
+      function land(n, perfect, cr, dx, dy, through = false) {
         const was = w.p.pot.score;
         w.p.node = n;
         if (inPublicWorld) resetLift(w.p);
@@ -2991,7 +3008,7 @@
         n.pulse = deep ? 2 : 1;
         const c = n.con;
         const inOrder = c && !n.seen && need(c).includes(n.k);
-        const fresh = !n.seen && !n.paid;
+        w.p.keyStar = null;
         const before = w.p.keyFlight ? signals[w.stage].marks : null;
         w.p.boostTo = null;
         if (c && !n.seen && !inOrder) {
@@ -3020,8 +3037,13 @@
           lightSign(n);
           w.p.hops++;
           if (soloCampaign && !w.gate) {
-            if (!w.p.heardCall && perfect && (!c || c.done)) callLetter();
-            recordSignal(n, cr);
+            if (perfect && !through && (!c || c.done)) {
+              w.p.keyStar = n;
+              w.p.phraseActive = true;
+              if (!w.p.heardCall) callLetter();
+            }
+            if (!w.p.keyStar || !w.p.needsPerch || c) recordSignal(n, cr);
+            if (w.p.keyStar) w.p.needsPerch = false;
           } else if (soloFlight()) recordLight(n, cr);
           if (w.slow > 0) w.slow--;
           if (!perfect && w.p.combo >= 3) beep(150, 0.22, "triangle", 0.08);
@@ -3086,7 +3108,6 @@
           }
         } else beep(196, 0.1, "sine", 0.07);
         w.p.signReady = !!inOrder && perfect && !c.done;
-        w.p.keyStar = soloCampaign && perfect && fresh && (!c || c.done) ? n : null;
         if (before !== null && !w.p.keyStar) breakRhythm();
         w.p.keyFlight = false;
         if (before !== null && w.p.keyStar && signals[w.stage].marks === before &&
@@ -3225,7 +3246,7 @@
       // Touch a star and fly on. A sign star out of turn is left as it is.
       function brush(n, cr, dx, dy) {
         if (!n.seen && (!n.con || need(n.con).includes(n.k)))
-          land(n, true, cr, dx, dy);
+          land(n, true, cr, dx, dy, true);
         w.p.node = null;
         w.p.from = n;
         w.p.left = false;
@@ -4349,16 +4370,18 @@
       }
       function drawJourney(u) {
         const back = journeyBack(u), width = W - 2 * back;
-        const half = (visibleLines(w.stage, width, u).count - 1) * phraseStep / 2;
+        const half = w.p.phraseActive ? (visibleLines(w.stage, width, u).count - 1) * phraseStep / 2 : 0;
         const y = (half + 16) * u;
-        shadeQuest(W / 2, y + 5 * u, W * 0.82, (half + 33) * u);
+        if (w.p.phraseActive) shadeQuest(W / 2, y + 5 * u, W * 0.82, (half + 33) * u);
         g.save();
         g.shadowColor = RATI.void;
         g.shadowBlur = 4 * u;
         text("‹", 24 * u, 31 * u, 24 * u, RATI.ink, 700);
         menu.hits.push([0, 0, back, back, leaveSky, "Leave"]);
-        drawPhrase(w.stage, W / 2, y, width, u);
-        drawWordStreak(W - back / 2, u);
+        if (w.p.phraseActive) {
+          drawPhrase(w.stage, W / 2, y, width, u);
+          drawWordStreak(W - back / 2, u);
+        }
         g.restore();
       }
       function drawWorld(u) {

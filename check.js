@@ -1537,6 +1537,23 @@ const post = (port, body) =>
     }
     const labels = [], hud = mkCanvas(labels);
     const hudGame = () => game("", "", { document: { getElementById: () => hud.canvas, querySelector: () => null } });
+    const activation = vm.runInContext(`(() => {
+      setLang("zh"); press();
+      const frames = [];
+      let group = "";
+      drawQuestStars = row => { group = row.needs.join(""); };
+      function sample() {
+        drawJourney(1);
+        frames.push([group, morseCalls.length]);
+      }
+      sample();
+      land(mkNode(0, -600, 20), false, 9, 20, 0);
+      sample();
+      land(mkNode(0, -600, 20), true, 0, 20, 0);
+      sample();
+      return JSON.stringify(frames);
+    })()`, hudGame());
+    assert.deepEqual(JSON.parse(activation), [["",0],["",0],["22111",1]], "first direct hit reveals and calls the active group");
     const journey = hudGame(), flight = hudGame();
     const trail = src => vm.runInContext(src, journey);
     const fly = src => vm.runInContext(src, flight);
@@ -1568,6 +1585,8 @@ const post = (port, body) =>
       fly(`selectStage(${i}); press()`);
       assert.equal(fly('signals[w.stage].rows.map(row => row.letter).join("")'), letters);
       if (i < 2) assert(fly('w.nodes.every(n => n.type === "plain")'), line + " opens on plain stars");
+      fly("hit()");
+      assert(fly("!signals[w.stage].marks && !signals[w.stage].pairs.size"), "the setup star leaves every mark unplayed");
       revealed("");
       if (!i) {
         fly('for (let j = 0; j < 13; j++) hit("plain", 7, true)');
@@ -1615,6 +1634,7 @@ const post = (port, body) =>
       const { stars, links, marks, last } = vm.runInContext(`(() => {
         W = 320; unlockStages(${stage});
         store(signalFor(${stage}).key, "1".repeat(${bank})); selectStage(${stage}); press();
+        land(mkNode(0, -600, 20), true, 0, 20, 0);
         w.runT += 1;
         const stars = [], marks = [];
         let links = 0, last;
@@ -1634,6 +1654,7 @@ const post = (port, body) =>
     }
     const [before, during, after] = vm.runInContext(`(() => {
       store(signals[0].key, "11"); selectStage(0); press();
+      land(mkNode(0, -600, 20), true, 0, 20, 0);
       function sample(t) {
         w.runT = t;
         const anchors = [], gaps = {};
