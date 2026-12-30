@@ -182,9 +182,9 @@ vm.runInContext(`
     const streak = keyed.length + 1;
     assert.equal(w.p.keyStreak, streak);
     assert.equal(w.p.keyBurst.count, streak % 2 ? streak : streak - 1, "only odd streaks fan out");
-    assert.equal(signals[0].points, keyed.length, "a launch alone gives no points");
+    assert.equal(signals[0].points, 0, "a launch alone gives no points");
     tickToCatch();
-    assert.equal(signals[0].points, streak, "a dot or a two-hop dash earns exactly one point");
+    assert.equal(signals[0].points, Number(streak === 10), "only the final landing scores MOTH");
     assert.equal(w.p.keyStreak, streak, "automatic hops do not count as inputs");
     keyed.push(w.p.hops);
   }
@@ -254,8 +254,8 @@ vm.runInContext(`
   assert(w.gate && s.index === 4, "a buffered MOTH opens the wormhole");
   assert.equal(morseCalls.length, 1, "queued answers add no calls");
   assert.equal(w.p.hops, 17);
-  assert.equal(s.points, 10, "a perfect MOTH scores ten despite seventeen landings");
-  assert.deepEqual(s.personal, { points: 10, streak: 1 });
+  assert.equal(s.points, 1, "a perfect MOTH scores once despite seventeen landings");
+  assert.deepEqual(s.personal, { points: 1, streak: 1 });
   assert.equal(w.p.keyStreak, 10);
   assert.equal(w.p.wordStreak, 1);
   assert(!keyQueue.length && !keyPress);
@@ -289,7 +289,7 @@ vm.runInContext(`
   const s = signals[0];
   assert.equal(s.index, 1);
   assert.equal(s.marks.length, 2, "queued error on O keeps the completed M");
-  assert.equal(s.points, 3, "the correct first dash in O stays scored across a reset");
+  assert.equal(s.points, 0, "a partial word has no score");
   assert.deepEqual(errors, [.11], "one low boop on the queued miss");
   assert(w.p.phraseActive, "a replay keeps the stars in view");
   assert.equal(played.join(""), "MO", "only the missed O is replayed");
@@ -492,13 +492,13 @@ vm.runInContext(`
   }
   for (let i = 0; i < 300 && w.p.keyFlight; i++) step();
   assert(!keyQueue.length && !w.p.keyStreak, "a queued miss drops later inputs");
-  assert.equal(s.points, 1, "only the second dot was right on its first attempt");
+  assert.equal(s.points, 0, "a partial digit earns no point");
   assert.equal(morseCalls.length, 3);
   checkRetry();
   s.marks = "";
   beginSignal(s);
   checkRetry();
-  assert.equal(s.points, 1, "neither saved colors nor a corrected Chinese digit inflate the score");
+  assert.equal(s.points, 0, "neither saved colors nor a corrected Chinese digit inflate the score");
 `, campaignContext());
 storage.clear();
 vm.runInContext(`
@@ -527,8 +527,10 @@ vm.runInContext(`
     for (let j = 0; j < (mark === 2 ? 18 : 5); j++) step();
     keyUp(1, mark === 2 ? 300 : 80);
     assert.equal(w.p.wordStreak, last, "releasing the key cannot credit a word");
+    assert.equal(s.points, last);
     wait();
     assert.equal(w.p.wordStreak, last + Number(s.marks.length > before && !!s.beats[s.marks.length - 1].boundary));
+    assert.equal(s.points, w.p.wordStreak, "a clean streak scores each word on landing");
     if (last !== w.p.wordStreak) {
       const hud = journeyLayout(.8), pose = wordPose(hud, hud.index, true);
       assert(hud.target === s.index && Math.abs(pose.focus) + pose.gap / 2 <= hud.width / 2, "the next word has a visible slot");
@@ -548,8 +550,15 @@ vm.runInContext(`
   breakRhythm();
   while (s.index < 22) hit();
   assert.equal(w.p.wordStreak, 0, "a partial word cannot start a new streak");
+  assert.equal(s.points, 6, "a missed word leaves the six earned points intact");
   while (s.index < 26) hit();
   assert.equal(w.p.wordStreak, 1, "the next complete word starts a fresh streak");
+  assert.equal(s.points, 7);
+  w.p.pot.free = 0;
+  const flight = w.p.pot.score;
+  bounceOff(0, -1, speed());
+  assert(w.p.pot.score < flight, "a rebound still costs flight energy");
+  assert.equal(s.points, 7, "rebounds cannot spend Morse points");
 `, campaignContext());
 storage.clear();
 vm.runInContext(`
@@ -565,11 +574,7 @@ vm.runInContext(`
   assert.equal(w.p.keyStreak, 0, "a wrong mark breaks the streak");
   assert.equal(signals[0].marks.length, 0);
   assert(!w.p.node && !w.p.keyFlight && !w.p.boostTo && w.p.canLift, "the wrong rhythm keeps the normal leap and recovery");
-  assert.equal(signals[0].points, 1);
-  const flight = w.p.pot.score;
-  bounceOff(0, -1, speed());
-  assert(w.p.pot.score < flight, "a rebound still costs flight energy");
-  assert.equal(signals[0].points, 1, "rebounds cannot spend Morse points");
+  assert.equal(signals[0].points, 0);
   leaveSky();
   selectBoard(false);
   keyDown("Enter", 10);
@@ -580,7 +585,8 @@ vm.runInContext(`
   selectStage(0);
   press();
   const s = signals[0];
-  assert.equal(s.points, 1, "first attempts survive reload even with no lit marks");
+  assert.equal(s.points, 0);
+  assert.equal(s.answers.slice(0, 2).join(""), "21", "first attempts survive reload even with no lit marks");
   for (let i = 0; i < 100 && !w.p.node; i++) step();
   for (const mark of "------....") {
     keyDown(1, 0);
@@ -588,12 +594,12 @@ vm.runInContext(`
   }
   for (let i = 0; i < 900 && !w.gate; i++) step();
   assert(w.gate);
-  assert.equal(s.points, 9, "replaying M cannot farm its first dash or repay its missed dash");
+  assert.equal(s.points, 0, "replaying M cannot repay its missed dash");
   leaveSky();
   selectStage(0);
   assert.equal(s.points, 0, "replaying a completed level resets first attempts");
-  assert.deepEqual(s.personal, { points: 9, streak: 0 }, "the corrected record survives a replay");
-  assert.deepEqual(morseResult(["12", "22", "1"], "11221"), { points: 4, streak: 2 });
+  assert(!s.personal, "an imperfect MOTH sets no record");
+  assert.deepEqual(morseResult(["12", "22", "1"], "11221"), { points: 2, streak: 2 });
 `, campaignContext());
 storage.clear();
 vm.runInContext(`
@@ -604,7 +610,11 @@ vm.runInContext(`
   w.p.keyFlight = true;
   for (let i = 0; i < 6; i++) hit();
   assert.deepEqual(s.rows[1].lit, ["plain","plain","",""], "a keyed L follows dot dash dot dot");
+  assert.equal(s.points, 1, "A counts before LAMP is complete");
+  store(s.key + ".record", s.pattern.join(""));
   beginSignal(s);
+  assert.equal(s.points, 1);
+  assert.deepEqual(s.personal, { points: 2, streak: 2 }, "old mark records rescore by word");
   assert.deepEqual(s.rows[1].lit, ["plain","plain","",""], "resume in Morse order");
 `, campaignContext());
 storage.clear();
@@ -1000,7 +1010,10 @@ vm.runInContext(`
       let first = 0;
       for (const end of ends) {
         const row = signalFor(anthologyStart + index).words.slice(first, end).join(" ");
-        assert(row.length && row.length <= room / u / 14 + 2, row);
+        const layout = signalFor(anthologyStart + index).codeLayout;
+        assert(row.length && layout.spans[ends.indexOf(end)] * u <= room + .01, row);
+        assert.equal(layout.columns.slice(first, end).map(c => c.height).join(","),
+          row.split(" ").map(word => word.length).join(","));
         first = end;
       }
       assert.equal(first, s.word.split(" ").length);
@@ -1299,6 +1312,8 @@ vm.runInContext(`
       assert(pattern.test(line.replace(/[0-9]/g, "")) && line.trim() === line && !line.includes("  "), stage.id + " " + code);
       assert.equal(s.letters.join(""), line.replaceAll(" ", ""));
       assert.equal(s.beats.length, s.rows.reduce((n,r) => n + r.needs.length, 0));
+      assert.equal(s.pattern.length, code === "zh" ? s.rows.length : s.words.length);
+      assert.equal(s.beats.filter(b => b.boundary).length, s.pattern.length);
       const cost = s.rows.reduce((n,r) => n + r.needs.reduce((a,b) => a+b, 0), 0);
       assert(cost > 0 && (stage.work || cost <= 200), stage.id + " " + code + " " + cost);
       if (stage.work) {
@@ -1325,11 +1340,13 @@ vm.runInContext(`
     selectStage(k + 1);
     const signal = signals[w.stage];
     const row = signal.rows[0];
+    w.p.keyFlight = true;
     for (const [i, need] of row.needs.entries()) {
       for (let hit = 1; hit <= need; hit++) {
         recordSignal({ type:"plain", r:20 }, 0);
         assert(row.lit.every((kind, j) => !!kind === (j < i || (j === i && hit === need))), code + " follows Morse order");
         assert(signal.rows.slice(1).every(r => !r.lit.some(Boolean)));
+        if (code === "zh") assert.equal(signal.points, Number(signal.index === 1), "four digits earn one point together");
       }
     }
     assert.equal(signal.index, 1);

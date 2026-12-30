@@ -125,7 +125,7 @@ const { stageIds, stages, letterKinds, phraseIds, morseResult } = vm.runInContex
     const word = levelText(stage, code);
     return {
       id: recordId(stage, code), word, mix: stage.mix, plain: stage.plain,
-      pattern: morsePattern(signalWords(stage, code, word)),
+      pattern: morsePattern(scoreWords(code, word)),
       legacy: legacyId(stage, code), excerpt: excerptText(stage, code),
       previous: code === "en" ? stage.previous : undefined,
     };
@@ -176,7 +176,7 @@ const byAccuracy = (a, b) => b.points - a.points || b.streak - a.streak;
 function stageAccuracy(stage, rules, id, answers) {
   if (!rules.board) {
     const hash = crypto.createHash("sha256").update(stage + ":" + rules.pattern.join(" ")).digest("hex");
-    rules.file = path.join(DATA, "morse.v1." + hash + ".json");
+    rules.file = path.join(DATA, "morse.v2." + hash + ".json");
     rules.board = fs.existsSync(rules.file) ? JSON.parse(fs.readFileSync(rules.file, "utf8")) : [];
   }
   const key = recordKey(id);
