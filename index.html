@@ -1455,6 +1455,8 @@
           marks.push({ i, at, end });
           at = end + MORSE_UNIT;
         }
+        w.p.phraseActive = true;
+        if (!w.p.starFlow) followTaps({ letter: s.index, slot: row.lit.indexOf("") });
         w.p.heardCall = true;
         morseCalls.push({ row, marks, until: marks.at(-1).end + 3 * MORSE_UNIT });
         if (!ac) return;
@@ -2940,6 +2942,7 @@
           resetGroup(s);
           w.p.needsPerch = true;
           press();
+          beep(165, .11, "sine", .14);
           callLetter(.12);
           return;
         }
@@ -2954,14 +2957,8 @@
         }
         launch(target, false, true);
       }
-      function foldPhrase() {
-        if (!w.p.phraseActive) return;
-        w.p.phraseActive = false;
-        w.p.foldAt = w.runT;
-      }
       function breakRhythm() {
         clearKeys();
-        foldPhrase();
         if (w.p.keyStreak) {
           w.p.needsPerch = true;
           w.p.heardCall = false;
@@ -3141,8 +3138,7 @@
           if (soloCampaign && !w.gate) {
             if (perfect && !through && (!c || c.done)) {
               w.p.keyStar = n;
-              if (n.power === "comet") foldPhrase();
-              else {
+              if (n.power !== "comet") {
                 if (!w.p.phraseActive) {
                   const s = signals[w.stage], row = s.rows[s.index];
                   if (row) followTaps({ letter: s.index, slot: row.lit.indexOf("") });
@@ -3411,7 +3407,6 @@
       // A black hole throws the moth back, along (ux, uy) from its centre.
       function rebound(ux, uy, v) {
         if (w.p.keyFlight) breakRhythm();
-        else if (w.p.keyStar) foldPhrase();
         w.p.keyFlight = false;
         w.p.keyStar = null;
         const k = w.p.vx * ux + w.p.vy * uy;
@@ -4207,12 +4202,13 @@
       function phraseLines(stage, width, u, onTrail = false) {
         const signal = signalFor(stage);
         const { wrap, cells, words, question } = signal;
-        const reserve = onTrail ? 0 : lang === "zh" ? 154 : 80;
-        const limit = Math.max(lang === "zh" ? 5 : 10, (width / u - reserve) / (lang === "zh" ? 23 : onTrail ? 14 : 18));
-        if (signal.layout?.width === width && signal.layout.u === u && signal.layout.onTrail === onTrail) return signal.layout.ends;
+        const limit = Math.max(8, width / u / (onTrail ? lang === "zh" ? 23 : 14 : 20));
+        const key = onTrail ? "codeLayout" : "slotLayout";
+        const cached = signal[key];
+        if (cached?.width === width && cached.u === u) return cached.ends;
         let ends = [words.length];
         if (!STAGES[stage].work) {
-          if (wrap && (cells * 20 + (onTrail ? 0 : 100)) * u > width) ends.unshift(wrap);
+          if (wrap && cells * 20 * u > width) ends.unshift(wrap);
         } else if (cells > limit) {
           // Balance whole words once per width. Decoding a letter never moves a line break.
           const cost = [], next = [];
@@ -4230,76 +4226,52 @@
           ends = [];
           for (let i = 0; i < words.length; i = next[i]) ends.push(next[i]);
         }
-        let widest = 0, first = 0, letter = 0;
+        let first = 0, letter = 0;
         const spans = ends.map(end => {
           let span = (end - first - 1) * 6 + (question && end === words.length ? 6 : 0);
-          let cells = (end - first - 1) * .72;
           while (first < end) {
             const count = words[first++].length;
-            cells += count;
-            for (let i = 0; i < count; i++) span += signal.rows[letter++].pitch;
+            for (let i = 0; i < count; i++) span += onTrail ? signal.rows[letter++].pitch : 8;
           }
-          widest = Math.max(widest, cells);
           return span;
         });
-        signal.layout = { width, u, ends, onTrail, widest, spans, longest: Math.max(...spans) };
+        signal[key] = { width, u, ends, spans, longest: Math.max(...spans) };
         return ends;
       }
       const phraseStep = 30;
       function visibleLines(stage, width, u, onTrail = false) {
-        const ends = phraseLines(stage, width, u, onTrail);
         const active = signalFor(stage);
-        const count = Math.min(ends.length, onTrail && H >= 600 * u ? 4 : 2);
-        let start = 0, letter = 0;
-        if (ends.length > count) {
-          // Keep the word that just lit up beside the next cue until its first mark lands.
-          const hold = !onTrail && w.p.wordEnd && w.p.wordEnd === active.index &&
-            active.beats[active.marks.length - 1]?.boundary;
-          const at = onTrail && cleared(stage) ? 0 : !onTrail && w.p.keyFlight && w.p.starFlow
-            ? w.p.starFlow.letter : active.index - (hold ? 1 : 0);
-          let next = 0;
-          while (start < ends.length - count) {
-            for (let i = start ? ends[start - 1] : 0; i < ends[start]; i++) next += active.words[i].length;
-            if (at < next) break;
-            letter = next;
-            start++;
-          }
+        const ends = phraseLines(stage, width, u, onTrail);
+        const rows = H >= 600 * u ? (onTrail ? 4 : 3) : 2;
+        const count = Math.min(ends.length, rows);
+        const typing = !onTrail && w.p.keyFlight ? queuedPosition() : null;
+        const target = Math.min(typing?.letter ?? active.index, active.rows.length - 1);
+        const at = onTrail && cleared(stage) ? 0 : target;
+        let start = 0, letter = 0, word = 0;
+        while (start + count < ends.length) {
+          const next = start + (onTrail ? 1 : count);
+          let end = letter;
+          while (word < ends[next - 1]) end += active.words[word++].length;
+          if (at < end) break;
+          start = next;
+          letter = end;
         }
-        return { ends, start, letter, count };
+        return { ends, start, letter, count, target, typing, ...(onTrail ? active.codeLayout : active.slotLayout) };
       }
-      function drawTelegraph(row, mid, y, width, u, size, live, pairs, compact = false, path = null, cursor = null, flow = null) {
-        const current = cursor == null ? row.lit.indexOf("") : Math.min(cursor, row.needs.length - 1);
-        const call = live ? calledMark(row) : -1;
-        const narrow = current < 0 ? width / 4 : width * .155;
-        let x = mid - width / 2, start = 0;
+      function drawCode(row, mid, y, unit, u, live, path = null, omit = -1) {
+        let start = 0;
         for (const [digit, end] of row.ends.entries()) {
-          const active = !compact && current >= start && current < end;
-          const span = compact ? width : active ? width - 3 * narrow : narrow;
-          if (active) {
-            const part = { needs: row.needs.slice(start, end), lit: row.lit.slice(start, end),
-              slots: row.slots.slice(start, end) };
-            const gap = Math.min(17 * u, (span - 4 * u) / questSpan(part));
-            const first = row.lit.indexOf("");
-            drawQuestStars(part, x + span / 2, y, gap, -1, live, first >= start && first < end ? pairs : null,
-              call - start, cursor == null ? null : cursor - start, flow, start);
-          } else {
-            const marks = row.marks.slice(start, end);
-            const length = marks.reduce((a, n) => a + n + 1, -1);
-            const unit = compact ? size : Math.min(size, span / 14.4);
-            const top = y - unit / 2 + (compact ? (digit - 1.5) * 4.1 * u : 0);
-            const color = compact && live ? RATI.mint : "#bfcee5";
-            let dx = x + (span - unit * length) / 2;
-            for (let i = start; i < end; i++) {
-              const w = unit * row.marks[i];
-              if (path) path.roundRect(dx, top, w, unit, unit / 2);
-              else {
-                const preview = i === cursor ? keyLight?.color : cursor != null && i < cursor ? RATI.mint : null;
-                panel(dx, top, w, unit, unit / 2, i === call ? RATI.flareLight : questColors[row.lit[i]] || preview || color);
-              }
-              dx += w + unit;
-            }
+          if (omit >= start && omit < end) { start = end; continue; }
+          let length = -1;
+          for (let i = start; i < end; i++) length += row.marks[i] + 1;
+          const top = y - unit / 2 + (row.ends.length > 1 ? (digit - 1.5) * 4.1 * u : 0);
+          let x = mid - unit * length / 2;
+          for (let i = start; i < end; i++) {
+            const w = unit * row.marks[i];
+            if (path) path.roundRect(x, top, w, unit, unit / 2);
+            else panel(x, top, w, unit, unit / 2, questColors[row.lit[i]] || (live ? RATI.mint : "#bfcee5"));
+            x += w + unit;
           }
-          if (!compact) x += span;
           start = end;
         }
       }
@@ -4309,124 +4281,97 @@
         const cached = codeShapes.get(row);
         if (cached && cached.unit === unit && cached.u === u) return cached.path;
         const path = new Path2D();
-        if (row.ends.length > 1) drawTelegraph(row, 0, 0, 0, u, unit, false, null, true, path);
-        else {
-          let x = -unit * row.units / 2;
-          for (const mark of row.marks) {
-            const length = mark * unit;
-            path.roundRect(x, -unit / 2, length, unit, unit / 2);
-            x += length + unit;
-          }
-        }
+        drawCode(row, 0, 0, unit, u, false, path);
         if (codeShapes.size >= 256) codeShapes.clear();
         codeShapes.set(row, { path, unit, u });
         return path;
       }
       function drawPhrase(stage, cx, y, width, u, onTrail = false, layout = null) {
         const active = signalFor(stage);
-        const { ends, start, letter, count: visible, expansion = onTrail ? 0 : 1, step = phraseStep * u } =
+        const { ends, spans, longest, start, letter, count, target, preview, step = phraseStep * u } =
           layout || visibleLines(stage, width, u, onTrail);
-        const { words, question, layout: { widest, spans, longest } } = active;
-        const room = lang === "zh" ? Math.min(154 * u, width * .55) : STAGES[stage].work ? Math.min(80 * u, width * .25)
-          : Math.min(80 * u, Math.max(0, width - widest * 16 * u));
-        // Size the ink once for the phrase, including space for the expanded answer.
-        const unit = Math.min((lang === "zh" ? 1.85 : 2.95) * u, (width - room * expansion) / longest);
-        const cell = (lang === "zh" ? 14.4 : 7.5) * unit;
-        const count = onTrail && cleared(stage) ? active.rows.length : active.index;
-        const typing = !onTrail && w.p.keyFlight ? queuedPosition() : null;
-        const flow = !onTrail && w.p.phraseActive && w.p.starFlow;
-        function decoded(i) {
-          if (i < 0) return 1;
-          if (i >= count) return 0;
-          return onTrail ? 1 : smooth(seg(w.runT, active.rows[i].revealed, 0.38));
-        }
-        function passed(i) {
-          if (!flow || flow.letter < count) return decoded(i);
-          if (i < flow.from) return 1;
-          if (i >= flow.letter) return 0;
-          return RM ? 1 : smooth((scrT - flow.since) / .18);
-        }
+        const slots = !onTrail && !preview;
+        const unit = Math.min((slots ? 2.5 : lang === "zh" ? 1.85 : 2.95) * u, width / longest);
+        const cell = (slots ? 8 : lang === "zh" ? 14.4 : 7.5) * unit;
+        const complete = onTrail && cleared(stage);
+        const { words, rows } = active;
         let j = letter;
-        function line(i, baseline) {
-          const from = i ? ends[i - 1] : 0, to = ends[i];
-          const punctuate = question && to === words.length;
-          let end = j;
-          for (let i = from; i < to; i++) end += words[i].length;
-          let entered = passed(j - 1);
-          const extra = room * expansion * (entered - passed(end - 1));
-          let x = cx - (spans[i] * unit + extra) / 2;
-          for (let i = from; i < to; i++) {
-            const current = j <= count && count < j + words[i].length;
-            const litWord = !onTrail && !RM && w.runT - w.p.wordAt < .78 && j + words[i].length === w.p.wordEnd;
-            const earned = onTrail && cleared(stage) ? wordRank(active.best, j, words[i].length) : null;
+        for (let line = start; line < Math.min(ends.length, start + count); line++) {
+          const baseline = y + (line - start - (count - 1) / 2) * step;
+          let x = cx - spans[line] * unit / 2;
+          for (let i = line ? ends[line - 1] : 0; i < ends[line]; i++) {
+            const litWord = slots && !RM && w.runT - w.p.wordAt < .78 && j + words[i].length === w.p.wordEnd;
+            const earned = complete ? wordRank(active.best, j, words[i].length) : null;
             for (let n = 0; n < words[i].length; n++, j++) {
-              const row = active.rows[j], live = j === count;
-              const cursor = typing && j >= count && j <= typing.letter
-                ? (j === typing.letter ? typing.slot : row.needs.length) : null;
-              const done = decoded(j);
-              const exit = passed(j);
-              const focus = expansion * (entered - exit);
-              const wave = flow?.letter === j ? flow : null;
-              const advance = row.pitch * unit + room * focus;
+              const row = rows[j], advance = slots ? cell : row.pitch * unit;
               const mid = x + advance / 2;
-              const reveal = flow && j < count && j < flow.letter
-                ? (1 - focus) * (.6 + .4 * done) : smooth((done - 0.61) / 0.39);
-              entered = exit;
               x += advance;
-              g.save();
-              if (focus > 0) {
-                const gap = Math.min(23 * u, (row.pitch * unit + room - 6 * u) / questSpan(row));
-                g.globalAlpha = smooth(focus / 0.3);
-                if (row.ends.length > 1) drawTelegraph(row, mid, baseline, advance, u, unit, live, active.pairs, false, null, cursor, wave);
-                else drawQuestStars(row, mid, baseline, gap * focus, -1, live, active.pairs, live ? calledMark(row) : -1, cursor, wave);
-              }
-              if (j > count && cursor == null && typeof Path2D !== "undefined" && Path2D.prototype.roundRect) {
-                g.translate(mid, baseline);
-                g.globalAlpha = 1;
-                g.fillStyle = current && row.ends.length === 1 ? RATI.ink : "#bfcee5";
-                g.fill(codeShape(row, unit, u));
-              } else if (j >= count && focus < 0.28 && row.ends.length > 1) {
-                g.globalAlpha = 1 - smooth(focus / .28);
-                drawTelegraph(row, mid, baseline, cell, u, unit, live, active.pairs, true, null, cursor);
-              } else if (j >= count && focus < 0.28) {
-                const call = live && !onTrail ? calledMark(row) : -1;
-                let dx = mid - unit * row.units / 2;
-                g.globalAlpha = 1 - smooth(focus / 0.28);
-                for (let k = 0; k < row.marks.length; k++) {
-                  const length = row.marks[k] * unit;
-                  const color = k === call ? RATI.flareLight : live ? (questColors[row.lit[k]] || RATI.mint) : (current ? RATI.ink : "#bfcee5");
-                  if (keyLight && (cursor == null ? live && k === row.lit.indexOf("") : k === cursor)) {
-                    g.save();
-                    g.shadowColor = keyLight.color;
-                    g.shadowBlur = 10 * u * keyLight.power;
-                    panel(dx, baseline - unit / 2, length, unit, unit / 2, keyLight.color);
-                    g.restore();
-                  } else panel(dx, baseline - unit / 2, length, unit, unit / 2, cursor != null && k < cursor && !row.lit[k] ? RATI.mint : color);
-                  dx += length + unit;
-                }
-              }
               const best = active.best[j], high = active.global[j], rank = earned ?? best;
               const color = rank ? KINDS[rank - 1][1] : RATI.ink;
-              if (reveal > 0) {
-                const size = Math.min(16 * u, cell * 0.81) * (0.45 + 0.55 * eOut(reveal));
-                if (reveal < 1) g.globalAlpha = reveal;
-                const sweep = litWord ? Math.sin(Math.PI * clamp01((w.runT - w.p.wordAt -
-                  .28 * (n + 1) / words[i].length) / .5)) : 0;
-                g.shadowColor = color;
-                g.shadowBlur = (2 + 7 * (1 - reveal) + 10 * sweep) * u;
-                text(row.letter, mid, baseline + (size * .36 - 2 * sweep * u), size, color, 800);
-                if (punctuate && j === active.rows.length - 1)
-                  text("?", mid + cell * 0.74, baseline + size * 0.36, size, color, 800);
-              }
+              g.save();
+              if (complete || j < active.index) {
+                if (!preview || j < preview.letter) {
+                  const size = Math.min(16 * u, cell * .81);
+                  const sweep = litWord ? Math.sin(Math.PI * clamp01((w.runT - w.p.wordAt -
+                    .28 * (n + 1) / words[i].length) / .5)) : 0;
+                  g.shadowColor = color;
+                  const flash = slots && !RM ? 1 - smooth((w.runT - row.revealed) / .32) : 0;
+                  g.shadowBlur = (2 + 10 * sweep + 7 * flash) * u;
+                  text(row.letter, mid, baseline + size * .36, size, color, 800);
+                  if (active.question && j === rows.length - 1)
+                    text("?", mid + cell * .74, baseline + size * .36, size, color, 800);
+                }
+              } else if (slots) {
+                const d = cell * .2;
+                g.lineCap = "round";
+                g.lineWidth = Math.max(1, cell * .085);
+                g.strokeStyle = j === target ? RATI.flareLight : j < target ? RATI.mint : "#8587a6";
+                g.beginPath();
+                for (const side of [-1, 1]) {
+                  g.moveTo(mid + side * d * .65, baseline - d);
+                  g.lineTo(mid + side * d * 1.5, baseline);
+                  g.lineTo(mid + side * d * .65, baseline + d);
+                }
+                g.stroke();
+              } else if (j > active.index && typeof Path2D !== "undefined" && Path2D.prototype.roundRect) {
+                g.translate(mid, baseline);
+                g.fillStyle = "#bfcee5";
+                g.fill(codeShape(row, unit, u));
+              } else drawCode(row, mid, baseline, unit, u, j === active.index, null,
+                preview && j === active.index ? row.lit.indexOf("") : -1);
               g.restore();
-              if (onTrail || expansion > .5) questStar(mid, baseline + 13 * u, Math.min((high ? 4.5 : 3.5) * u, cell * .32),
-                high ? KINDS[high - 1][1] : "#585574", high > 0 && best === high, 1);
+              if (!preview && (onTrail || w.p.phraseActive)) questStar(mid, baseline + 13 * u,
+                Math.min((high ? 4.5 : 3.5) * u, cell * .32), high ? KINDS[high - 1][1] : "#585574", high > 0 && best === high, 1);
             }
             x += 6 * unit;
           }
         }
-        for (let i = start; i < start + visible; i++)
-          line(i, y + (i - start - (visible - 1) / 2) * step);
+      }
+      function drawAnswer({ target, typing, width }, y, u) {
+        const s = signals[w.stage], row = s.rows[target];
+        if (s.index === s.rows.length) return;
+        const live = target === s.index;
+        const cursor = typing ? typing.letter > target ? row.needs.length : typing.slot : null;
+        const current = Math.min(cursor ?? row.lit.indexOf(""), row.needs.length - 1);
+        const digit = row.ends.findIndex(end => current < end);
+        const start = row.ends[digit - 1] || 0, end = row.ends[digit];
+        const part = row.ends.length === 1 ? row : { needs: row.needs.slice(start, end),
+          lit: row.lit.slice(start, end), slots: row.slots.slice(start, end) };
+        const gap = Math.min(23 * u, Math.min(width, 168 * u) / questSpan(part));
+        if (!w.p.phraseActive) {
+          const size = 6 * u;
+          let x = (W - gap * questSpan(part)) / 2;
+          part.needs.forEach((need, i) => {
+            const span = gap * questGroupSpan(need);
+            const length = need === 1 ? size : size + gap * QUEST_STEP;
+            panel(x + (span - length) / 2, y - size / 2, length, size, size / 2, questColors[part.lit[i]] || RATI.mint);
+            x += span + QUEST_SEP * gap;
+          });
+          return;
+        }
+        const flow = w.p.starFlow;
+        drawQuestStars(part, W / 2, y, gap, -1, live, live && row.lit.indexOf("") >= start ? s.pairs : null,
+          live ? calledMark(row) - start : -1, cursor == null ? null : cursor - start, flow?.letter === target ? flow : null, start);
       }
       function sentMark(ms) {
         return ms >= DASH_MS ? 2 : 1;
@@ -4524,25 +4469,30 @@
       }
       function journeyLayout(u) {
         const width = W - 2 * journeyBack(u);
-        const expansion = w.p.phraseActive ? 1 : RM || w.p.foldAt == null ? 0 : 1 - smooth((w.runT - w.p.foldAt) / .2);
-        if (expansion) return { ...visibleLines(w.stage, width, u), expansion, width, u, step: phraseStep * u };
-        const height = H * .28, cells = signals[w.stage].cells;
-        const scale = Math.min(u, Math.sqrt(width * height / (cells * 24 * 22)));
-        const ends = phraseLines(w.stage, width, scale, true);
-        const step = Math.min(22 * scale, height / ends.length);
-        return { ends, start: 0, letter: 0, count: ends.length, expansion, width, u: step / 22, step };
+        const layout = visibleLines(w.stage, width, u);
+        return { ...layout, expansion: w.p.phraseActive ? 1 : 0, step: phraseStep * u };
       }
       function drawJourney(u) {
         const back = journeyBack(u), layout = journeyLayout(u);
         const half = (layout.count - 1) * layout.step / 2, y = half + 16 * u;
-        shadeQuest(W / 2, y + 5 * u, W * 0.82, half + 33 * u);
+        const cue = y + half + 35 * u;
+        shadeQuest(W / 2, y + 12 * u, W * .82, half + 52 * u);
         g.save();
         g.shadowColor = RATI.void;
         g.shadowBlur = 4 * u;
         text("‹", 24 * u, 31 * u, 24 * u, RATI.ink, 700);
         menu.hits.push([0, 0, back, back, leaveSky, "Leave"]);
         drawPhrase(w.stage, W / 2, y, layout.width, layout.u, false, layout);
+        drawAnswer(layout, cue, u);
         if (w.p.phraseActive) drawWordStreak(W - back / 2, u);
+        else {
+          const { width } = layout, s = signals[w.stage], height = H * .28;
+          const scale = Math.min(u, Math.sqrt(width * height / (s.cells * 24 * 22)));
+          const ends = phraseLines(w.stage, width, scale, true);
+          const step = Math.min(22 * scale, height / ends.length);
+          drawPhrase(w.stage, W / 2, cue + 18 * u + (ends.length - 1) * step / 2, width, step / 22, false,
+            { ...s.codeLayout, preview: layout, start: 0, letter: 0, count: ends.length, step });
+        }
         g.restore();
       }
       function drawWorld(u) {

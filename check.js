@@ -1599,13 +1599,13 @@ const post = (port, body) =>
       return JSON.stringify({frames, total: signals[0].beats.length});
     })()`, hudGame());
     const {frames, total} = JSON.parse(activation);
-    assert.deepEqual(frames, [["",0,0,total],["",0,0,total],["22111",1,2,total-5],["",1,0,total]],
-      "show the full code until contact and again after a bump");
+    assert.deepEqual(frames, [["",0,0,total],["",0,0,total],["22111",1,2,0],["22111",1,2,0]],
+      "show the full code until contact and keep the called group open after a bump");
     const opening = vm.runInContext(`(() => {
       press();
       land(mkNode(0, -600, 20), true, 0, 20, 0);
       const radii = [];
-      questStar = (x, y, r) => radii.push(r);
+      questStar = (x, y, r, color, lit, stroke) => { if (stroke !== 1) radii.push(r); };
       questLink = () => {};
       const sample = t => {
         scrT = t;
@@ -1627,6 +1627,26 @@ const post = (port, body) =>
     assert(small[0] < rest[0] && pop[0] > rest[0] && pop[0] > pop[2], "linked stars pop from left to right");
     assert(tap[2] > rest[2] && tap[0] === rest[0], "a tap pulses the following dash");
     assert(opening.active === "O" && !opening.points, "open O while the two dashes for M are still in flight");
+    for (const language of ["es", "zh", "en", "ru"]) {
+      const samples = vm.runInContext(`(() => {
+        W = 390; H = 760;
+        setLang("${language}"); unlockStages(10); selectStage(10); press();
+        land(mkNode(0, -600, 20), true, 0, 20, 0);
+        const s = signals[10], positions = [];
+        drawQuestStars = (row, x, y) => positions.push([x, y]);
+        w.p.keyFlight = true;
+        for (let i = 1; i <= s.beats.length; i++) {
+          keyQueue.length = i - 1;
+          followTaps(queuedPosition());
+          scrT += .3;
+          drawJourney(1);
+        }
+        return { positions, total: s.beats.length };
+      })()`, hudGame());
+      assert.equal(samples.positions.length, samples.total);
+      assert(samples.positions.every(([x, y]) => Math.abs(x - 195) < .01 && y === samples.positions[0][1] && y > 30),
+        language + " keeps the next queued answer centered through word and group changes");
+    }
     const preview = vm.runInContext(`(() => {
       W = 390; H = 760;
       setLang("zh"); unlockStages(13);
@@ -1736,35 +1756,40 @@ const post = (port, body) =>
       })()`, hudGame());
       assert.equal(links, pairs);
       assert.equal(stars.length, pairs * 2);
-      assert.equal(marks.length, stage ? 3 : 4, "only the letters after the active one stay in Morse");
-      assert(stars.every(s => Math.abs(s.y - marks[0].y) < 1 && s.x - s.r > last && s.x + s.r < marks[0].x),
-        "linked stars replace the active letter between the decoded text and the next marks");
-      assert(last > 44 && marks.at(-1).right < 320, "the active group fits on a narrow phone");
+      assert.equal(marks.length, 0, "only the centered answer remains under the slots during play");
+      assert(stars.every(s => s.y === stars[0].y && s.y > 30 && s.x - s.r > 44 && s.x + s.r < 276),
+        "the answer has its own centered row on a narrow phone");
+      assert(Math.abs(stars[0].x + stars.at(-1).x - 320) < .01);
     }
-    const [before, during, after] = vm.runInContext(`(() => {
-      store(signals[0].key, "11"); selectStage(0); press();
-      land(mkNode(0, -600, 20), true, 0, 20, 0);
-      function sample(t) {
-        w.runT = t;
-        const anchors = [], gaps = {};
-        text = (s, x, y, size) => { if (s === "M") anchors.push(x, size); };
-        panel = (x, y, width, height) => { if (width <= height) anchors.push(x, width); };
-        drawQuestStars = (row, x, y, gap) => { gaps[row.letter] = gap; };
+    const fixed = vm.runInContext(`(() => {
+      W = 1046; H = 640;
+      setLang("es");
+      const stage = STAGES.findIndex((_, i) => i >= 10 && signalFor(i).letters.join("").startsWith("HUYENDELGRIS"));
+      unlockStages(stage);
+      const s = signalFor(stage), prefix = "HUYENDELGRISDELCREPÚSCULOLO";
+      store(s.key, "1".repeat(s.rows[prefix.length].offset));
+      selectStage(stage); press();
+      const anchors = [], cues = [];
+      text = (c, x, y) => { if (c !== "‹") anchors.push([c, x, y]); };
+      drawQuestStars = (row, x, y) => cues.push([row.letter, x, y]);
+      const sample = () => {
+        anchors.length = 0;
         drawJourney(1);
-        return { anchors, gaps };
-      }
-      const start = sample(0);
-      for (let i = 0; i < 6; i++) recordSignal({ type: "plain", r: 20 }, 0);
-      return [start, sample(0.16), sample(0.5)];
+        return anchors.slice(-2);
+      };
+      const preview = sample();
+      land(mkNode(0, -600, 20), true, 0, 20, 0);
+      const active = sample();
+      keyDown(1, 0); keyUp(1, 60);
+      const missed = sample();
+      return { preview, active, missed, cues };
     })()`, hudGame());
-    assert.equal(before.anchors.length, 10, "M and the four dots of H are visible");
-    for (const frame of [during, after]) {
-      assert.equal(frame.anchors.length, before.anchors.length);
-      assert(frame.anchors.every((v, i) => Math.abs(v - before.anchors[i]) < 0.01),
-        "M and H stay fixed as O becomes a letter and T opens");
-    }
-    assert(before.gaps.O > during.gaps.O && during.gaps.O > 0 && after.gaps.T > during.gaps.T && during.gaps.T > 0,
-      "the stars of O shrink while the stars of T expand");
+    assert.equal(fixed.preview.map(a => a[0]).join(""), "LO");
+    assert.deepEqual(fixed.active, fixed.preview);
+    assert.deepEqual(fixed.missed, fixed.preview);
+    assert.equal(fixed.cues[0][0], "C");
+    assert.equal(fixed.cues[0][1], 523);
+    assert.deepEqual(fixed.cues[0], fixed.cues[1]);
     function marks(stage) {
       return trail(`(() => {
         const draw = panel, boxes = [];
