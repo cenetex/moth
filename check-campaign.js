@@ -281,12 +281,21 @@ vm.runInContext(`
   assert(keyPress && w.p.keyStreak === 1, "a hold survives landing");
   keyUp("Enter", 660);
   assert.equal(w.p.keyStreak, 2);
-  for (const duration of [300,60,300]) {
+  const s = signals[0];
+  for (const duration of [300,60]) {
     keyDown(1, 0);
     keyUp(1, duration);
   }
+  assert.deepEqual(errors, [.11], "boop on release before the previous dash lands");
+  assert(w.p.keyFlight && !inputMark() && !s.answers.slice(0, 3).includes("1"));
+  assert.equal(s.answers[3], "1", "the miss belongs to the second mark in O");
+  assert.equal(played.join(""), "M", "wait for earlier correct jumps before calling the retry");
+  keyDown(1, 0);
+  assert(!keyPress, "ignore further taps until the retry");
+  keyUp(1, 300);
+  const cue = queuedPosition();
+  assert(cue.letter === 1 && cue.slot === 1, "hold the cue on the missed mark");
   for (let i = 0; i < 300 && w.p.keyFlight; i++) step();
-  const s = signals[0];
   assert.equal(s.index, 1);
   assert.equal(s.marks.length, 2, "queued error on O keeps the completed M");
   assert.equal(s.points, 0, "a partial word has no score");
@@ -296,6 +305,18 @@ vm.runInContext(`
   assert.equal(morseCalls.at(-1).row, s.rows[1]);
   assert.equal(morseCalls.at(-1).marks.length, 3);
   assert(!keyQueue.length && !w.p.keyStreak && w.p.canLift, "drop later inputs and keep recovery on a miss");
+`, campaignContext());
+storage.clear();
+vm.runInContext(`
+  press();
+  for (let i = 0; i < 100 && !w.p.node; i++) step();
+  keyDown(1, 0); keyUp(1, 300);
+  keyDown(1, 0); keyUp(1, 60);
+  land(mkNode(0, -600, 20), true, 0, 20, 0);
+  land(mkNode(0, -800, 20, { power: "comet" }), true, 0, 20, 0);
+  assert(w.p.charged && w.p.node, "a queued retry keeps the comet ready for a manual leap");
+  assert(!signals[0].marks && !keyQueue.length && morseCalls.length === 2,
+    "a comet finishing the preceding dash still resets and recalls M");
 `, campaignContext());
 storage.clear();
 vm.runInContext(`
@@ -595,11 +616,47 @@ vm.runInContext(`
   for (let i = 0; i < 900 && !w.gate; i++) step();
   assert(w.gate);
   assert.equal(s.points, 0, "replaying M cannot repay its missed dash");
+  assert.equal(w.p.wordStreak, 0, "replaying a missed word cannot earn a clean streak");
   leaveSky();
   selectStage(0);
   assert.equal(s.points, 0, "replaying a completed level resets first attempts");
   assert(!s.personal, "an imperfect MOTH sets no record");
   assert.deepEqual(morseResult(["12", "22", "1"], "11221"), { points: 2, streak: 2 });
+`, campaignContext());
+storage.clear();
+vm.runInContext(`
+  press();
+  for (let i = 0; i < 100 && !w.p.node; i++) step();
+  keyDown(1, 0);
+  keyUp(1, 60);
+  leaveSky();
+  selectStage(0);
+  press();
+  const s = signals[0];
+  assert.equal(s.answers[0], "1");
+  for (let i = 0; i < 100 && !w.p.node; i++) step();
+  for (const mark of s.pattern[0]) {
+    keyDown(1, 0);
+    keyUp(1, mark === "2" ? 300 : 60);
+  }
+  for (let i = 0; i < 900 && !w.gate; i++) step();
+  assert(w.gate && s.best.every(Boolean), "the repaired word keeps its colors and opens the gate");
+  assert(!s.points && !w.p.wordStreak && !w.p.wordEnd, "a missed opening dash stays missed after re-entry");
+`, campaignContext());
+storage.clear();
+vm.runInContext(`
+  setLang("zh");
+  unlockStages(3);
+  selectStage(2);
+  press();
+  const s = signals[2];
+  attempt(s, s.rows[0], 0, 3 - s.rows[0].needs[0]);
+  w.p.keyFlight = true;
+  for (let i = 0; i < s.pattern.length; i++) {
+    while (s.index === i) recordSignal({ type: "plain", r: 20 }, 0);
+    assert.equal(s.points, i);
+    assert.equal(w.p.wordStreak, i, "Chinese starts a streak on the next clean character");
+  }
 `, campaignContext());
 storage.clear();
 vm.runInContext(`

@@ -925,10 +925,8 @@
           signal.pairs.add(kind);
           return;
         }
+        const points = signal.points, offset = signal.marks.length;
         if (w.p.keyFlight) attempt(signal, row, group, row.needs[group]);
-        const offset = signal.marks.length;
-        if (!offset || signal.beats[offset - 1].boundary)
-          w.p.cleanWord = !!w.p.keyFlight;
         row.lit[group] = kind;
         signal.marks += kindRank[kind];
         if (!row.lit.includes("")) {
@@ -943,7 +941,7 @@
           if (signal.index === signal.rows.length) finishAccuracy(signal);
           syncLetters(signal, improved);
           if (signal.beats[offset].boundary) {
-            if (w.p.cleanWord && w.p.keyFlight) {
+            if (signal.points > points) {
               w.p.wordStreak++;
               w.p.wordAt = w.runT;
               w.p.wordEnd = signal.index;
@@ -2754,7 +2752,6 @@
           combo: 0,
           maxCombo: 0,
           needsPerch: true,
-          cleanWord: false,
           wordStreak: 0,
           wordAt: -1,
           wordEnd: 0,
@@ -2858,7 +2855,7 @@
         burst(m.x, m.y, 12, RATI.mint, 145);
         beep(620, 0.13, "triangle", 0.08);
       }
-      const DASH_MS = 240;
+      const DASH_MS = 240, RETRY = 0;
       const keyQueue = [];
       let keyPress = null;
       function clearKeys() {
@@ -2876,7 +2873,9 @@
       // The current flight owns one mark, even between the two hits of a dash.
       function queuedPosition() {
         const s = signals[w.stage];
-        let skip = keyQueue.length + 1;
+        // A miss holds the cursor while the preceding flights finish.
+        const retry = keyQueue.at(-1) === RETRY;
+        let skip = keyQueue.length + (retry ? 0 : 1);
         for (let j = s.index; j < s.rows.length; j++) {
           const row = s.rows[j];
           if (j !== s.index && skip >= row.needs.length) {
@@ -2884,7 +2883,7 @@
             continue;
           }
           for (let i = 0; i < row.needs.length; i++)
-            if (!row.lit[i] && skip-- === 0) return { letter: j, slot: i, mark: row.needs[i] };
+            if (!row.lit[i] && skip-- === 0) return { letter: j, slot: i, mark: retry ? 0 : row.needs[i] };
         }
         return { letter: s.rows.length, slot: 0, mark: 0 };
       }
@@ -2954,8 +2953,16 @@
         const held = releaseKey();
         if (inputMark() !== held.mark) return;
         const sent = sentMark(at - held.at);
-        if (w.p.keyFlight) keyQueue.push(sent);
-        else playMark(sent);
+        const mark = sent === held.mark ? sent : RETRY;
+        if (mark === RETRY) {
+          beep(165, .11, "sine", .14);
+          const s = signals[w.stage];
+          const { letter, slot } = w.p.keyFlight ? queuedPosition() :
+            { letter: s.index, slot: s.rows[s.index].lit.indexOf("") };
+          attempt(s, s.rows[letter], slot, sent);
+        }
+        if (w.p.keyFlight) keyQueue.push(mark);
+        else playMark(mark);
         if (w.p.keyFlight) followTaps(queuedPosition());
       }
       // Move the cue with input. Only landings can reveal letters or grant points.
@@ -2973,13 +2980,11 @@
           since: moved ? scrT : last.since, from: moved ? last?.letter ?? letter : last.from };
       }
       function playMark(sent) {
-        if (sent !== nextMark()) {
-          const s = signals[w.stage], row = s.rows[s.index];
-          attempt(s, row, row.lit.indexOf(""), sent);
-          resetGroup(s);
+        if (sent === RETRY) {
+          resetGroup(signals[w.stage]);
           w.p.needsPerch = true;
-          press();
-          beep(165, .11, "sine", .14);
+          if (w.p.charged) breakRhythm();
+          else press();
           callLetter(.12);
           return;
         }
@@ -3000,7 +3005,6 @@
           w.p.needsPerch = true;
           w.p.heardCall = false;
         }
-        w.p.cleanWord = false;
         w.p.keyStreak = w.p.wordStreak = w.p.wordEnd = 0;
         w.p.keyBurst = null;
       }
@@ -3227,7 +3231,7 @@
           burst(
             deep ? n.x : w.p.x,
             deep ? n.y : w.p.y,
-            deep ? 40 : perfect ? 22 : 8,
+            deep ? 22 : perfect ? 14 : 8,
             perfect ? RATI.flareLight : "#2fe6ff",
             perfect ? 260 : 140,
           );
@@ -3258,7 +3262,7 @@
           if (second) launch(second, false, true);
         }
         if (before !== null && !w.p.keyFlight) {
-          if (!nextMark() || signals[w.stage].marks === before) clearKeys();
+          if (signals[w.stage].marks === before || (!nextMark() && keyQueue[0] !== RETRY)) clearKeys();
           else if (keyQueue.length) playMark(keyQueue.shift());
         }
         if (!soloCampaign && w.stage >= 0 && w.p.active) {
@@ -3480,7 +3484,7 @@
         rebound(ux, uy, v);
         if (!paid) {
           pops.push({ on: w.p, up: 40, text: t("FREE"), t: 0, life: 1.2, col: RATI.mint });
-          burst(w.p.x, w.p.y, 30, RATI.mint, 300);
+          burst(w.p.x, w.p.y, 16, RATI.mint, 300);
           beep(660, 0.3, "triangle", 0.12);
           beep(990, 0.35, "sine", 0.08);
           return;
@@ -3502,7 +3506,7 @@
           size: 32,
           life: 1.8,
         });
-        burst(w.p.x, w.p.y, 30, "#ff3ca0", 300);
+        burst(w.p.x, w.p.y, 16, "#ff3ca0", 300);
         beep(330, 0.3, "triangle", 0.14);
         beep(660, 0.35, "sine", 0.1);
       }
@@ -4555,7 +4559,8 @@
           if (i < index && digit && !leaving) continue;
           const past = letter < cut && !digit ? lifted.find(l => letter >= l.line.start && letter < l.line.end) : null;
           if (letter < cut && !past && !leaving) continue;
-          let x = mix(position(before, i, group), position(now, i, group));
+          const from = position(before, i, group), to = position(now, i, group);
+          let x = leaving ? from + (to - from) * eOut(t) : mix(from, to);
           if (past) {
             const align = smooth((past.rise - .22) / .78);
             const dest = past.line.x[letter - past.line.start];
@@ -4571,14 +4576,14 @@
           const mid = W / 2 + x * u;
           const top = y + u * mix(stackY(before, i, group), stackY(now, i, group));
           const edge = width / 2 - Math.abs(x);
-          const focus = active ? before.open && i === before.index ? 1 : t : leaving ? 1 - t : 0;
+          const focus = active ? before.open && i === before.index ? 1 : t : leaving ? (1 - t) ** 2 : 0;
           g.save();
           if (active || leaving) {
             const live = active && letter === s.index, first = row.lit.indexOf("");
             if (part !== row) part.lit = row.lit.slice(start, end);
             const gap = Math.min(21, ((active ? now : before).gap - 6) / questSpan(part));
             g.globalAlpha = smooth(focus / .45);
-            drawQuestStars(part, mid, top, gap * u * (.12 + .88 * focus), -1, live,
+            drawQuestStars(part, active ? W / 2 : mid, y, gap * u * (.12 + .88 * focus), -1, live,
               live && first >= start && first < end ? s.pairs : null,
               live ? calledMark(row) - start : -1, !active || cursor == null ? null : cursor - start,
               active && flow?.letter === letter ? flow : null, start);
@@ -4929,7 +4934,7 @@
               w.gate.bounced = true;
               resetLift(w.p);
               rebound(ux, uy, 300);
-              burst(w.p.x, w.p.y, 24, RATI.mint, 240);
+              burst(w.p.x, w.p.y, 12, RATI.mint, 240);
               beep(330, 0.32, "triangle", 0.08);
             } else bounceOff(ux, uy, speed() * 2.5);
           }
@@ -7088,24 +7093,50 @@ void main(){
         return { fore: spread(phase), hind: spread(phase - 0.8), sweep: 0, length: 1, bank: 0 };
       }
 
+      // Project only the next four frames. A near miss should never fold the wings.
+      function foldAt(m, dx, dy, r) {
+        const approach = dx * m.vx + dy * m.vy;
+        if (approach <= 0) return 0;
+        const gap = dx * dx + dy * dy - r * r, lead = STEP * 4;
+        if (gap > 2 * approach * lead) return 0;
+        const hit = approach * approach - gap * (m.vx * m.vx + m.vy * m.vy);
+        return hit > 0 ? 1 - smooth(gap / (approach + Math.sqrt(hit)) / lead) : 0;
+      }
+      function landingFold(m) {
+        let fold = foldAt(m, -m.x, -m.y, w.hz + 6);
+        if (!w.gate) for (const h of w.holes)
+          fold = Math.max(fold, foldAt(m, h.x - m.x, h.y - m.y, h.r));
+        if (m.comet) return fold;
+        const margin = catchMargin(), target = m.boostTo;
+        if (target) return Math.max(fold, foldAt(m, target.x - m.x, target.y - m.y, catchReach(target, target.r, margin)));
+        for (const n of w.nodes) {
+          if (n.gone || (n === m.from && !m.left) || sinking(n)) continue;
+          fold = Math.max(fold, foldAt(m, n.x - m.x, n.y - m.y, catchReach(n, n.r, margin)));
+        }
+        return fold;
+      }
+      function catchBeat(pose, age) {
+        if (age >= .26) return pose;
+        const flare = 1 - smooth((age - .024) / .112);
+        pose.fore += (1.22 - pose.fore) * flare;
+        pose.hind += (.55 + .59 * smooth(age / .05) - pose.hind) * (1 - smooth((age - .06) / .12));
+        pose.sweep *= 1 - flare;
+        pose.length += (.84 - pose.length) * flare + .08 * Math.sin(Math.PI * smooth((age - .08) / .18));
+        pose.flex = 2.6 * Math.sin(TAU * age / .26) * (1 - age / .26);
+        return pose;
+      }
+
       // Pose around the hit point. Never ease the heading or delay a tap.
       function mothPose(m, gather = 0) {
         if (inPublicWorld && m.canLift && canRecover(m)) return { ...wingBeat(0), fore: 1.22, hind: 1.14 };
         if (RM) return wingBeat(0);
+        const age = Math.max(0, w.stepN - Math.max(m.landAt, m.bounceAt) - 1) * STEP;
         if (m.node) {
           const pose = wingBeat(time * 17);
-          // Catch with wide wings, spring back, then settle into the orbit.
-          const age = clamp01(((w.stepN - m.landAt - 1) * STEP) / 0.26),
-            catchWing = Math.cos(age * TAU) * (1 - age) ** 2;
-          pose.fore += (1.18 - pose.fore) * catchWing;
-          pose.hind += (1.08 - pose.hind) * catchWing;
-          pose.length -= 0.16 * catchWing;
-          pose.bank = m.dir * 0.11 * (1 - catchWing);
-          // Spread before a possible boost without masking the landing.
-          const ready = age * gather;
-          pose.fore += (1.06 - pose.fore) * ready;
-          pose.hind += (0.96 - pose.hind) * ready;
-          return pose;
+          pose.bank = m.dir * .11 * smooth(age / .15);
+          pose.fore += (1.06 - pose.fore) * gather;
+          pose.hind += (.96 - pose.hind) * gather;
+          return catchBeat(pose, age);
         }
         // Strike a streamlined pose on launch, then open into a quicker beat.
         const rush = (1 - clamp01(m.fly / 0.2)) ** 2,
@@ -7120,6 +7151,15 @@ void main(){
           pose.hind += (0.29 + 0.85 * smooth((w.arrival - 0.07) / 0.13) - pose.hind) * weight;
           pose.sweep += (1 - flare - pose.sweep) * weight;
           pose.length += (1.36 - 0.41 * flare - pose.length) * weight;
+        }
+        if (m.state === "play") {
+          const fold = landingFold(m);
+          pose.fore += (.28 - pose.fore) * fold;
+          pose.hind += (.36 - pose.hind) * fold;
+          pose.sweep += (1 - pose.sweep) * fold;
+          pose.length += (1.26 - pose.length) * fold;
+          // A queued jump can take off on the same step as contact.
+          if (m.keyFlight || m.bounceAt > m.landAt) catchBeat(pose, age);
         }
         return pose;
       }
@@ -7243,7 +7283,7 @@ void main(){
         g.lineWidth = 0.9;
         g.lineCap = "round";
         g.beginPath();
-        const feeler = 5 - 2 * sweep;
+        const feeler = 5 - 2 * sweep + (pose.flex || 0);
         g.moveTo(4 * length, 0);
         g.quadraticCurveTo(8 * length, -1, 10 * length, -feeler);
         g.moveTo(4 * length, 0);
@@ -7913,9 +7953,10 @@ void main(){
         });
         return runs;
       }
-      function scrollPassage(passage, cx, top, opacity, move, shift) {
-        const { runs, layout, origins } = passage, { size, font } = layout;
-        const ink = smooth((move - .62) / .18);
+      function scrollPassage(passage, cx, top, opacity, turn, move, shift) {
+        const { runs, layout, origins } = passage, { size, font, height } = layout;
+        const ink = smooth((move - .56) / .36);
+        const focus = smooth(move / .44);
         g.textAlign = "center";
         for (const { value, x, y, span, word } of runs) {
           const from = word && origins?.get(word.first);
@@ -7923,8 +7964,8 @@ void main(){
           const target = top + y - size * .32;
           const center = from ? from.baseline + (target - from.baseline) * move : target - shift;
           if (center < -size) continue;
-          const show = word ? smooth((move - .08) / .48) : ink;
-          const alpha = opacity * (from ? from.opacity + (1 - from.opacity) * move : show);
+          const show = smooth((turn - .46 + .13 * y / height) / .42);
+          const alpha = opacity * (from ? from.opacity + (1 - from.opacity) * focus : show * (word ? 1 : ink));
           if (!alpha) continue;
           if (from && ink < 1) {
             const scale = 1 + (span / from.width - 1) * move;
@@ -7977,26 +8018,30 @@ void main(){
         const h = missing ? 0 : Math.min((spread ? W * .4 : width) / ratio, H * (spread ? .82 : .45));
         const gap = missing ? 0 : size * .94;
         const top = (H - h - gap - space) / 2;
-        const move = RM ? 1 : smooth(age / .82);
+        const turn = RM ? 1 : clamp01(age / .82);
+        const move = smooth(turn / .88);
         let y = spread ? (H - space) / 2 : top + h + gap;
         const start = passage.origins?.values().next().value?.baseline ?? 0;
         const shift = (1 - move) * (y + space - size * .6 - start);
         if (art) {
           const x = spread ? W * .25 : cx;
-          const settle = RM ? 1 : eOut(clamp01(age / .56));
-          g.shadowBlur = (1 - settle) * 24 * u;
+          const settle = smooth((turn - .42) / .58);
+          const drift = (1 - settle) * 12 * u;
+          g.globalAlpha = opacity * settle;
+          g.shadowBlur = (1 - settle) * 8 * u;
           g.shadowColor = RATI.flare;
-          const y = spread ? (H - h) / 2 + (1 - settle) * 12 * u : top - shift;
+          const y = spread ? (H - h) / 2 + drift : top - shift - drift;
           g.drawImage(...art, x - h * ratio / 2, y, h * ratio, h);
         }
         g.textAlign = "center";
         g.shadowColor = RATI.void;
         g.shadowBlur = 3 * u;
         if (title) {
+          g.globalAlpha = opacity * light;
           text(title, cx, y + 14 * u - shift, (work ? 11 : 14) * u, color);
           y += credit;
         }
-        scrollPassage(passage, cx, y, opacity, move, shift);
+        scrollPassage(passage, cx, y, opacity, turn, move, shift);
         g.restore();
       }
       function drawTranslation(cx, bottom, edge, u) {

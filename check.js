@@ -560,12 +560,23 @@ function flightAnimation() {
     const boost = mothPose(m);
     m.node = m.boostTo; m.boostTo = null; m.landAt = w.stepN - 1;
     const contact = mothPose(m);
-    w.stepN += 20;
+    w.stepN += 3;
+    const follow = mothPose(m);
+    w.stepN += 17;
   `);
   assert(run("ready.fore > orbit.fore && orbit.fore !== orbit.hind"), "the wings anticipate a boost and beat out of phase");
   assert(run("takeoff.length > cruise.length && boost.sweep > cruise.sweep"), "a boost holds the swept launch pose");
   assert(run("contact.fore > 1 && contact.length < 1 && mothPose(m).length === 1"), "the catch flares and settles");
 
+  assert(run("follow.hind > contact.hind && follow.flex > 0 && !mothPose(m).flex"),
+    "the hindwings and antennae follow the catch and come to rest");
+  assert(run(`
+    m.state = "play"; m.node = null; m.x = 0; m.y = -w.hz - 9;
+    m.vx = 0; m.vy = 300; w.nodes = []; w.holes = [];
+    const dive = mothPose(m);
+    m.vy = 0; m.vx = 300;
+    dive.fore < mothPose(m).fore && dive.length > mothPose(m).length
+  `), "fold on approach to the hole and stay open when flying past it");
   const calm = game("", "", { matchMedia: () => ({ matches: true }) });
   assert(vm.runInContext(`
     const still = JSON.stringify(mothPose(w.p, 1));
@@ -1469,13 +1480,16 @@ const post = (port, body) =>
   {
     const mkCanvas = (ink, colors) => {
       const attrs = {};
+      let alpha = 1;
       const pen = new Proxy(function () {}, {
         get: (_, key) => {
+          if (key === "globalAlpha") return alpha;
           if (key === "measureText") return (s) => ({ width: String(s).length * 7 });
           if (key === "fillText") return (s) => ink.push(String(s));
           return pen;
         },
         apply: () => pen, set: (_, key, value) => {
+          if (key === "globalAlpha") alpha = value;
           if (key === "fillStyle") colors?.push(value);
           return true;
         },
@@ -1675,6 +1689,8 @@ const post = (port, body) =>
     for (const pair of [stacks.a, stacks.b, stacks.c]) {
       assert.equal(pair.map(g => g[0]).join(""), "AL");
       assert(pair[0][1] < pair[1][1], "the two groups stay in reading order");
+      assert.deepEqual(pair[1].slice(1, 3), stacks.first[0].slice(1, 3),
+        "the next pattern blooms at the typing position from the first frame");
     }
     assert(stacks.a[0][3] > stacks.b[0][3] && stacks.b[0][3] > stacks.c[0][3], "A shrinks");
     assert(stacks.a[1][3] < stacks.b[1][3] && stacks.b[1][3] < stacks.c[1][3], "L expands");
@@ -2056,6 +2072,30 @@ const post = (port, body) =>
       assert.equal(frames.start.letters.length, 5);
       assert.equal(frames.page.stars.length, 2);
       assert(frames.moving.stars[1].y > frames.start.stars[1].y && frames.moving.stars[1].y < frames.page.stars[1].y);
+    }
+    {
+      const { mid, page, count } = vm.runInContext(`(() => {
+        W = 390; H = 780;
+        const stage = STAGES.findIndex(s => s.id === "bryusov:3");
+        unlockStages(stage);
+        const s = signalFor(stage);
+        store(s.key, "1".repeat(s.beats.length - 1));
+        selectStage(stage); press();
+        while (s.index < s.rows.length) recordSignal({type:"plain",r:20}, 0);
+        openWormhole();
+        w.runT = scrT = 2;
+        drawJourney(1);
+        function sample(age) {
+          const alpha = {};
+          recordStar = word => { alpha[word.first] = g.globalAlpha; };
+          drawPassage(w.gate.passage, 1, age);
+          return Object.values(alpha);
+        }
+        return { mid: sample(.4), page: sample(.82), count: s.units.length };
+      })()`, hudGame());
+      assert(mid.at(-1) > .9 && mid[0] < mid.at(-1) * .75, "the final line leads the returning verse");
+      assert.equal(page.length, count);
+      assert(page.every(a => a === 1), "all words and stars settle together on the page");
     }
     const moon = marks(1);
     const gap = i => moon[i].x - moon[i - 1].x - moon[i - 1].width;
