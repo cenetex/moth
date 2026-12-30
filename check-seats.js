@@ -65,11 +65,11 @@ function message(ws, type) {
   });
 }
 
-async function letters(stage, best, status = 200, client = "192.0.2.1", stages) {
+async function letters(stage, best, status = 200, client = "192.0.2.1", stages, fields) {
   const r = await fetch(api + "/letters", {
     method: "POST",
     headers: { "content-type": "application/json", "fly-client-ip": client },
-    body: JSON.stringify({ stage, best, stages }),
+    body: JSON.stringify({ stage, best, stages, ...fields }),
   });
   const data = await r.json();
   assert.equal(r.status, status, JSON.stringify(data));
@@ -143,6 +143,36 @@ async function letterChecks() {
   const circle = [3, 2, 0, 0, 0, 0, 0, 0, 0];
   assert.deepEqual(await letters("i-circle-it", circle), { best: circle });
   assert.deepEqual(await letters("a-lamp"), merged);
+}
+
+async function accuracyChecks() {
+  const answer = (id, answers, stage = "moth", status = 200, best) =>
+    letters(stage, best, status, "192.0.2.22", undefined, { id, answers, points: 9999, streak: 9999 });
+  const perfect = "2222221111";
+  for (const invalid of [null, 123, "", perfect.slice(1), perfect + "1", "2222221113"])
+    await answer(first, invalid, "moth", 400);
+  for (const id of [undefined, "short", [first]]) await answer(id, perfect, "moth", 400);
+  await answer(first, perfect, "swarth:1", 400);
+  assert.equal((await answer(first, "0000000000")).accuracy, undefined);
+  const colors = [1, 1, 1, 1];
+  assert.deepEqual(await answer(first, "1222221111", "moth", 200, colors),
+    { best: colors, accuracy: { points: 9, streak: 0, rank: 1 } });
+  assert.deepEqual((await answer(other, perfect)).accuracy, { points: 10, streak: 1, rank: 1 });
+  assert.deepEqual((await answer(first, "0000000001")).accuracy, { points: 9, streak: 0, rank: 2 });
+  assert.equal((await answer(first, undefined, "zh/moth")).accuracy, undefined);
+  assert.equal((await answer(first, undefined, "moon")).accuracy, undefined);
+  const circle = "2121" + "11" + "121" + "2121" + "1211" + "1";
+  const words = (id, marks) => answer(id, marks, "i-circle-it").then(r => r.accuracy);
+  const points = circle.length + 4;
+  assert.deepEqual(await words(first, "110" + circle.slice(1) + "112"), { points, streak: 1, rank: 1 });
+  assert.deepEqual(await words(other, "01" + circle + "112"), { points, streak: 2, rank: 1 });
+  assert.deepEqual(await words(first), { points, streak: 1, rank: 2 });
+  assert.deepEqual(await words(first, "11" + circle + "110"), { points, streak: 2, rank: 1 });
+  server.close();
+  await boot();
+  assert.deepEqual(await words(other), { points, streak: 2, rank: 1 });
+  assert.deepEqual(await answer(first), { best: colors, accuracy: { points: 9, streak: 0, rank: 2 } });
+  assert.deepEqual(await letters("moth", undefined, 200, "192.0.2.22"), { best: colors });
 }
 
 async function campaignChecks(game) {
@@ -463,10 +493,11 @@ async function main() {
   assert.deepEqual((await post(first,{ name: second })).top, last.top);
   await campaignChecks(restarted);
   await letterChecks();
+  await accuracyChecks();
   now += 60001;
   for (let i = 0; i < 30; i++) await post(first);
   await post(first, {}, 429);
-  console.log("ok: phrase presence, letter records, campaign clears, drop-in Worlds, individual scores, top ten, persistence, joins, idle exits and replays");
+  console.log("ok: phrase presence, letter records, Morse rankings, campaign clears, drop-in Worlds, individual scores, top ten, persistence, joins, idle exits and replays");
 }
 
 setTimeout(() => { throw new Error("seat test timed out"); }, 30000);
