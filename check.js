@@ -1542,20 +1542,44 @@ const post = (port, body) =>
     const activation = vm.runInContext(`(() => {
       setLang("zh"); press();
       const frames = [];
-      let group = "";
+      let group, stars, marks;
       drawQuestStars = row => { group = row.needs.join(""); };
+      questStar = () => stars++;
+      panel = () => marks++;
       function sample() {
+        group = ""; stars = marks = 0;
         drawJourney(1);
-        frames.push([group, morseCalls.length]);
+        frames.push([group, morseCalls.length, stars, marks]);
       }
       sample();
       land(mkNode(0, -600, 20), false, 9, 20, 0);
       sample();
       land(mkNode(0, -600, 20), true, 0, 20, 0);
       sample();
-      return JSON.stringify(frames);
+      bump();
+      w.runT += .3;
+      sample();
+      return JSON.stringify({frames, total: signals[0].beats.length});
     })()`, hudGame());
-    assert.deepEqual(JSON.parse(activation), [["",0],["",0],["22111",1]], "first direct hit reveals and calls the active group");
+    const {frames, total} = JSON.parse(activation);
+    assert.deepEqual(frames, [["",0,0,total],["",0,0,total],["22111",1,2,total-5],["",1,0,total]],
+      "show the full code until contact and again after a bump");
+    const preview = vm.runInContext(`(() => {
+      W = 390; H = 760;
+      setLang("zh"); unlockStages(13);
+      const s = signalFor(13), prefix = s.rows.slice(0, 8).reduce((n, r) => n + r.needs.length, 0);
+      store(s.key, "4".repeat(prefix));
+      selectStage(13); press();
+      let marks = 0, decoded = "", stars = 0;
+      text = c => { if (c !== "‹") decoded += c; };
+      panel = () => marks++;
+      questStar = () => stars++;
+      drawJourney(1);
+      return [decoded, marks, stars, s.beats.length - prefix];
+    })()`, hudGame());
+    assert.equal(preview[0], "不知哪个恶天使在");
+    assert.equal(preview[1], preview[3], "the preview includes every outstanding mark on a long page");
+    assert.equal(preview[2], 0);
     const journey = hudGame(), flight = hudGame();
     const trail = src => vm.runInContext(src, journey);
     const fly = src => vm.runInContext(src, flight);

@@ -200,15 +200,18 @@ vm.runInContext(`
   assert(!w.p.phraseActive, "the next phrase waits for contact");
   assert.deepEqual(morseCalls, [opening], "no call on emergence");
   tickToCatch();
-  assert.deepEqual(morseCalls, [opening], "crossing with a streak stays quiet");
+  assert.deepEqual(morseCalls, [opening], "the launch perch is not an active circle");
   assert(!signals[1].pairs.size, "a quiet arrival still leaves the opening dash untouched");
   press();
   assert.equal(w.p.wordStreak, 1, "the setup leap is free");
+  land(mkNode(0, -400, 20), true, 0, 20, 0);
+  const arrival = morseCalls.at(-1);
+  assert.equal(arrival.row, signals[1].rows[0], "a new phrase calls on its first active hit");
   die("test");
   w.p.deadT = 1;
   press();
   assert.equal(w.p.wordStreak, 0, "a retry starts a fresh run");
-  assert.deepEqual(morseCalls, [opening], "retry waits for contact");
+  assert.deepEqual(morseCalls, [arrival], "retry waits for contact");
   tickToCatch();
   const finalCall = morseCalls.at(-1);
   assert.equal(finalCall.row, signals[1].rows[0], "the first hit in a new run calls M again");
@@ -236,6 +239,7 @@ vm.runInContext(`
   send(1, 7);
   assert.equal(keyQueue.length, 9, "extra taps stay out of the next level");
   assert.equal(w.p.keyStreak, 1);
+  assert(w.p.phraseActive, "buffered jumps keep the stars open");
   assert.equal(s.marks, "", "typing ahead earns no marks until landing");
   assert(w.p.buf <= 0, "queued taps do not trigger a free leap");
   for (let i = 0; i < 900 && !w.gate; i++) step();
@@ -291,6 +295,7 @@ vm.runInContext(`
   w.p.boostTo.gone = true;
   step();
   assert(!w.p.keyFlight && !keyPress && !keyQueue.length, "a lost target cancels pending Morse");
+  assert(!w.p.phraseActive, "losing the target folds the active stars");
   keyUp("Space", 300);
   assert.equal(w.p.keyStreak, 0);
 `, campaignContext());
