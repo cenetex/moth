@@ -42,9 +42,25 @@ A head-on landing can light a mint dot or dash on the next star’s rim. Tap for
 
 **The Lamp and the Moon** is the first chapter. Each of its ten stages holds one line. MOTH and MOON use only plain stars. Moving stars arrive with A LAMP. The whole line starts in Morse, and each letter takes the color of the highest star you used to complete its marks. Replaying can improve that color. The star below each position shows the community best and fills when you match it. A dim outline means no record yet. Online Worlds shares only the stage and ranks for this feature. These are player-reported records, separate from the verified Classic board.
 
-Tap the completed tenth star to read all ten lines on the illustrated **Moth Worlds** title page. Your flight continues straight into level 11, the first of 580 illustrated pages. Each stage spells every line on one page in Morse. Two rows follow your current letter during flight. Inside the wormhole, the page you earned appears with its illustration. Tap to boost straight through, or let the page fade on its own. Tap a completed star to read it again. The book includes shorter poems, quatrains from ʿAṭṭār’s [In the Moth’s Voice](https://ganjoor.net/attar/mokhtarname/bb49), and all sections of Ahlī Shīrāzī’s [The Candle and the Moth](https://ganjoor.net/ahli/shamopar). The 44 sections include all 1,007 couplets in the Ganjoor text. Tap the language pair or press **L** to compare the translation and the original without leaving the page. In Chinese, 今 and 古 switch between modern and classical Chinese for the lamp moth rhapsody. In Russian, Bryusov’s own verse opens first, paired with English.
+Tap the completed tenth star to read all ten lines on the illustrated **Moth Worlds** title page. Your flight continues straight into level 11, the first of 505 illustrated pages. Each stage spells every line on one page in Morse. Two rows follow your current letter during flight. Inside the wormhole, the page you earned appears with its illustration. Tap to boost straight through, or let the page fade on its own. Tap a completed star to read it again. The book includes shorter poems, quatrains from ʿAṭṭār’s [In the Moth’s Voice](https://ganjoor.net/attar/mokhtarname/bb49), and all sections of Ahlī Shīrāzī’s [The Candle and the Moth](https://ganjoor.net/ahli/shamopar). The 44 sections include all 1,007 couplets in the Ganjoor text. Tap the language pair or press **L** to compare the translation and the original without leaving the page. In Chinese, 今 and 古 switch between modern and classical Chinese for the lamp moth rhapsody. In Russian, Bryusov’s own verse opens first, paired with English.
 
-After the book, 1,000 original lines follow the moth through an orchard, a harbour, a weaving room and the night sky. Each line is a stage. Each ten-line stanza starts with plain stars.
+Ahlī’s romance is the spine of the campaign and always runs in order. The other poets arrive where his story calls for them.
+
+| Part | Stages | Ahlī’s sections | Guests |
+| --- | --- | --- | --- |
+| The Lamp and the Moon | 1–10 | | |
+| Overture | 11–24 | 9 | Swarth |
+| The Feast | 25–165 | 10–19 | ʿAṭṭār, Clotilde, Chen |
+| The Wind | 166–212 | 20–23 | ʿAṭṭār, Onofri |
+| The Desert | 213–298 | 24–28 | ʿAṭṭār, Sturm |
+| The Lantern | 299–410 | 29–37 | ʿAṭṭār |
+| The Light | 411–466 | 38–41 | ʿAṭṭār, Costa, Bryusov |
+| The Fire | 467–515 | 42–44 | ʿAṭṭār, Shiki |
+| The Moth Answers | 516–525 | | |
+
+The sky shows whose poem you are in. Ahlī always glows candle gold, with a scene for each part. Each guest has one landscape and one colour. The poet’s name appears during flight, in the wormhole and above the trail. Ahlī’s sections 1–8, his prayers and dedications, are in the [book](book/) only. The book keeps the ten works whole, one after another.
+
+The last ten stages answer the questions in the first chapter, one line per stage.
 
 The selected line glows gold. Use the side arrows to read neighbouring pages and stanzas. Tap the back arrow or press **Escape** to return to your place. **Tap to leap** replays the selected line. On a keyboard, use up and down to select a line and left and right to turn the page while reading.
 
@@ -104,7 +120,7 @@ lua5.4 blazium/check-lobby.lua
 ```
 
 - [check.js](check.js) covers physics, replays, cocoon revivals, menus, live levels, scores and the packaged Blazium page.
-- [check-campaign.js](check-campaign.js) checks all 1,590 stages, apex recovery and classic replay results.
+- [check-campaign.js](check-campaign.js) checks all 525 stages, apex recovery and classic replay results.
 - [check-seats.js](check-seats.js) tests public World entry, version mismatches, idle departures, shared clears, save recovery and persistence.
 - [blazium/check-live.js](blazium/check-live.js) tests the browser adapter with a simulated SDK and lobby service. The Lua checks exercise the hosted callbacks offline. Test live admission separately.
 
