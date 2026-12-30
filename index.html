@@ -4392,14 +4392,12 @@
         const last = lines.findLastIndex(line => line.end <= s.index);
         const lifted = [];
         let push = 0;
-        for (let i = last; i >= 0 && i > last - 2; i--) {
+        for (let i = last; i >= 0 && i > last - 2 && push < 1; i--) {
           const line = lines[i], at = s.rows[line.end - 1].revealed;
-          const age = at < 0 ? 2 + w.runT : w.runT - at;
-          const rise = RM ? 1 : smooth((age - .11) / .55);
-          const drift = RM ? 0 : smooth((age - .55) / 5);
-          const opacity = (1 - smooth((age - 3.4) / 2.5)) * (1 - .24 * rise) * (1 - .55 * push);
-          if (opacity) lifted.unshift({ line, rise, opacity, y: room - 7 - 17 * push - 6 * drift });
-          if (room < 36) break;
+          const rise = RM || at < 0 ? 1 : smooth((w.runT - at - .11) / .55);
+          const opacity = (1 - .24 * rise) * (1 - push);
+          const y = room - 7 - Math.min(18, room - 12) * push;
+          lifted.unshift({ line, rise, opacity, y });
           push = rise;
         }
         return { lifted, cut: lines[last]?.end ?? 0 };
