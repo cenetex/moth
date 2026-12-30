@@ -506,6 +506,26 @@ function phraseWork() {
   const ctx = game();
   ctx.assert = assert;
   vm.runInContext(`
+    function sampleMarks(width) {
+      const boxes = [];
+      panel = (x, y, w, h) => boxes.push([w, h]);
+      questStar = g.save = g.restore = g.translate = () => {};
+      g.fill = path => boxes.push(...path.boxes);
+      drawPhrase(9, width / 2, 40, width, 1, true);
+      const dots = boxes.filter(([w, h]) => w === h), dashes = boxes.filter(([w, h]) => w > h);
+      assert.deepEqual(boxes.map(([w, h]) => w === h ? 1 : 2), signalFor(9).rows.flatMap(row => row.needs),
+        "THE MOON CALLS ME HOME draws every dot and dash separately");
+      assert(boxes.every(([, h]) => h === dots[0][1]), "E and H dots have the same diameter as the strokes of O");
+      assert(dashes.every(([w]) => w === dashes[0][0]), "T and O dashes have the same length");
+      return boxes;
+    }
+    const narrow = sampleMarks(260), wide = sampleMarks(640);
+    window.Path2D = class {
+      boxes = [];
+      roundRect(x, y, w, h) { this.boxes.push([w, h]); }
+    };
+    for (let frame = 0; frame < 2; frame++) assert.deepEqual(sampleMarks(260), narrow);
+    assert.deepEqual(sampleMarks(640), wide);
     let shapes = 0, dots = 0;
     window.Path2D = class {
       constructor() { shapes++; }
