@@ -1368,13 +1368,15 @@
         const last = morseCalls.at(-1);
         let at = now + delay;
         if (last) at = Math.max(at, last.until);
-        for (let i = 0; i < row.needs.length; i++) {
+        const first = row.lit.indexOf("");
+        if (first < 0) return;
+        const limit = row.ends.find(end => end > first);
+        for (let i = first; i < limit; i++) {
           if (row.lit[i]) continue;
           const end = at + MORSE_UNIT * (row.needs[i] === 2 ? 3 : 1);
           marks.push({ i, at, end });
-          at = end + MORSE_UNIT * (row.ends.includes(i + 1) ? 3 : 1);
+          at = end + MORSE_UNIT;
         }
-        if (!marks.length) return;
         w.p.heardCall = true;
         morseCalls.push({ row, marks, until: marks.at(-1).end + 3 * MORSE_UNIT });
         if (!ac) return;
@@ -3037,6 +3039,7 @@
           if (soloCampaign && !w.gate) {
             if (perfect && !through && (!c || c.done)) {
               w.p.keyStar = n;
+              w.p.phraseActive = true;
               if (!w.p.heardCall) callLetter();
             }
             if (!w.p.keyStar || !w.p.needsPerch || c) recordSignal(n, cr);
@@ -4367,16 +4370,18 @@
       }
       function drawJourney(u) {
         const back = journeyBack(u), width = W - 2 * back;
-        const half = (visibleLines(w.stage, width, u).count - 1) * phraseStep / 2;
+        const half = w.p.phraseActive ? (visibleLines(w.stage, width, u).count - 1) * phraseStep / 2 : 0;
         const y = (half + 16) * u;
-        shadeQuest(W / 2, y + 5 * u, W * 0.82, (half + 33) * u);
+        if (w.p.phraseActive) shadeQuest(W / 2, y + 5 * u, W * 0.82, (half + 33) * u);
         g.save();
         g.shadowColor = RATI.void;
         g.shadowBlur = 4 * u;
         text("‹", 24 * u, 31 * u, 24 * u, RATI.ink, 700);
         menu.hits.push([0, 0, back, back, leaveSky, "Leave"]);
-        drawPhrase(w.stage, W / 2, y, width, u);
-        drawWordStreak(W - back / 2, u);
+        if (w.p.phraseActive) {
+          drawPhrase(w.stage, W / 2, y, width, u);
+          drawWordStreak(W - back / 2, u);
+        }
         g.restore();
       }
       function drawWorld(u) {

@@ -197,6 +197,7 @@ vm.runInContext(`
   flyThrough(16);
   assert.equal(w.stage, 1);
   assert.equal(w.p.wordStreak, 1, "a wormhole carries the count into MOON");
+  assert(!w.p.phraseActive, "the next phrase waits for contact");
   assert.deepEqual(morseCalls, [opening], "no call on emergence");
   tickToCatch();
   assert.deepEqual(morseCalls, [opening], "crossing with a streak stays quiet");
@@ -328,7 +329,7 @@ vm.runInContext(`
     }
   };
   const ms = t => Math.round(t * 1000);
-  for (const [code, expected] of [["es", ".--."], ["ru", "--"], ["zh", "--... ...-- --... -.."]]) {
+  for (const [code, expected] of [["es", ".--."], ["ru", "--"], ["zh", "--..."]]) {
     const before = tones.length;
     setLang(code);
     assert.equal(tones.length, before, "browsing stages is silent");
@@ -344,8 +345,7 @@ vm.runInContext(`
     for (const [i, m] of marks.entries()) {
       if (i) {
         const gap = ms(m.at - marks[i - 1].end);
-        assert(gap === 100 || gap === 300);
-        if (gap === 300) pattern += " ";
+        assert.equal(gap, 100);
       }
       ac.currentTime = m.at - .01;
       assert.equal(calledMark(row), -1);
@@ -451,12 +451,13 @@ vm.runInContext(`
   press();
   for (let i = 0; i < 100 && !w.p.node; i++) step();
   assert.equal(nextMark(), 1);
+  assert.deepEqual(morseCalls[0].marks.map(m => m.i), [5,6,7,8,9], "only the expanded second digit calls on resume");
   s.pairs.add("drift");
   keyDown(1, 0);
   keyUp(1, 350);
   assert.equal(s.marks, "", "a Chinese retry starts at the first digit of the character");
   assert(!s.pairs.size && row.lit.every(mark => !mark));
-  assert.equal(morseCalls.at(-1).marks.length, row.needs.length);
+  assert.deepEqual(morseCalls.at(-1).marks.map(m => m.i), [0,1,2,3,4], "only the newly active first digit calls on retry");
 `, campaignContext());
 storage.clear();
 vm.runInContext(`
