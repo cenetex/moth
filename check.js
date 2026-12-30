@@ -1600,7 +1600,7 @@ const post = (port, body) =>
     })()`, hudGame());
     const {frames, total, cue} = JSON.parse(activation);
     assert.deepEqual(frames, [["",0,0,total],["",0,0,total],["22111",1,0,total - cue],["22111",1,0,total - cue]],
-      "only the active group becomes stars and no record badges appear during play");
+      "only the active group becomes stars before the first character closes");
     const opening = vm.runInContext(`(() => {
       press();
       land(mkNode(0, -600, 20), true, 0, 20, 0);
@@ -1938,7 +1938,8 @@ const post = (port, body) =>
       }
       assert(mid.letters.at(-1).y < initial.cue[2] && high.letters[28].y < mid.letters.at(-1).y);
       assert.equal(high.letters.length, 29);
-      assert(high.letters.every(l => l.rank === (l.i % 2 ? 4 : 1) && l.y === high.letters[0].y));
+      assert(high.letters.every(l => l.rank === 1 && l.y === high.letters[0].y),
+        "each closed word takes the lowest of its alternating letter tiers");
       assert.deepEqual(held, high, "the last line waits for the player");
       assert(swap.letters[28].y < held.letters[28].y && swap.letters[28].y < swap.letters[29].y);
       for (const size of ["normal", "compact"]) {
@@ -1998,16 +1999,55 @@ const post = (port, body) =>
       unlockStages(3);
       store(signalFor(2).key + ".best", "22121");
       selectStage(1, true);
-      mergeLetters(signalFor(2).global, [2, 2, 6, 2, 1]);
+      mergeLetters(signalFor(2).global, [2, 2, 6, 2, 4]);
       const stars = [];
       questStar = (x, y, r, color, lit) => stars.push([color,lit]);
       drawVerseRecord(reading.lines[2], 200, 90, 18, 340, false);
       return JSON.stringify(stars);
     })()`, verseGame);
     assert.deepEqual({ stars: JSON.parse(record), colors }, {
-      stars: [["#ff9a3c",true], ["#ff9a3c",true], ["#f4f0ff",false], ["#ff9a3c",true], ["#00dcff",true]],
+      stars: [["#ff9a3c",true], ["#ff9a3c",false]],
       colors: ["#ff9a3c", "#00dcff", "#00dcff", "#00dcff", "#00dcff"],
-    }, "each word takes its lowest tier, with a separate record under each letter");
+    }, "each word takes its lowest tier and one record star");
+    {
+      const frames = vm.runInContext(`(() => {
+        W = 390; H = 760;
+        unlockStages(2);
+        const s = signalFor(2);
+        store(s.key, "1".repeat(s.rows[4].offset));
+        store(s.key + ".best", "24632");
+        selectStage(2); press();
+        s.global = [2, 6, 5, 4, 6];
+        let letters, stars;
+        drawLetter = (_, i, x, y, size, u, rank, light, close) => letters.push({ i, x, y, rank, close });
+        questStar = (x, y, r, color, lit) => stars.push({ x, y, color, lit });
+        function frame(t, age) {
+          letters = []; stars = [];
+          scrT = w.runT = t;
+          if (age == null) drawJourney(1);
+          else drawPassage(w.gate.passage, 1, age);
+          return { letters, stars };
+        }
+        const before = frame(1);
+        while (s.index < s.rows.length) recordSignal({type:"plain",r:20}, 0);
+        openWormhole();
+        frame(1);
+        const mid = frame(1.12), held = frame(2);
+        return { before, mid, held, start: frame(2, 0), moving: frame(2, .35), page: frame(2, 1) };
+      })()`, hudGame());
+      assert.equal(frames.before.letters.map(l => l.rank).join(""), "2463");
+      assert.equal(frames.before.stars.length, 1);
+      assert(frames.mid.letters[1].close > 0 && frames.mid.letters[1].close < 1);
+      assert.equal(frames.held.letters.map(l => l.rank).join(""), "22222");
+      assert.equal(frames.held.stars.length, 2);
+      assert(frames.held.stars[0].lit && !frames.held.stars[1].lit);
+      assert.equal(frames.held.stars[1].color, "#4f7dff");
+      assert.equal(frames.held.stars[1].x, (frames.held.letters[1].x + frames.held.letters[4].x) / 2);
+      assert.deepEqual(frames.start.stars, frames.held.stars, "the first dive frame inherits the word anchors");
+      assert.equal(frames.start.letters.length, 5);
+      assert.equal(frames.page.stars.length, 2);
+      assert(frames.moving.stars[1].y > frames.start.stars[1].y && frames.moving.stars[1].y < frames.page.stars[1].y);
+    }
     const moon = marks(1);
     const gap = i => moon[i].x - moon[i - 1].x - moon[i - 1].width;
     assert(gap(3) > 0 && gap(4) > 0 && moon[5].x === moon[2].x && moon[5].y > moon[2].y,

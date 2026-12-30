@@ -4278,8 +4278,25 @@
         codeShapes.set(row, { path, unit, u });
         return path;
       }
-      function drawLetter(s, j, mid, y, size, u, rank, light = 0) {
-        const color = rank ? KINDS[rank - 1][1] : RATI.ink;
+      const rankInk = rank => rank ? KINDS[rank - 1][1] : RATI.ink;
+      function wordRecord(s, first, length) {
+        const best = wordRank(s.best, first, length);
+        return { first, length, best, high: Math.max(best, wordRank(s.global, first, length)) };
+      }
+      function recordStar(word, x, y, r) {
+        const { best, high } = word;
+        questStar(x, y, r, high ? rankInk(high) : "#585574", high > 0 && best === high, Math.max(.75, r * .25));
+      }
+      function drawLetter(s, j, mid, y, size, u, rank, light = 0, close = 1) {
+        let color = rankInk(rank);
+        if (close < 1 && rank !== s.best[j]) {
+          const from = rankInk(s.best[j]);
+          const channels = [1, 3, 5].map(i => {
+            const a = parseInt(from.slice(i, i + 2), 16);
+            return Math.round(a + (parseInt(color.slice(i, i + 2), 16) - a) * close);
+          });
+          color = "rgb(" + channels.join(",") + ")";
+        }
         g.shadowColor = color;
         g.shadowBlur = (2 + light) * u;
         text(s.rows[j].letter, mid, y + size * .36, size, color, 800);
@@ -4296,13 +4313,13 @@
           let x = cx - spans[line] * scale / 2;
           for (let i = line ? ends[line - 1] : 0; i < ends[line]; i++) {
             const { first, length, shown, height, text, span } = columns[i];
-            const best = wordRank(active.best, first, length), high = wordRank(active.global, first, length);
+            const word = wordRecord(active, first, length);
             for (let n = 0; n < length; n++) {
               const j = first + n, row = active.rows[j];
               g.save();
               if (n < shown) {
                 drawLetter(active, j, x + (n + .5) * 14 * scale, baseline, 13 * scale, u,
-                  shown === length ? best : active.best[j]);
+                  shown === length ? word.best : active.best[j]);
               } else {
                 const mid = x + (text + 18) * scale;
                 const top = baseline + (lang === "zh" ? 0 : n - shown - (height - 1) / 2) * step * u;
@@ -4314,8 +4331,7 @@
               }
               g.restore();
             }
-            questStar(x + span * scale / 2, baseline + starY * u, (high ? 4.5 : 3.5) * scale,
-              high ? KINDS[high - 1][1] : "#585574", high > 0 && best === high, 1);
+            recordStar(word, x + span * scale / 2, baseline + starY * u, (word.high ? 4.5 : 3.5) * scale);
             x += (span + gap) * scale;
           }
         }
@@ -4443,7 +4459,9 @@
           let width = 0;
           for (let j = i; j < limit; j++) width += widths[j];
           const size = Math.min(16 - 3 * close, 13 * Math.max(1, room - gap - 8) / width);
-          const word = { first: i, opacity: 0 };
+          const word = wordRecord(s, i, count);
+          word.close = close;
+          word.opacity = 0;
           for (; i < end && i < limit; i++) {
             const advance = widths[i] * size / 13;
             const mid = span + advance / 2;
@@ -4458,6 +4476,8 @@
         const { s, stacks, target, cursor, index, step, mark, pitch, width, half, u } = layout;
         const { groups } = stacks, open = !!w.p.phraseActive, flow = w.p.starFlow;
         const now = wordPose(layout, index, open);
+        const carry = w.gate?.passage;
+        if (carry) carry.origins = new Map();
         let motion = w.p.wordMotion;
         if (!motion || motion.index !== index || motion.open !== open) {
           const previous = motion?.index ?? index;
@@ -4537,8 +4557,23 @@
             const opacity = reveal * (past?.opacity ?? 1) * inline.word.opacity;
             if (opacity > .001) {
               g.globalAlpha = opacity;
-              drawLetter(s, letter, mid, baseline, size * u * (.65 + .35 * grow * reveal),
-                u, s.best[letter], 10 * sweep + 7 * flash);
+              const word = inline.word, pixels = size * u * (.65 + .35 * grow * reveal);
+              drawLetter(s, letter, mid, baseline, pixels, u, word.close ? word.best : s.best[letter],
+                10 * sweep + 7 * flash, word.close);
+              const halfWidth = s.verseLayout.widths[letter] * size * u / 26;
+              if (letter === word.first) {
+                word.left = mid - halfWidth;
+                if (carry) word.glyphs = [];
+              }
+              if (carry && word.glyphs) word.glyphs.push({ letter, mid, pixels });
+              if (word.close && letter === word.first + word.length - 1 && word.left != null) {
+                const x = (word.left + mid + halfWidth) / 2, r = 3.1 * u * word.close;
+                g.globalAlpha = opacity * word.close;
+                recordStar(word, x, baseline + 10 * u, r);
+                if (carry) carry.origins.set(word.first, {
+                  x, baseline, r, u, opacity, width: 2 * (x - word.left), glyphs: word.glyphs,
+                });
+              }
             }
           } else if (reveal && letter < target && !digit) {
             g.globalAlpha = reveal * smooth((edge - 3) / 10);
@@ -6927,7 +6962,10 @@ void main(){
             g.fillRect(0, 0, W, H);
           }
           const glow = 1 - smooth((p - CROSS) / .29);
-          if (tunnel.read && glow) drawPassage(tunnel.passage, glow, tunnel.read);
+          if (glow && (tunnel.read || !tunnel.boost)) {
+            const age = Math.min(p, CROSS) * FLIGHT_SECONDS + tunnel.read;
+            drawPassage(tunnel.passage, glow, age);
+          }
           return;
         }
         if (w.p.state === "play") drawHud(cx, u);
@@ -7759,7 +7797,7 @@ void main(){
         }
         return rows;
       }
-      function fitVerse(lines, code, width, space, size) {
+      function fitVerse(lines, code, width, space, size, records = false) {
         const face = verseFace(code);
         const min = Math.min(size, Math.max(16, Math.ceil(size * .66)));
         let best;
@@ -7768,7 +7806,7 @@ void main(){
           const indent = Math.min(size, width * .1);
           const rows = lines.map(line => wrapVerse(line, code, font, width, indent));
           const extra = rows.reduce((n, row) => n + row.length - 1, 0);
-          const leading = size * 1.52, continuation = size * 1.19;
+          const leading = size * (records ? 1.68 : 1.52), continuation = size * (records ? 1.5 : 1.19);
           const height = size * 1.2 + (lines.length - 1) * leading + extra * continuation;
           if (height > space && size > 1) continue;
           if (!best || extra < best.extra)
@@ -7780,19 +7818,20 @@ void main(){
           row.map((line, i) => g.measureText(line).width + (i ? best.indent : 0)))));
         return best;
       }
-      function paintVerse(layout, cx, top, age) {
+      function paintVerse(layout, cx, top, drawLine) {
         const { rows, font, size, width, leading, continuation, indent } = layout;
-        const opacity = g.globalAlpha, rtl = g.direction === "rtl";
+        const rtl = g.direction === "rtl";
         g.font = font;
         g.textAlign = rtl ? "right" : "left";
         const x = cx + (rtl ? 1 : -1) * width / 2;
         let y = top + size * .92;
-        for (const [i, row] of rows.entries()) {
-          if (age != null && !RM) g.globalAlpha = opacity * smooth((age - .14 - i * .085) / .28);
+        for (const row of rows) {
           for (const [j, line] of row.entries()) {
             const inset = j ? indent : 0;
             if (j) y += continuation;
-            g.fillText(line, x + (rtl ? -inset : inset), y, width - inset);
+            const left = x + (rtl ? -inset : inset);
+            if (drawLine) drawLine(line, left, y, width - inset);
+            else g.fillText(line, left, y, width - inset);
           }
           y += leading;
         }
@@ -7808,6 +7847,69 @@ void main(){
         const title = stage === openingLength - 1 ? t(CHAPTER) : "";
         return { stage, index, code: lang, title, lines: [levelText(entry) + (entry.question ? "?" : "")] };
       }
+      function passageWords(passage) {
+        const s = signals[passage.stage], runs = [];
+        let first = 0;
+        const pattern = passage.code === "zh" ? /[\p{L}0-9]/gu : /[\p{L}0-9]+(?:[’'][\p{L}0-9]+)*/gu;
+        paintVerse(passage.layout, 0, 0, (line, x, y, width) => {
+          const scale = Math.min(1, width / g.measureText(line).width);
+          let at = 0;
+          function add(end, word) {
+            const value = line.slice(at, end);
+            if (value.trim()) {
+              const left = g.measureText(line.slice(0, at)).width * scale;
+              const span = g.measureText(value).width * scale;
+              runs.push({ value, x: x + left + span / 2, y, span, word });
+            }
+            at = end;
+          }
+          for (const match of line.matchAll(pattern)) {
+            add(match.index);
+            const n = morseWords(match[0], passage.code).length;
+            add(at + match[0].length, wordRecord(s, first, n));
+            first += n;
+          }
+          add(line.length);
+        });
+        return runs;
+      }
+      function scrollPassage(passage, cx, top, opacity, move, shift) {
+        const { runs, layout, origins } = passage, { size, font } = layout;
+        const ink = smooth((move - .62) / .18);
+        g.textAlign = "center";
+        for (const { value, x, y, span, word } of runs) {
+          const from = word && origins?.get(word.first);
+          const mid = from ? from.x + (cx + x - from.x) * move : cx + x;
+          const target = top + y - size * .32;
+          const center = from ? from.baseline + (target - from.baseline) * move : target - shift;
+          if (center < -size) continue;
+          const show = word ? smooth((move - .08) / .48) : ink;
+          const alpha = opacity * (from ? from.opacity + (1 - from.opacity) * move : show);
+          if (!alpha) continue;
+          if (from && ink < 1) {
+            const scale = 1 + (span / from.width - 1) * move;
+            g.globalAlpha = alpha * (1 - ink);
+            for (const glyph of from.glyphs) {
+              drawLetter(signals[passage.stage], glyph.letter, mid + (glyph.mid - from.x) * scale, center,
+                glyph.pixels * scale, from.u, word.best);
+            }
+          }
+          if (!from || ink) {
+            g.globalAlpha = alpha * (from ? ink : 1);
+            g.shadowColor = RATI.void;
+            g.shadowBlur = size * .13;
+            g.fillStyle = rankInk(word?.best);
+            g.font = font;
+            g.fillText(value, mid, center + size * .32, span);
+          }
+          if (word) {
+            const offset = size * .73, radius = size * .13;
+            g.globalAlpha = alpha;
+            recordStar(word, mid, center + (from ? offset * move + 10 * from.u * (1 - move) : offset),
+              from ? radius * move + from.r * (1 - move) : radius);
+          }
+        }
+      }
       function drawPassage(passage, opacity, age) {
         if (opacity <= 0) return;
         const { index, work, lines, code, title } = passage;
@@ -7820,11 +7922,12 @@ void main(){
         const available = spread || missing ? H * .85 : H * .47;
         const key = W + "/" + H + "/" + missing;
         g.save();
-        const light = RM ? 1 : smooth(age / .36);
+        const light = RM ? 1 : smooth((age - .25) / .46);
         g.globalAlpha = opacity * light;
         shadeQuest(W / 2, H / 2, W * .91, H * .95);
         if (passage.key !== key) {
-          passage.layout = fitVerse(lines, code, width, available, Math.round((work ? 22 : 32) * u));
+          passage.layout = fitVerse(lines, code, width, available, Math.round((work ? 22 : 32) * u), true);
+          passage.runs = passageWords(passage);
           passage.key = key;
         }
         const { size, height } = passage.layout;
@@ -7833,25 +7936,26 @@ void main(){
         const h = missing ? 0 : Math.min((spread ? W * .4 : width) / ratio, H * (spread ? .82 : .45));
         const gap = missing ? 0 : size * .94;
         const top = (H - h - gap - space) / 2;
+        const move = RM ? 1 : smooth(age / .82);
+        let y = spread ? (H - space) / 2 : top + h + gap;
+        const start = passage.origins?.values().next().value?.baseline ?? 0;
+        const shift = (1 - move) * (y + space - size * .6 - start);
         if (art) {
           const x = spread ? W * .25 : cx;
           const settle = RM ? 1 : eOut(clamp01(age / .56));
           g.shadowBlur = (1 - settle) * 24 * u;
           g.shadowColor = RATI.flare;
-          const y = (spread ? (H - h) / 2 : top) + (1 - settle) * 12 * u;
+          const y = spread ? (H - h) / 2 + (1 - settle) * 12 * u : top - shift;
           g.drawImage(...art, x - h * ratio / 2, y, h * ratio, h);
         }
-        let y = spread ? (H - space) / 2 : top + h + gap;
         g.textAlign = "center";
         g.shadowColor = RATI.void;
         g.shadowBlur = 3 * u;
         if (title) {
-          text(title, cx, y + 14 * u, 14 * u, RATI.gold);
+          text(title, cx, y + 14 * u - shift, 14 * u, RATI.gold);
           y += 28 * u;
         }
-        g.globalAlpha = opacity;
-        g.fillStyle = work ? RATI.ink : RATI.flareLight;
-        paintVerse(passage.layout, cx, y, age);
+        scrollPassage(passage, cx, y, opacity, move, shift);
         g.restore();
       }
       function drawTranslation(cx, bottom, edge, u) {
@@ -7938,21 +8042,20 @@ void main(){
         const scale = Math.min(1, width / total);
         g.translate(cx, y);
         g.scale(scale, scale);
-        let x = -total / 2, j = 0, part = 0, rank = 0;
+        let x = -total / 2, j = 0, part = 0, left, word;
         for (let i = 0; i < spans.length; i++) {
           const ch = row.line[i], mid = x + spans[i] / 2;
           x += spans[i];
           if (ch === " ") continue;
-          if (!i || row.line[i - 1] === " ") rank = wordRank(s.best, j, s.words[part++].length);
-          const color = rank ? KINDS[rank - 1][1] : RATI.ink;
-          g.shadowColor = color;
+          if (ch !== "?" && (!word || j === word.first + word.length)) {
+            word = wordRecord(s, j, s.units[part++].length);
+            left = x - spans[i];
+          }
+          g.fillStyle = g.shadowColor = rankInk(word.best);
           g.shadowBlur = selected ? size * .32 : 0;
-          g.fillStyle = color;
           g.fillText(ch, mid, 0);
-          if (ch === "?") continue;
-          const high = s.global[j], mine = s.best[j++];
-          questStar(mid, size * .45, size * .22, high ? KINDS[high - 1][1] : "#585574",
-            high > 0 && mine === high, Math.max(.75, size * .05));
+          if (ch !== "?" && ++j === word.first + word.length)
+            recordStar(word, (left + x) / 2, size * .45, size * .22);
         }
         g.restore();
       }
