@@ -50,6 +50,8 @@ jobs:
         run: |
           npx --yes @blazium-games/cli@0.1.42 lobby publish --dir blazium/lobby --type scripted
           echo "Confirm Scripted mode and pin this browser build in the owner dashboard." >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify direct and Blazium boards for this simulation
+        run: node blazium/check-boards.js
 
   # A manual run defaults to read-only. It never uploads the web build or API routes.
   status:
@@ -75,15 +77,6 @@ jobs:
           BLAZIUM_ACCESS_TOKEN: ${{ secrets.BLAZIUM_ACCESS_TOKEN }}
           BLAZIUM_SECRET_KEY: ${{ secrets.BLAZIUM_SECRET_KEY }}
         run: npx --yes @blazium-games/cli@0.1.42 lobby publish --dir blazium/lobby --type scripted
-      - name: Compare public board responses without logging player data
-        run: |
-          sim=$(sed -nE 's/^[[:space:]]*const SIM = ([0-9]+);.*/\1/p' index.html)
-          [[ "$sim" =~ ^[0-9]+$ ]]
-          query="day=$(date -u +%F)&v=$sim"
-          for base in https://moth.ratimics.com/api https://sapi.blazium.online/v1/8e4a77a7-0bad-4fef-934c-633a855d296d; do
-            echo "$base"
-            curl -sS --max-time 15 --output /dev/null -w 'HTTP %{http_code} %{content_type} %{time_total}s\n' "$base/board?$query" || echo "Board unreachable"
-          done
       - name: Check lobby settings and aggregate score service counters
         shell: bash
         env:
@@ -111,3 +104,5 @@ jobs:
           inspect sapi usage
           inspect sapi analytics
           exit "$failed"
+      - name: Verify direct and Blazium boards for this simulation
+        run: node blazium/check-boards.js
