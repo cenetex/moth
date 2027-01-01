@@ -140,3 +140,9 @@ The server reads both simulation versions from `index.html`. Change `SIM` for cl
 ## Licence
 
 The code uses the [MIT licence](LICENSE). The [songs](songs/README.md) were made with Suno and are covered by [Suno’s terms](https://suno.com/terms); adaptations of Moth are welcome to use them with attribution.
+
+The Blazium workflow checks both public scoreboards after publishing and on manual status runs.
+Run `node blazium/check-boards.js` from the intended release checkout after a Fly deployment or
+dashboard promotion. It queries both routes with the checkout's SIM and today's UTC date.
+A timeout, error response, malformed board, wrong day or stale version fails the check.
+Scores can change between requests. No names or replays are printed.
