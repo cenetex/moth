@@ -851,9 +851,9 @@
         saveSignal(signal, row);
       }
       // Only fresh stars in a local Classic flight transmit. Stored separately from daily scores.
-      const classicDigits = Array.from({ length: 10 }, (_, i) => MORSE[i]);
-      const classicCombos = [1, 2, 3, 4, 5].flatMap(length =>
-        [...new Set(classicDigits.map(code => code.slice(0, length)))]);
+      const classicSymbols = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"];
+      const classicCombos = classicSymbols.map(symbol => MORSE[symbol]);
+      const classicDigits = classicCombos.slice(-10);
       const comboBits = classicCombos.map(() => 0);
       const comboKey = "moth.classic.combos.v1";
       const isClassic = () => soloFlight() && !soloCampaign && w.stage < 0;
@@ -881,7 +881,7 @@
         const fresh = (code, i) => !(comboBits[i] & bit) && r.code.endsWith(code);
         if (!classicCombos.some(fresh)) return;
         readCombos();
-        const earned = classicCombos.filter(fresh);
+        const earned = classicCombos.filter(fresh).sort((a, b) => a.length - b.length);
         if (!earned.length) return;
         clearCombos();
         for (const code of earned) {
@@ -7574,8 +7574,8 @@ void main(){
         return { e, stars: p.map(([x, y]) => [(x - left - w / 2) / d, (y - top - h / 2) / d]) };
       });
       function drawZodiac(cx) {
-        const cy = H * 0.52 - 5 * S;
-        const r = Math.min(W * 0.355, H * 0.225), size = Math.min(r * 0.26, 48);
+        const cy = H * (results.worlds ? 0.52 : 0.49) - 5 * S;
+        const r = Math.min(W * 0.355, H * 0.225), size = Math.min(r * 0.26, H * .052, 48);
         const shade = g.createRadialGradient(cx, cy, r * 0.36, cx, cy, r * 1.56);
         shade.addColorStop(0, "rgba(6,4,21,0)");
         shade.addColorStop(0.48, "rgba(12,8,35,.72)");
@@ -7585,8 +7585,8 @@ void main(){
         if (results.worlds) return;
         for (let i = 0; i < signFigures.length; i++) {
           if (!(quest.signs & (1 << i))) continue;
-          const angle = TAU * i / signFigures.length - HPI;
-          drawFigure(i, cx + Math.cos(angle) * r, cy + Math.sin(angle) * r, size);
+          const angle = TAU * (i + .5) / signFigures.length - HPI;
+          drawFigure(i, cx + Math.cos(angle) * r, cy + Math.sin(angle) * Math.min(r, H * .125), size);
         }
       }
       function drawFigure(i, x, y, s) {
@@ -7721,26 +7721,48 @@ void main(){
           x += (questGroupSpan(need) + QUEST_SEP) * gap;
         });
       }
+      let comboColor = 0;
+      function drawComboList(cx, u) {
+        const step = Math.min(W / 14, 26 * u), dy = Math.min(26 * u, H * .052);
+        const y = H * .7, size = Math.min(16 * u, step * .68, dy * .83);
+        const color = KINDS[comboColor][1];
+        shadeQuest(cx, y, step * 10, dy * 2.7);
+        classicSymbols.forEach((symbol, i) => {
+          const known = comboBits[i] & (1 << comboColor);
+          const col = i < 26 ? i % 13 - 6 : i - 30.5;
+          const row = Math.floor(i / 13) - 1;
+          text(known ? symbol : "?", cx + col * step, y + row * dy + size * .35,
+            known ? size : size * .85, known ? color : RATI.muted, known ? 800 : 500);
+        });
+        const gap = Math.min(W / 6.5, 48 * u), mid = H * (H < 530 ? .824 : .80);
+        const half = Math.min(22 * u, H * .049);
+        for (let k = 0; k < 6; k++) {
+          const x = cx + (k - 2.5) * gap, active = k === comboColor;
+          questStar(x, mid, Math.min(half * .6, gap * .26) * (active ? 1 : .72), KINDS[k][1], active);
+          menu.hits.push([x - gap / 2, mid - half, x + gap / 2, mid + half, () => {
+            comboColor = k;
+            redraw = true;
+          }, KINDS[k][0]]);
+        }
+      }
       const comboFlashes = [];
       function clearCombos() {
         comboFlashes.length = 0;
       }
       function showCombo(code, kind) {
-        comboFlashes.push({ code, kind, at: scrT, row: morseRow([code]) });
+        comboColor = kind;
+        const row = morseRow([code]);
+        row.lit.fill(KINDS[kind][0]);
+        comboFlashes.push({ code, kind, at: scrT, row });
       }
       function drawClassicSignal(cx, u) {
         if (!comboFlashes.length) return;
         const age = scrT - comboFlashes[0].at;
         if (age >= 1.35) return clearCombos();
-        const pulse = RM ? 0 : (1 - clamp01(age / .25)) ** 2;
-        const color = KINDS[comboFlashes[0].kind][1];
         g.save();
-        g.shadowColor = color;
         for (let i = comboFlashes.length - 1, line = 0; i >= 0; i--, line++) {
-          const unit = (line ? 5 : 7 + 2 * pulse) * u;
           g.globalAlpha = (line ? .72 : 1) * (RM ? 1 : clamp01((1.35 - age) / .45));
-          g.shadowBlur = unit * 1.45;
-          drawGroup(comboFlashes[i].row, 0, cx, (26 + line * 15) * u, unit, color);
+          drawQuestStars(comboFlashes[i].row, cx, (28 + line * 20) * u, (line ? 12 : 20) * u, age);
         }
         g.restore();
       }
@@ -7758,7 +7780,7 @@ void main(){
           icon(
             k,
             cx + (i - (held.length - 1) / 2) * 34 * u,
-            (soloCampaign ? 46 + offset : !WORLD ? 40 + comboFlashes.length * 15 : 40) * u,
+            (soloCampaign ? 46 + offset : !WORLD ? 40 + comboFlashes.length * 20 : 40) * u,
             0,
             1.2 * u,
             0,
@@ -8343,6 +8365,7 @@ void main(){
           drawModes(cx, H * 0.25, Math.min(W - 24, 332 * full), Math.max(40, 44 * full), full);
         }
         if (results.worlds && !WORLD) drawStage(cx, full);
+        else if (!WORLD) drawComboList(cx, full);
         g.restore();
         drawLeap(cx, full);
       }

@@ -12,6 +12,7 @@ const { SIM, TAP_UNIT, HOLD_STEPS } = require("./replay");
 const { packedPage } = require("./blazium/build");
 
 const day = new Date().toISOString().slice(0, 10);
+const alphabet = ".- -... -.-. -.. . ..-. --. .... .. .--- -.- .-.. -- -. --- .--. --.- .-. ... - ..- ...- .-- -..- -.-- --..".split(" ");
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 
 // The real game code in a box. search is the page address after "?".
@@ -146,6 +147,7 @@ function classicFlashes(mkCanvas, reduced) {
   run("selectBoard(false); scrT = 2; drawTitle(W / 2, 1)");
   assert(ink.includes("CLASSIC") && ink.includes("TAP TO LEAP") && !ink.includes("Hold to bounce"));
   assert(!run('menu.hits.some(h => h[5] === "Discoveries")'));
+  assert.strictEqual(ink.join("").split("?").length - 1, 36, "unknown letters and digits start hidden");
   ink.length = colors.length = 0;
   run('press(); transmit(2, "."); scrT += .2; drawHud(W / 2, 1)');
   assert(run('comboFlashes.some(f => f.code === "." && f.kind === 2)'));
@@ -160,6 +162,13 @@ function classicFlashes(mkCanvas, reduced) {
   assert.deepStrictEqual(ink, []);
   run("menu.hits = []; drawRankings(W / 2)");
   assert(!run('menu.hits.some(h => h[5] === "Discoveries")'));
+  ink.length = 0;
+  run('reset(); menu.hits = []; drawTitle(W / 2, 1)');
+  assert(["E", "I", "T", "A", "U"].every(letter => ink.includes(letter)));
+  assert.equal(ink.filter(s => s === "?").length, 31);
+  ink.length = 0;
+  run('const [x, y] = menu.hits.find(h => h[5] === "plain"); menuAt(x + 1, y + 1); drawTitle(W / 2, 1)');
+  assert.equal(ink.filter(s => s === "?").length, 36, "the same letters stay hidden for other colours");
 }
 
 function foundSigns() {
@@ -615,7 +624,8 @@ function classicSignals() {
   `);
   assert(run('classicRun.code === ".--.." && !classicCombos.some((c, i) => c.length === 5 && comboBits[i])'),
     "neither a grazed star bounce nor a hole rebound transmits a mark");
-  assert.deepStrictEqual([...run("seen")], ["0.", "0..", "4.", "0-", "0.-", "0--", "0.--", "0-.", "0--.", "0-..", "0--.."],
+  assert.deepStrictEqual([...run("seen")].sort(),
+    ["0.", "0..", "4.", "0-", "0.-", "0--", "0.--", "0-.", "0--.", "0.--.", "0-..", "0--.."].sort(),
     "a skip and each valid suffix light once per colour, even inside a longer pattern");
   run('send(0, ".")');
   assert(run('classicRun.code === "--..." && comboBits[classicCombos.indexOf("--...")] === 1'),
@@ -632,15 +642,19 @@ function classicSignals() {
   `, again), "replaying a saved combo gives no flash");
 
   const digits = ["-----", ".----", "..---", "...--", "....-", ".....", "-....", "--...", "---..", "----."];
-  const patterns = [...new Set(digits.flatMap(d => Array.from(d, (_, i) => d.slice(0, i + 1))))];
-  assert.deepStrictEqual([...run("classicCombos")].sort(), patterns.sort());
+  const patterns = [...alphabet, ...digits];
+  assert.strictEqual(run("classicSymbols.join('')"), "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
+  assert.deepStrictEqual([...run("classicCombos")], patterns);
+  run('reset(); w.p.state = "play"; send(1, "..--"); send(2, "---.")');
+  assert(run('!seen.includes("1..--") && !seen.includes("2---.")'), "a digit prefix alone is not a letter");
+  assert(run('seen.includes("1.--") && seen.includes("2--.")'), "W and G survive an invalid four-mark window");
   const all = [];
   for (let kind = 0; kind < 6; kind++) {
-    for (const digit of [7, 2, 9, 5, 1, 3, 0, 8, 6, 4])
-      run(`reset(); w.p.state = "play"; send(${kind}, "${digits[digit]}")`);
+    for (const code of patterns)
+      run(`reset(); w.p.state = "play"; send(${kind}, "${code}")`);
     all.push(...patterns.map(code => kind + code));
   }
-  assert.deepStrictEqual([...run("seen")].sort(), all.sort(), "all 180 combos flash exactly once");
+  assert.deepStrictEqual([...run("seen")].sort(), all.sort(), "all 216 letter and digit combos flash exactly once");
   run('DAY = "2030-01-01"; loadBest(); reset()');
   assert(run("comboBits.every(bits => bits === 63)"), "the collection survives the daily reset");
 
@@ -1643,7 +1657,6 @@ const post = (port, body) =>
     const lines = ["MOTH", "MOON", "A LAMP", "IT CALLS", "I CIRCLE IT", "A WING BURNS", "THE FLAME ASKS",
       "WHY NOT THE SUN", "WHY NOT THE MOON", "THE MOON CALLS ME HOME"];
     assert.deepEqual([...fly("STAGES.slice(0, openingLength).map(s => s.word)")], lines);
-    const alphabet = ".- -... -.-. -.. . ..-. --. .... .. .--- -.- .-.. -- -. --- .--. --.- .-. ... - ..- ...- .-- -..- -.-- --..".split(" ");
     assert.deepEqual([...fly('Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ", c => MORSE[c])')], alphabet);
     const code = c => alphabet[c.charCodeAt(0) - 65];
     const savedClassic = fly(`
