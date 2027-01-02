@@ -219,6 +219,7 @@
       const ES = {
         "Moth. Press space or tap to leap to the next light.": "Moth. Pulsa espacio o toca para saltar a la siguiente luz.",
         "TAP TO LEAP": "TOCA PARA SALTAR",
+        "HOLD TO BOUNCE": "MANTÉN PARA REBOTAR",
         "ZONE {n}": "ZONA {n}",
         EMBER: "BRASA",
         DRIFT: "DERIVA",
@@ -332,6 +333,7 @@
       };
       const ZH = {
         "Moth. Press space or tap to leap to the next light.": "飞蛾。按空格或轻触屏幕，跃向下一点光。",
+        "HOLD TO BOUNCE": "长按反弹",
         "TAP TO LEAP": "轻触起飞", CLASSIC: "经典", WORLDS: "诗境", "THE LAMP AND THE MOON": "灯与月",
         "OVERTURE": "序曲", "THE FEAST": "盛宴", "THE WIND": "风", "THE DESERT": "荒漠", "THE LANTERN": "灯笼", "THE LIGHT": "光", "THE FIRE": "火", "THE MOTH ANSWERS": "飞蛾作答",
         "ZONE {n}": "第 {n} 区", EMBER: "余烬", DRIFT: "漂流", TWINS: "双星", PULSAR: "脉冲星",
@@ -348,6 +350,7 @@
       };
       const RU = {
         "Moth. Press space or tap to leap to the next light.": "Мотылёк. Коснитесь экрана или нажмите пробел для прыжка к свету.",
+        "HOLD TO BOUNCE": "УДЕРЖИВАЙ ДЛЯ ОТСКОКА",
         "TAP TO LEAP": "КОСНИСЬ И ЛЕТИ", CLASSIC: "КЛАССИКА", WORLDS: "МИРЫ", "THE LAMP AND THE MOON": "ЛАМПА И ЛУНА",
         "OVERTURE": "УВЕРТЮРА", "THE FEAST": "ПИР", "THE WIND": "ВЕТЕР", "THE DESERT": "ПУСТЫНЯ", "THE LANTERN": "ФОНАРЬ", "THE LIGHT": "СВЕТ", "THE FIRE": "ОГОНЬ", "THE MOTH ANSWERS": "МОТЫЛЁК ОТВЕЧАЕТ",
         "ZONE {n}": "ЗОНА {n}", EMBER: "ИСКРА", DRIFT: "ДРЕЙФ", TWINS: "БЛИЗНЕЦЫ", PULSAR: "ПУЛЬСАР",
@@ -857,6 +860,17 @@
       const comboBits = classicCombos.map(() => 0), comboOrder = [];
       const comboKey = "moth.classic.combos.v1";
       const isClassic = () => soloFlight() && !soloCampaign && w.stage < 0;
+      const leapKey = "moth.classic.leap";
+      let leapProgress = 0;
+      function rememberLeap(progress) {
+        if (progress <= leapProgress || !isClassic()) return;
+        const saved = savedCount(leapKey, 2);
+        leapProgress = Math.max(saved, progress);
+        if (progress > saved) store(leapKey, progress);
+      }
+      function leapPrompt() {
+        return t(leapProgress === 1 && isClassic() && !results.worlds ? "HOLD TO BOUNCE" : "TAP TO LEAP");
+      }
       let classicRun;
       function readCombos() {
         const mask = n => Number.isInteger(n) && n >= 0 && n <= 63 ? n : 0;
@@ -922,6 +936,8 @@
         quest.signs |= savedCount(questSigns, 4095);
         quest.added = 0;
         readCombos();
+        const bounced = comboOrder.some(([, i]) => classicCombos[i].includes("-"));
+        leapProgress = Math.max(leapProgress, savedCount(leapKey, 2), bounced ? 2 : comboOrder.length ? 1 : 0);
         clearCombos();
         classicRun = { code: "", kind: -1 };
       }
@@ -3115,6 +3131,7 @@
         // the launch star on this leg so the next hit can be a fresh one.
         m.skipOrigin = bounced ? m.from : null;
         if (!bounced) return;
+        rememberLeap(2);
         const d2 = dx * dx + dy * dy;
         const k = d2 ? (m.vx * dx + m.vy * dy) / d2 : 0;
         if (k < 0) {
@@ -3623,6 +3640,7 @@
         if (w.p.state === "ready") {
           w.p.state = "play";
           w.startStep = w.stepN;
+          rememberLeap(1);
         }
         if (w.p.node) launch(signTarget(), true);
         else if (inPublicWorld && canRecover(w.p)) liftOff(w.p);
@@ -7768,16 +7786,37 @@ void main(){
         if (combosOpen) {
           g.fillStyle = "rgba(5,4,18,.93)";
           g.fillRect(0, 0, W, H);
-          const cols = Math.ceil(Math.sqrt(rows.length * W / (8 * H)));
-          const lines = Math.ceil(rows.length / cols);
-          const dx = Math.min(W * .94 / cols, 185 * u);
-          const dy = Math.min(H * .91 / lines, 53 * u);
-          rows.forEach((row, i) => {
-            const line = Math.floor(i / cols), count = Math.min(cols, rows.length - line * cols);
-            const x = cx + (i % cols - (count - 1) / 2) * dx;
-            const y = H / 2 + (line - (lines - 1) / 2) * dy;
-            drawQuestStars(row, x, y, Math.min(25 * u, dy * .65, dx * .82 / row.span));
-          });
+          const groups = comboRows.map(() => []);
+          rows.forEach((row, i) => groups[comboOrder[i][0]].push(row));
+          const space = 2.4, width = W * .92, height = H * .91;
+          const total = rows.reduce((sum, row) => sum + row.span + space, 0);
+          const limit = Math.max(width / (25 * u), Math.sqrt(total * 2.1 * width / height));
+          const lines = [];
+          let depth = 0, widest = 0;
+          for (const group of groups) {
+            if (!group.length) continue;
+            group.sort((a, b) => a.needs.length - b.needs.length || a.span - b.span);
+            if (depth) depth += .65;
+            let line;
+            for (const row of group) {
+              if (!line || line.width + space + row.span > limit) {
+                line = { rows: [], width: 0, y: depth++ };
+                lines.push(line);
+              }
+              line.width += (line.width ? space : 0) + row.span;
+              line.rows.push(row);
+              widest = Math.max(widest, line.width);
+            }
+          }
+          const gap = Math.min(25 * u, width / widest, height / (depth * 2.1));
+          for (const line of lines) {
+            let x = cx - line.width * gap / 2;
+            const y = H / 2 + (line.y - (depth - 1) / 2) * 2.1 * gap;
+            for (const row of line.rows) {
+              drawQuestStars(row, x + row.span * gap / 2, y, gap);
+              x += (row.span + space) * gap;
+            }
+          }
           menu.hits.push([0, 0, W, H, toggleCombos, "Combos"]);
           return;
         }
@@ -7943,7 +7982,7 @@ void main(){
         menu.hits.push([left, tabsTop, right, bottom, null]);
         const by = Math.max(H * 0.82, (bottom + H) / 2);
         spaced("0.10em");
-        fit(t("TAP TO LEAP"), cx, by + 5 * u, 14, width - edge, gold, "center", 800);
+        fit(leapPrompt(), cx, by + 5 * u, 14, width - edge, gold, "center", 800);
         spaced("0px");
         g.globalAlpha = 1;
       }
@@ -8438,7 +8477,7 @@ void main(){
         g.globalAlpha = eOut(seg(scrT, 0.35, 0.3)) * (RM ? 1 : 0.89 + 0.11 * Math.sin(time * 3));
         spaced("0.16em");
         const y = H * 0.838 + Math.min(43 * full, H * 0.1);
-        text(t("TAP TO LEAP"), cx, y, 13 * full, "#ffcf68", 700);
+        text(leapPrompt(), cx, y, 13 * full, "#ffcf68", 700);
         spaced("0px");
         g.restore();
       }

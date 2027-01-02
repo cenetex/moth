@@ -205,6 +205,17 @@ function classicFlashes(mkCanvas, reduced, saved) {
     assert(hasList() && rows.length);
     return boxes.slice();
   };
+  function checkGroups() {
+    for (let i = 1; i < rows.length; i++) {
+      const [kind, marks] = rows[i].split(":"), [prev, before] = rows[i - 1].split(":");
+      const [x, y] = boxes[i], [px, py] = boxes[i - 1];
+      if (kind !== prev) assert(kind > prev && y > py, "each colour starts on a new line in palette order");
+      else {
+        assert(marks.length >= before.length, "shortest Morse patterns come first within each colour");
+        assert(y > py || (y === py && x > px), "patterns read left to right and top to bottom");
+      }
+    }
+  }
   const tap = state => assert(run(`
     (([x, y, r, b]) => menuAt((x + r) / 2, (y + b) / 2))(menu.hits.find(h => h[5] === "Combos")) &&
       w.p.state === "${state}"
@@ -217,11 +228,14 @@ function classicFlashes(mkCanvas, reduced, saved) {
     tap(state);
     assert(run("combosOpen"));
     const stationary = list();
-    assert.deepStrictEqual(rows, flashes, "the expanded collection keeps newest-first order across colours");
+    assert.deepStrictEqual([...rows].sort(), [...flashes].sort(), "expanding shows exactly the earned patterns");
+    checkGroups();
     run("scrT += .5");
     assert.deepStrictEqual(list(), stationary, "the expanded list stays still");
     tap(state);
     assert(run("!combosOpen"));
+    list(state === "dead");
+    assert.deepStrictEqual(rows, flashes, state + " strip stays newest first after closing the collection");
   }
   ctx.localStorage = saved;
   run("reset(); scrT = 2");
@@ -231,6 +245,7 @@ function classicFlashes(mkCanvas, reduced, saved) {
   tap("ready");
   list();
   assert.strictEqual(new Set(rows).size, 216);
+  checkGroups();
   const [width, height] = run("[W, H]");
   boxes.forEach(([x, y, w, h], i) => {
     assert(w > 0 && h > 0 && x >= w && x + w <= width && y >= h && y + h <= height, "pattern fits");
