@@ -9,7 +9,9 @@ function packedPage() {
   const page = fs.readFileSync(path.join(root, "index.html"), "utf8");
   const meta = 'name="moth:api" content=""';
   if (page.split(meta).length !== 2) throw new Error("expected once: " + meta);
-  return page.replace(meta, 'name="moth:api" content="https://moth.ratimics.com/api"');
+  // Blazium disallows external URLs even in unused bibliographic metadata.
+  const packed = page.replace(/, url2?: "https?:\/\/[^"\n]+"/g, "");
+  return packed.replace(meta, 'name="moth:api" content="https://moth.ratimics.com/api"');
 }
 
 if (require.main === module) {
