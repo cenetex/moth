@@ -1236,6 +1236,8 @@ const post = (port, body) =>
     const page = packedPage(), calls = [], sockets = [];
     const api = page.match(/name="moth:api" content="([^"]+)"/)?.[1];
     assert.strictEqual(api, "https://moth.ratimics.com/api");
+    assert.deepStrictEqual(page.match(/https?:\/\/[^"\s]+/g), [api], "only the verified game API ships as a URL");
+    assert.deepStrictEqual(page.match(/author: "[^"]+"/g), html.match(/author: "[^"]+"/g), "keep every author credit");
     class MockSocket {
       constructor(url) { sockets.push(String(url)); }
     }
