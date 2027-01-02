@@ -3658,6 +3658,7 @@
         try {
           cv.focus({ preventScroll: true });
         } catch (x) {}
+        if (combosOpen) return toggleCombos();
         if (pad) return padAt(e.clientX, e.clientY);
         if (menuAt(e.clientX, e.clientY) || reading) return;
         if (!inPublicWorld && inCorner(e)) return toggleMusic();
@@ -3680,6 +3681,10 @@
       addEventListener("pagehide", clearKeys);
       addEventListener("keydown", (e) => {
         if (e.repeat) return;
+        if (combosOpen) {
+          if (["Escape", "Space", "Enter"].includes(e.code)) toggleCombos();
+          return;
+        }
         if (tunnel && e.code !== "Space" && e.code !== "Enter") return;
         if (pad) {
           if (/^[0-9]$/.test(e.key)) padKey(e.key);
@@ -7079,6 +7084,7 @@ void main(){
           g.globalAlpha = 1;
         }
         menu.hits = [];
+        if (combosOpen) return drawComboList(cx, u);
         if (w.p.state === "ready" && !inPublicWorld) {
           if (!WORLD) {
             // Let the first leap show through the dark veil behind the zodiac.
@@ -7716,53 +7722,98 @@ void main(){
               }
             } else if (light && (i === call || j >= filled)) {
               questStar(mid, y, r, light.color, j < filled, 1.6 + light.power, r * (0.5 + light.power));
-            } else questStar(mid, y, r, color, j < filled);
+            } else questStar(mid, y, r, color, j < filled, row.stroke);
           }
           x += (questGroupSpan(need) + QUEST_SEP) * gap;
         });
       }
-      let comboColor = 0;
+      let combosOpen = false;
+      const comboRows = KINDS.slice(0, 6).map(() => []);
+      function comboRow(kind, i) {
+        if (comboRows[kind][i]) return comboRows[kind][i];
+        const row = morseRow([classicCombos[i]]);
+        row.lit.fill(KINDS[kind][0]);
+        row.stroke = 0;
+        row.span = questSpan(row);
+        return comboRows[kind][i] = row;
+      }
+      function toggleCombos() {
+        if (!combosOpen && (w.p.state !== "ready" || !isClassic())) return;
+        combosOpen = !combosOpen;
+        menu.hits = [];
+        redraw = true;
+      }
       function drawComboList(cx, u) {
-        const step = Math.min(W / 14, 26 * u), dy = Math.min(26 * u, H * .052);
-        const y = H * .7, size = Math.min(16 * u, step * .68, dy * .83);
-        const color = KINDS[comboColor][1];
-        shadeQuest(cx, y, step * 10, dy * 2.7);
-        classicSymbols.forEach((symbol, i) => {
-          const known = comboBits[i] & (1 << comboColor);
-          const col = i < 26 ? i % 13 - 6 : i - 30.5;
-          const row = Math.floor(i / 13) - 1;
-          text(known ? symbol : "?", cx + col * step, y + row * dy + size * .35,
-            known ? size : size * .85, known ? color : RATI.muted, known ? 800 : 500);
-        });
-        const gap = Math.min(W / 6.5, 48 * u), mid = H * (H < 530 ? .824 : .80);
-        const half = Math.min(22 * u, H * .049);
-        for (let k = 0; k < 6; k++) {
-          const x = cx + (k - 2.5) * gap, active = k === comboColor;
-          questStar(x, mid, Math.min(half * .6, gap * .26) * (active ? 1 : .72), KINDS[k][1], active);
-          menu.hits.push([x - gap / 2, mid - half, x + gap / 2, mid + half, () => {
-            comboColor = k;
-            redraw = true;
-          }, KINDS[k][0]]);
+        const rows = [];
+        comboRows.forEach((_, kind) => comboBits.forEach((bits, i) => {
+          if (bits & (1 << kind)) rows.push(comboRow(kind, i));
+        }));
+        if (!rows.length) return;
+        if (combosOpen) {
+          g.fillStyle = "rgba(5,4,18,.93)";
+          g.fillRect(0, 0, W, H);
+          const cols = Math.ceil(Math.sqrt(rows.length * W / (8 * H)));
+          const lines = [];
+          for (const row of rows) {
+            const last = lines.at(-1);
+            if (!last || last.length === cols || last[0].lit[0] !== row.lit[0]) lines.push([row]);
+            else last.push(row);
+          }
+          const dx = Math.min(W * .94 / cols, 185 * u);
+          const dy = Math.min(H * .91 / lines.length, 53 * u);
+          lines.forEach((line, j) => {
+            const y = H / 2 + (j - (lines.length - 1) / 2) * dy;
+            line.forEach((row, i) => {
+              const x = cx + (i - (line.length - 1) / 2) * dx;
+              drawQuestStars(row, x, y, Math.min(25 * u, dy * .65, dx * .82 / row.span));
+            });
+          });
+          menu.hits.push([0, 0, W, H, toggleCombos, "Combos"]);
+          return;
         }
+        const mid = H * .76, half = Math.max(22, 24 * u);
+        const width = Math.min(W * .94, 610 * u), gap = Math.min(17 * u, width / 27);
+        const length = rows.reduce((sum, row) => sum + (row.span + 2.4) * gap, 0);
+        const travel = RM ? 0 : scrT * 34 * u;
+        const loop = length > width;
+        let x = loop ? cx - width / 2 - travel % length
+          : cx - length / 2 - (width - length) * .44 * Math.sin(travel / 100);
+        const left = loop ? cx - width / 2 : x;
+        const alpha = g.globalAlpha;
+        for (let i = 0; i < rows.length * (loop ? 2 : 1) && x < cx + width / 2; i++) {
+          const row = rows[i % rows.length], span = gap * (row.span + 2.4);
+          const center = x + span / 2;
+          const edge = width / 2 - Math.abs(center - cx) - row.span * gap / 2;
+          if (edge > 0) {
+            g.globalAlpha = alpha * clamp01(edge / gap);
+            drawQuestStars(row, center, mid, gap);
+          }
+          x += span;
+        }
+        g.globalAlpha = alpha;
+        menu.hits.push([left, mid - half, left + Math.min(length, width), mid + half, toggleCombos, "Combos"]);
       }
       const comboFlashes = [];
       function clearCombos() {
         comboFlashes.length = 0;
       }
       function showCombo(code, kind) {
-        comboColor = kind;
-        const row = morseRow([code]);
-        row.lit.fill(KINDS[kind][0]);
-        comboFlashes.push({ code, kind, at: scrT, row });
+        comboFlashes.push({ code, kind, at: scrT, row: comboRow(kind, classicCombos.indexOf(code)) });
       }
       function drawClassicSignal(cx, u) {
         if (!comboFlashes.length) return;
         const age = scrT - comboFlashes[0].at;
-        if (age >= 1.35) return clearCombos();
+        if (age >= 1.6) return clearCombos();
+        const y = Math.max(62 * u, H * .135), step = Math.min(27 * u, H * .054);
+        const fade = RM ? 1 : clamp01((1.6 - age) / .48);
         g.save();
         for (let i = comboFlashes.length - 1, line = 0; i >= 0; i--, line++) {
-          g.globalAlpha = (line ? .72 : 1) * (RM ? 1 : clamp01((1.35 - age) / .45));
-          drawQuestStars(comboFlashes[i].row, cx, (28 + line * 20) * u, (line ? 12 : 20) * u, age);
+          const { row } = comboFlashes[i];
+          const gap = Math.min((line ? 17 : 28) * u, W * .84 / row.span);
+          const mid = y + line * step;
+          g.globalAlpha = fade * (line ? .8 : 1);
+          shadeQuest(cx, mid, (row.span * .75 + 1) * gap, gap * 1.4);
+          drawQuestStars(row, cx, mid, gap, age);
         }
         g.restore();
       }
@@ -7780,7 +7831,7 @@ void main(){
           icon(
             k,
             cx + (i - (held.length - 1) / 2) * 34 * u,
-            (soloCampaign ? 46 + offset : !WORLD ? 40 + comboFlashes.length * 20 : 40) * u,
+            (soloCampaign ? 46 + offset : WORLD ? 40 : 28) * u,
             0,
             1.2 * u,
             0,
@@ -8471,6 +8522,7 @@ void main(){
         if (last) pace((t - last) / 1000);
         let d = Math.min(0.1, (t - last) / 1000 || 0);
         last = t;
+        if (combosOpen && !redraw) return requestAnimationFrame(frame);
         scrT += d;
         if (staleTitle()) startDaily();
         if (API || phraseRoom) syncPhrase(t, d);

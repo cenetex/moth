@@ -138,7 +138,7 @@ function titleOrbit() {
 }
 
 function classicFlashes(mkCanvas, reduced) {
-  const ink = [], colors = [], { canvas } = mkCanvas(ink, colors);
+  const ink = [], { canvas } = mkCanvas(ink);
   const ctx = game("", "", {
     document: { getElementById: () => canvas, querySelector: () => null },
     matchMedia: () => ({ matches: reduced }),
@@ -147,28 +147,91 @@ function classicFlashes(mkCanvas, reduced) {
   run("selectBoard(false); scrT = 2; drawTitle(W / 2, 1)");
   assert(ink.includes("CLASSIC") && ink.includes("TAP TO LEAP") && !ink.includes("Hold to bounce"));
   assert(!run('menu.hits.some(h => h[5] === "Discoveries")'));
-  assert.strictEqual(ink.join("").split("?").length - 1, 36, "unknown letters and digits start hidden");
-  ink.length = colors.length = 0;
-  run('press(); transmit(2, "."); scrT += .2; drawHud(W / 2, 1)');
-  assert(run('comboFlashes.some(f => f.code === "." && f.kind === 2)'));
-  assert.deepStrictEqual(ink, [], "the first hit draws no text or hints");
-  assert.deepStrictEqual(colors, [run("KINDS[2][1]")]);
-  run('transmit(2, ".")');
-  assert(run('comboFlashes.length === 1 && comboFlashes[0].code === ".."'), "the new combo replaces the previous hit");
-  run('transmit(2, "-")');
-  assert.deepStrictEqual([...run("comboFlashes.map(f => f.code)")], ["-", ".-", "..-"]);
+  const hasList = () => run('menu.hits.some(h => h[5] === "Combos")');
+  assert(!ink.join("").includes("?") && !hasList(), "an empty collection has no placeholders or tap target");
+  const rows = [], boxes = [], flashes = [];
+  const kinds = run("KINDS.slice(0, 6)"), span = run("questSpan");
+  const star = run("questStar"), link = run("questLink"), group = run("drawQuestStars");
+  let strokes, color;
+  ctx.questStar = (...args) => {
+    if (strokes) {
+      assert(args[3] === color && args[4]);
+      strokes.push("*");
+    }
+    star(...args);
+  };
+  ctx.questLink = (...args) => {
+    if (strokes) {
+      assert(args[0] < args[1] && args[4] === color && args[5]);
+      strokes.push("-");
+    }
+    link(...args);
+  };
+  ctx.drawQuestStars = (row, x, y, gap, ...args) => {
+    const kind = kinds.findIndex(([name]) => name === row.lit[0]);
+    assert.deepStrictEqual([...row.lit], Array(row.needs.length).fill(kinds[kind][0]));
+    color = kinds[kind][1];
+    strokes = [];
+    group(row, x, y, gap, ...args);
+    assert.equal(strokes.join(""), row.needs.map(n => n === 1 ? "*" : "-**").join(""));
+    strokes = null;
+    rows.push(kind + ":" + row.needs.join(""));
+    boxes.push([x, y, span(row) * gap / 2, gap / 2]);
+  };
+  function hit(kind, mark, expected) {
+    rows.length = ink.length = 0;
+    run(`transmit(${kind}, "${mark}"); scrT += .2; drawHud(W / 2, 1)`);
+    assert.deepStrictEqual(ink, [], "new combos show only stars");
+    assert.deepStrictEqual(rows.slice().sort(), expected.map(s => kind + ":" + s).sort(), "only the latest hit flashes");
+    flashes.push(...rows);
+  }
+  run("press()");
+  hit(2, ".", ["1"]);
+  hit(2, ".", ["11"]);
+  hit(2, "-", ["2", "12", "112"]);
+  hit(2, "-", ["22", "122"]);
+  hit(2, "-", ["222", "1222", "11222"]);
+  hit(0, "-", ["2"]);
+  rows.length = 0;
   run("scrT += 2; drawHud(W / 2, 1)");
-  assert(run("!comboFlashes.length"), "the flash clears without leaving an overlay");
-  assert.deepStrictEqual(ink, []);
+  assert(run("!comboFlashes.length") && !rows.length && !ink.length, "the flash clears without leaving an overlay");
   run("menu.hits = []; drawRankings(W / 2)");
   assert(!run('menu.hits.some(h => h[5] === "Discoveries")'));
-  ink.length = 0;
-  run('reset(); menu.hits = []; drawTitle(W / 2, 1)');
-  assert(["E", "I", "T", "A", "U"].every(letter => ink.includes(letter)));
-  assert.equal(ink.filter(s => s === "?").length, 31);
-  ink.length = 0;
-  run('const [x, y] = menu.hits.find(h => h[5] === "plain"); menuAt(x + 1, y + 1); drawTitle(W / 2, 1)');
-  assert.equal(ink.filter(s => s === "?").length, 36, "the same letters stay hidden for other colours");
+  const list = () => {
+    rows.length = boxes.length = ink.length = 0;
+    run("menu.hits = []; drawComboList(W / 2, 1)");
+    assert.deepStrictEqual(ink, [], "the list draws no text or placeholders");
+    assert(hasList() && rows.length);
+    return boxes.slice();
+  };
+  const tap = () => assert(run(`
+    (([x, y, r, b]) => menuAt((x + r) / 2, (y + b) / 2))(menu.hits.find(h => h[5] === "Combos")) &&
+      w.p.state === "ready"
+  `), "tapping the collection never launches a flight");
+  run("reset()");
+  list();
+  assert(rows.every(row => flashes.includes(row)), "the strip contains earned patterns only");
+  tap();
+  assert(run("combosOpen"));
+  const stationary = list();
+  assert.deepStrictEqual(rows.slice().sort(), flashes.sort(), "the expanded list matches both colours in flight");
+  run("scrT += .5");
+  assert.deepStrictEqual(list(), stationary, "the expanded list stays still");
+  tap();
+  assert(run("!combosOpen"));
+  run("comboBits.fill(63)");
+  const strip = list();
+  run("scrT += .5");
+  if (!reduced) assert.notDeepStrictEqual(list(), strip, "the strip scrolls");
+  tap();
+  list();
+  assert.strictEqual(new Set(rows).size, 216);
+  const [width, height] = run("[W, H]");
+  boxes.forEach(([x, y, w, h], i) => {
+    assert(w > 0 && h > 0 && x >= w && x + w <= width && y >= h && y + h <= height, "pattern fits");
+    assert(!boxes.slice(0, i).some(([a, b, c, d]) =>
+      Math.abs(a - x) + .01 < c + w && Math.abs(b - y) + .01 < d + h), "patterns stay separate");
+  });
 }
 
 function foundSigns() {

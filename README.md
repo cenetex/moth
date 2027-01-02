@@ -42,7 +42,7 @@ A direct catch sends a dot. A direct bounce sends a dash. Graze any colour to tr
 
 Each colour has 26 Morse letters and ten digits. Your first direct catch spells E. Your first direct skip spells T. A catch followed by a skip also spells A. Each new combination flashes once in the star’s colour. A single star means a dot. A linked pair means a dash.
 
-On the Classic title, tap a coloured star to see its alphabet and digits. Each question mark hides a letter or digit until you discover it in that colour.
+On the Classic title, your discoveries scroll by in their star colours. Tap the patterns to see everything you’ve earned in all six colours. Tap again or press Escape to return.
 
 A new flight clears your current signal. Earned combos stay in this browser across days and languages when storage is available. Previously discovered digits count along with the combos they contain.
 
