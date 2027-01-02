@@ -854,14 +854,15 @@
       const classicSymbols = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"];
       const classicCombos = classicSymbols.map(symbol => MORSE[symbol]);
       const classicDigits = classicCombos.slice(-10);
-      const comboBits = classicCombos.map(() => 0);
+      const comboBits = classicCombos.map(() => 0), comboOrder = [];
       const comboKey = "moth.classic.combos.v1";
       const isClassic = () => soloFlight() && !soloCampaign && w.stage < 0;
       let classicRun;
       function readCombos() {
         const mask = n => Number.isInteger(n) && n >= 0 && n <= 63 ? n : 0;
+        let saved;
         try {
-          const saved = JSON.parse(store(comboKey));
+          saved = JSON.parse(store(comboKey));
           if (saved) classicCombos.forEach((code, i) => comboBits[i] |= mask(saved[code]));
         } catch {}
         try {
@@ -873,22 +874,37 @@
             });
           });
         } catch {}
+        const remaining = comboBits.slice();
+        function append(kind, i) {
+          if (!Number.isInteger(kind) || kind < 0 || kind > 5 || !Number.isInteger(i)) return;
+          const bit = 1 << kind;
+          if (!(remaining[i] & bit)) return;
+          comboOrder.push([kind, i]);
+          remaining[i] &= ~bit;
+        }
+        const local = comboOrder.splice(0);
+        for (const [kind, i] of local)
+          if (!(mask(saved?.[classicCombos[i]]) & (1 << kind))) append(kind, i);
+        if (Array.isArray(saved?.order))
+          for (const pair of saved.order) if (Array.isArray(pair)) append(pair[0], pair[1]);
+        for (let kind = 0; kind < 6; kind++) remaining.forEach((_, i) => append(kind, i));
       }
       function transmit(kind, mark) {
         const r = classicRun, bit = 1 << kind;
-        r.code = ((kind === r.kind ? r.code : "") + mark).slice(-5);
+        r.code = (kind === r.kind ? r.code : "") + mark;
         r.kind = kind;
-        const fresh = (code, i) => !(comboBits[i] & bit) && r.code.endsWith(code);
-        if (!classicCombos.some(fresh)) return;
+        while (r.code && !classicCombos.some(code => code.startsWith(r.code))) r.code = r.code.slice(1);
+        const i = classicCombos.indexOf(r.code);
+        if (i < 0 || comboBits[i] & bit) return;
         readCombos();
-        const earned = classicCombos.filter(fresh).sort((a, b) => a.length - b.length);
-        if (!earned.length) return;
+        if (comboBits[i] & bit) return;
+        comboBits[i] |= bit;
+        comboOrder.unshift([kind, i]);
+        r.code = "";
         clearCombos();
-        for (const code of earned) {
-          comboBits[classicCombos.indexOf(code)] |= bit;
-          showCombo(code, kind);
-        }
-        store(comboKey, JSON.stringify(Object.fromEntries(classicCombos.map((code, i) => [code, comboBits[i]]))));
+        showCombo(classicCombos[i], kind);
+        const saved = Object.fromEntries(classicCombos.map((code, j) => [code, comboBits[j]]));
+        store(comboKey, JSON.stringify({ ...saved, order: comboOrder }));
       }
       function classicLanding(n, perfect, bounced) {
         if (perfect && isClassic()) transmit(kindRank[starKind(n)] - 1, bounced ? "-" : ".");
@@ -1068,7 +1084,10 @@
         const changed = results.worlds !== worlds;
         results.worlds = worlds;
         menu.hits = [];
-        if (changed) reset(worlds ? campaignIndex() : -1);
+        if (changed) {
+          reset(worlds ? campaignIndex() : -1);
+          comboStart = scrT;
+        }
       }
       function leaveSky() {
         clearKeys();
@@ -7026,7 +7045,7 @@ void main(){
           u = Math.max(0.8, Math.min(W / 400, H / 640, 1.6));
         if (w.p.state !== scrState) {
           scrState = w.p.state;
-          scrT = 0;
+          scrT = comboStart = 0;
         }
         // The shader darkens its own edges.
         if (!glOn) {
@@ -7727,7 +7746,7 @@ void main(){
           x += (questGroupSpan(need) + QUEST_SEP) * gap;
         });
       }
-      let combosOpen = false;
+      let combosOpen = false, comboStart = 0;
       const comboRows = KINDS.slice(0, 6).map(() => []);
       function comboRow(kind, i) {
         if (comboRows[kind][i]) return comboRows[kind][i];
@@ -7738,44 +7757,34 @@ void main(){
         return comboRows[kind][i] = row;
       }
       function toggleCombos() {
-        if (!combosOpen && (w.p.state !== "ready" || !isClassic())) return;
+        if (!combosOpen && (!isClassic() || !["ready", "dead"].includes(w.p.state))) return;
         combosOpen = !combosOpen;
         menu.hits = [];
         redraw = true;
       }
-      function drawComboList(cx, u) {
-        const rows = [];
-        comboRows.forEach((_, kind) => comboBits.forEach((bits, i) => {
-          if (bits & (1 << kind)) rows.push(comboRow(kind, i));
-        }));
-        if (!rows.length) return;
+      function drawComboList(cx, u, mid = H * .76, half = Math.max(22, 24 * u)) {
+        if (!comboOrder.length) return;
+        const rows = comboOrder.map(([kind, i]) => comboRow(kind, i));
         if (combosOpen) {
           g.fillStyle = "rgba(5,4,18,.93)";
           g.fillRect(0, 0, W, H);
           const cols = Math.ceil(Math.sqrt(rows.length * W / (8 * H)));
-          const lines = [];
-          for (const row of rows) {
-            const last = lines.at(-1);
-            if (!last || last.length === cols || last[0].lit[0] !== row.lit[0]) lines.push([row]);
-            else last.push(row);
-          }
+          const lines = Math.ceil(rows.length / cols);
           const dx = Math.min(W * .94 / cols, 185 * u);
-          const dy = Math.min(H * .91 / lines.length, 53 * u);
-          lines.forEach((line, j) => {
-            const y = H / 2 + (j - (lines.length - 1) / 2) * dy;
-            line.forEach((row, i) => {
-              const x = cx + (i - (line.length - 1) / 2) * dx;
-              drawQuestStars(row, x, y, Math.min(25 * u, dy * .65, dx * .82 / row.span));
-            });
+          const dy = Math.min(H * .91 / lines, 53 * u);
+          rows.forEach((row, i) => {
+            const line = Math.floor(i / cols), count = Math.min(cols, rows.length - line * cols);
+            const x = cx + (i % cols - (count - 1) / 2) * dx;
+            const y = H / 2 + (line - (lines - 1) / 2) * dy;
+            drawQuestStars(row, x, y, Math.min(25 * u, dy * .65, dx * .82 / row.span));
           });
           menu.hits.push([0, 0, W, H, toggleCombos, "Combos"]);
           return;
         }
-        const mid = H * .76, half = Math.max(22, 24 * u);
         const width = Math.min(W * .94, 610 * u), gap = Math.min(17 * u, width / 27);
         const length = rows.reduce((sum, row) => sum + (row.span + 2.4) * gap, 0);
-        const travel = RM ? 0 : scrT * 34 * u;
         const loop = length > width;
+        const travel = RM ? 0 : Math.max(0, scrT - comboStart - (loop ? 1.2 : 0)) * 34 * u;
         let x = loop ? cx - width / 2 - travel % length
           : cx - length / 2 - (width - length) * .44 * Math.sin(travel / 100);
         const left = loop ? cx - width / 2 : x;
@@ -7873,8 +7882,9 @@ void main(){
           row = Math.min(37 * u, H * 0.073), tabs = Math.min(46 * u, H * 0.109),
           foot = Math.min((showRank ? 64 : 44) * u, H * (showRank ? 0.14 : 0.094)),
           height = tabs + row * rows.length + foot,
-          top = Math.min(H * 0.84 - height, H * (added ? 0.62 : 0.5) - height * 0.22),
-          bottom = top + height, edge = 16 * u,
+          strip = flight && comboOrder.length ? Math.min(56 * u, H * .12) : 0,
+          tabsTop = Math.min(H * 0.84 - height, H * (added ? 0.62 : 0.5) - height * 0.22 + strip / 2),
+          top = tabsTop - strip, bottom = tabsTop + height, edge = 16 * u,
           ink = RATI.ink, muted = RATI.muted, gold = RATI.flare, tt = scrT;
         const fit = (s, x, y, size, max, col, align = "center", weight = 700) => {
           g.font = weight + " " + size * u + "px " + FONT;
@@ -7906,9 +7916,12 @@ void main(){
           fit(global, cx, top * 0.83, compact ? 11 : 12, width - edge, gold);
         }
         g.globalAlpha = seg(tt, 0.18, 0.25);
-        if (tt >= 0.18) drawModes(cx, top + tabs / 2, width, tabs, u);
+        if (tt >= 0.18) {
+          if (strip) drawComboList(cx, u, top + strip / 2, strip / 2);
+          drawModes(cx, tabsTop + tabs / 2, width, tabs, u);
+        }
         for (let i = 0; i < rows.length; i++) {
-          const r = rows[i], mid = top + tabs + row * (i + 0.5),
+          const r = rows[i], mid = tabsTop + tabs + row * (i + 0.5),
             mine = local ? i === 0 : rank === i + 1,
             size = Math.min(15, row * 0.65 / u), base = mid + size * u * 0.33;
           g.globalAlpha = seg(tt, 0.2 + i * 0.032, 0.22);
@@ -7927,7 +7940,7 @@ void main(){
           const status = boardMsg ? t(boardMsg) : (onlyBest ? t("Your best") : local ? t("Local flights") : solo ? t(solo.total === 1 ? "Global   ·   {n} moth" : "Global   ·   {n} moths", { n: solo.total }) : t("Loading…"));
           fit(status, cx, bottom - foot * (showRank ? 0.15 : 0.35), 12, width - edge * 2, muted, "center", 600);
         }
-        menu.hits.push([left, top, right, bottom, null]);
+        menu.hits.push([left, tabsTop, right, bottom, null]);
         const by = Math.max(H * 0.82, (bottom + H) / 2);
         spaced("0.10em");
         fit(t("TAP TO LEAP"), cx, by + 5 * u, 14, width - edge, gold, "center", 800);

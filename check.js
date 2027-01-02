@@ -137,7 +137,7 @@ function titleOrbit() {
     "a leap after an idle loop still replays on the server");
 }
 
-function classicFlashes(mkCanvas, reduced) {
+function classicFlashes(mkCanvas, reduced, saved) {
   const ink = [], { canvas } = mkCanvas(ink);
   const ctx = game("", "", {
     document: { getElementById: () => canvas, querySelector: () => null },
@@ -178,52 +178,57 @@ function classicFlashes(mkCanvas, reduced) {
     rows.push(kind + ":" + row.needs.join(""));
     boxes.push([x, y, span(row) * gap / 2, gap / 2]);
   };
-  function hit(kind, mark, expected) {
+  function hit(kind, code, expected) {
     rows.length = ink.length = 0;
-    run(`transmit(${kind}, "${mark}"); scrT += .2; drawHud(W / 2, 1)`);
+    run(`for (const mark of "${code}") transmit(${kind}, mark); scrT += .2; drawHud(W / 2, 1)`);
     assert.deepStrictEqual(ink, [], "new combos show only stars");
-    assert.deepStrictEqual(rows.slice().sort(), expected.map(s => kind + ":" + s).sort(), "only the latest hit flashes");
-    flashes.push(...rows);
+    assert.deepStrictEqual(rows, [kind + ":" + expected], "only the latest unlock flashes");
+    assert(run("!classicRun.code && comboFlashes.length === 1"));
+    flashes.unshift(...rows);
   }
   run("press()");
-  hit(2, ".", ["1"]);
-  hit(2, ".", ["11"]);
-  hit(2, "-", ["2", "12", "112"]);
-  hit(2, "-", ["22", "122"]);
-  hit(2, "-", ["222", "1222", "11222"]);
-  hit(0, "-", ["2"]);
+  hit(2, ".", "1");
+  hit(2, ".-", "12");
+  hit(0, "-", "2");
+  hit(2, "-", "2");
   rows.length = 0;
   run("scrT += 2; drawHud(W / 2, 1)");
   assert(run("!comboFlashes.length") && !rows.length && !ink.length, "the flash clears without leaving an overlay");
-  run("menu.hits = []; drawRankings(W / 2)");
-  assert(!run('menu.hits.some(h => h[5] === "Discoveries")'));
-  const list = () => {
+  const list = (results = false) => {
     rows.length = boxes.length = ink.length = 0;
-    run("menu.hits = []; drawComboList(W / 2, 1)");
-    assert.deepStrictEqual(ink, [], "the list draws no text or placeholders");
+    run("menu.hits = []");
+    if (results) run("drawRankings(W / 2)");
+    else {
+      run("drawComboList(W / 2, 1)");
+      assert.deepStrictEqual(ink, [], "the list draws no text or placeholders");
+    }
     assert(hasList() && rows.length);
     return boxes.slice();
   };
-  const tap = () => assert(run(`
+  const tap = state => assert(run(`
     (([x, y, r, b]) => menuAt((x + r) / 2, (y + b) / 2))(menu.hits.find(h => h[5] === "Combos")) &&
-      w.p.state === "ready"
-  `), "tapping the collection never launches a flight");
-  run("reset()");
-  list();
-  assert(rows.every(row => flashes.includes(row)), "the strip contains earned patterns only");
-  tap();
-  assert(run("combosOpen"));
-  const stationary = list();
-  assert.deepStrictEqual(rows.slice().sort(), flashes.sort(), "the expanded list matches both colours in flight");
-  run("scrT += .5");
-  assert.deepStrictEqual(list(), stationary, "the expanded list stays still");
-  tap();
-  assert(run("!combosOpen"));
-  run("comboBits.fill(63)");
+      w.p.state === "${state}"
+  `), "tapping the collection never launches or retries a flight");
+  for (const state of ["dead", "ready"]) {
+    run(state === "dead" ? 'die("test"); w.p.deadT = .6' : "reset()");
+    run("scrT = .6");
+    list(state === "dead");
+    assert.deepStrictEqual(rows, flashes, state + " strip is newest first across colours");
+    tap(state);
+    assert(run("combosOpen"));
+    const stationary = list();
+    assert.deepStrictEqual(rows, flashes, "the expanded collection keeps newest-first order across colours");
+    run("scrT += .5");
+    assert.deepStrictEqual(list(), stationary, "the expanded list stays still");
+    tap(state);
+    assert(run("!combosOpen"));
+  }
+  ctx.localStorage = saved;
+  run("reset(); scrT = 2");
   const strip = list();
   run("scrT += .5");
   if (!reduced) assert.notDeepStrictEqual(list(), strip, "the strip scrolls");
-  tap();
+  tap("ready");
   list();
   assert.strictEqual(new Set(rows).size, 216);
   const [width, height] = run("[W, H]");
@@ -666,11 +671,11 @@ function classicSignals() {
   assert(run("!classicRun.code && quest.best === 3 && w.p.pot.score > 0"),
     "grazes and comet brushes still earn light records and points");
   run('hit(6.99); hit(7, false, "drift"); hit(0, true); hit(-6.99)');
-  assert(run('classicRun.code === ".." && classicRun.kind === 0'),
+  assert(run('classicRun.code === "." && classicRun.kind === 0'),
     "the direct-hit threshold applies, other-colour grazes and centred comet brushes stay silent");
-  assert.deepStrictEqual([...run("seen")], ["0.", "0.."]);
+  assert.deepStrictEqual([...run("seen")], ["0."]);
   run('hit(0, false, "fade")');
-  assert(run('classicRun.code === "." && classicRun.kind === 4'),
+  assert(run('!classicRun.code && classicRun.kind === 4 && seen.at(-1) === "4."'),
     "the first direct hit of a different colour replaces the previous transmission");
   run(`
     function send(kind, code) {
@@ -680,46 +685,58 @@ function classicSignals() {
         classicLanding(n, true, mark === "-");
       }
     }
-    send(0, ".--");
+    send(0, ".");
     classicLanding(mkNode(0, -600, 20, { type: "drift" }), false, true);
     bounceOff(0, -1, 100);
-    send(0, "..");
   `);
-  assert(run('classicRun.code === ".--.." && !classicCombos.some((c, i) => c.length === 5 && comboBits[i])'),
+  assert(run('classicRun.code === "." && classicRun.kind === 0'),
     "neither a grazed star bounce nor a hole rebound transmits a mark");
-  assert.deepStrictEqual([...run("seen")].sort(),
-    ["0.", "0..", "4.", "0-", "0.-", "0--", "0.--", "0-.", "0--.", "0.--.", "0-..", "0--.."].sort(),
-    "a skip and each valid suffix light once per colour, even inside a longer pattern");
-  run('send(0, ".")');
-  assert(run('classicRun.code === "--..." && comboBits[classicCombos.indexOf("--...")] === 1'),
-    "the five-mark window rolls through invalid patterns to seven");
-  run('send(0, "--...")');
-  assert(run('comboBits[classicCombos.indexOf("...--")] === 1'), "two sevens overlap to spell three");
+  run('send(0, "-")');
+  assert.deepStrictEqual([...run("seen")], ["0.", "4.", "0.-"], "a known dot extends to A without awarding T");
+  assert(run('!classicRun.code && classicRun.kind === 0'));
+  run('send(3, ".-"); send(2, "..-")');
+  assert.deepStrictEqual([...run("seen.slice(-4)")], ["3.", "3-", "2.", "2.-"],
+    "fresh dot then dash unlock E and T, two dots then dash unlock E and A");
+  run('send(2, ".-")');
+  assert(run('classicRun.code === ".-" && seen.length === 7'), "a known A stays active without awarding its suffix");
   run('die("test"); reset()');
   assert(run("!classicRun.code && !comboFlashes.length"), "a retry drops the partial transmission and flashes");
   const again = game("", "", { localStorage: ctx.localStorage });
   assert(vm.runInContext(`
     selectBoard(false); press();
-    for (const mark of "--...") transmit(0, mark);
-    !comboFlashes.length && comboBits[classicCombos.indexOf("--...")] === 1
+    for (const mark of ".-") transmit(2, mark);
+    !comboFlashes.length && classicRun.code === ".-" && comboOrder.length === 7
   `, again), "replaying a saved combo gives no flash");
 
   const digits = ["-----", ".----", "..---", "...--", "....-", ".....", "-....", "--...", "---..", "----."];
   const patterns = [...alphabet, ...digits];
   assert.strictEqual(run("classicSymbols.join('')"), "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
   assert.deepStrictEqual([...run("classicCombos")], patterns);
-  run('reset(); w.p.state = "play"; send(1, "..--"); send(2, "---.")');
-  assert(run('!seen.includes("1..--") && !seen.includes("2---.")'), "a digit prefix alone is not a letter");
-  assert(run('seen.includes("1.--") && seen.includes("2--.")'), "W and G survive an invalid four-mark window");
+  run('press(); send(1, "."); send(1, ".."); send(1, "..-"); send(1, "..--")');
+  assert(run('classicRun.code === "..--" && seen.at(-1) === "1..-"'), "keep an unfinished digit without awarding W");
+  run('send(1, ".")');
+  assert(run('!classicRun.code && seen.at(-1) === "1.--."'), "an impossible prefix falls back to the longest viable suffix");
+  run('send(1, "..---")');
+  assert(run('!classicRun.code && seen.at(-1) === "1..---"'), "a known prefix extends to digit two");
+  run('send(5, ".".repeat(14))');
+  assert(run('classicRun.code === "...." && seen.at(-1) === "5...."'));
+  run('send(5, ".")');
+  assert(run('!classicRun.code && seen.at(-1) === "5....."'), "fifteen dots earn E, I, S, H, then five");
+
   const all = [];
   for (let kind = 0; kind < 6; kind++) {
-    for (const code of patterns)
+    for (const code of patterns.slice().sort((a, b) => a.length - b.length))
       run(`reset(); w.p.state = "play"; send(${kind}, "${code}")`);
     all.push(...patterns.map(code => kind + code));
   }
   assert.deepStrictEqual([...run("seen")].sort(), all.sort(), "all 216 letter and digit combos flash exactly once");
+  const newest = [...run("seen")].reverse();
+  const order = "comboOrder.map(([kind, i]) => kind + classicCombos[i])";
+  assert.deepStrictEqual([...run(order)], newest);
   run('DAY = "2030-01-01"; loadBest(); reset()');
   assert(run("comboBits.every(bits => bits === 63)"), "the collection survives the daily reset");
+  const restored = game("", "", { localStorage: ctx.localStorage });
+  assert.deepStrictEqual([...vm.runInContext(order, restored)], newest, "newest-first order survives reload");
 
   const legacy = game().localStorage;
   const old = JSON.stringify({ digits: [0, 0, 0, 0, 0, 0, 0, 33], awards: { skip: new Date().toISOString() } });
@@ -733,9 +750,14 @@ function classicSignals() {
   const stale = game("", "", { localStorage: legacy });
   vm.runInContext('selectBoard(false); press()', stale);
   vm.runInContext('land(mkNode(0, -600, 20, { type: "drift" }), true, 0, 20, 0, false, true)', migrated);
-  assert(vm.runInContext('classicRun.code === "-" && comboFlashes.length === 1', migrated));
+  assert(vm.runInContext('!classicRun.code && comboFlashes.length === 1 && comboOrder[0][0] === 1', migrated));
   assert(vm.runInContext('transmit(1, "-"); !comboFlashes.length', stale), "a second tab never replays the first skip");
   assert.strictEqual(legacy.getItem("moth.classic.v1"), old);
+  const unordered = game().localStorage;
+  unordered.setItem("moth.classic.combos.v1", JSON.stringify({ ".": 1, "-": 32 }));
+  const upgraded = game("", "", { localStorage: unordered });
+  assert.deepStrictEqual([...vm.runInContext(order, upgraded)].sort(), ["0.", "5-"], "older masks keep every discovery");
+  return ctx.localStorage;
 }
 
 function starQuests() {
@@ -759,7 +781,7 @@ function starQuests() {
   assert(run("!classicRun.code && !comboBits.some(Boolean)"));
   assert(run("!quest.best && !quest.signs && !w.p.hops"), "the starting star is free");
   run("[0,0,2,1,0].forEach(touch)");
-  assert(run("w.sign.lit === 3 && w.p.hops === 3 && quest.best === 3 && !quest.signs && classicRun.code === '...' && classicRun.kind === 5"),
+  assert(run("w.sign.lit === 3 && w.p.hops === 3 && quest.best === 3 && !quest.signs && !classicRun.code && classicRun.kind === 5 && comboOrder.length === 2"),
     "revisiting or relighting a star after a restart gives no extra credit");
   run("plains(2); reset(); beginSigns()");
   assert(run("!w.p.hops && !classicRun.code"), "an unfinished transmission resets on the next flight");
@@ -797,7 +819,7 @@ function starQuests() {
   }
   const denied = () => { throw Error("storage blocked"); };
   const offline = start(game("", "", { localStorage: { getItem: denied, setItem: denied } }));
-  offline("finishSign(); plains(5); reset()");
+  offline("finishSign(); plains(15); reset()");
   assert(offline("quest.signs === 1 && comboBits[classicCombos.indexOf('.....')] === 1 && !classicRun.code"), "storage denial keeps session progress");
   const legacy = game().localStorage;
   legacy.setItem("moth.bestHops", "6");
@@ -813,7 +835,7 @@ function starQuests() {
   const old = '{"done":3,"slots":["any","any","sign"],"lit":["drift","",""]}';
   legacy.setItem("moth.quest.level", old);
   const carry = start(game("", "", { localStorage: legacy }));
-  carry("plains(5); touch(0)");
+  carry("plains(15); touch(0)");
   assert(carry("comboBits[classicCombos.indexOf('.....')] === 1"));
   assert.strictEqual(legacy.getItem("moth.quest.level"), old, "old levels stay intact but no longer govern play");
 }
@@ -1053,7 +1075,7 @@ const post = (port, body) =>
   smallHoles();
   signBoosts();
   starQuests();
-  classicSignals();
+  const fullComboSave = classicSignals();
   spacing();
   spiralAndDensity();
   mothlight();
@@ -1485,8 +1507,8 @@ const post = (port, body) =>
       };
     };
 
-    classicFlashes(mkCanvas, false);
-    classicFlashes(mkCanvas, true);
+    classicFlashes(mkCanvas, false, fullComboSave);
+    classicFlashes(mkCanvas, true, fullComboSave);
     assert.strictEqual(vm.runInContext("lang", game()), "en", "headless default language is English");
 
     const { canvas } = mkCanvas([]);
@@ -1569,7 +1591,7 @@ const post = (port, body) =>
       sockets[3].open();
       sockets[3].msg("phrase", [one]);
       assert(run("phraseRoom.peers.size === 1 && w.moths.length === 1"));
-      run('for (let i = 0; i < 5; i++) land(mkNode(0, -600, 20), true, 0, 1, 0); syncPhrase(100300,.016)');
+      run('for (let i = 0; i < 15; i++) land(mkNode(0, -600, 20), true, 0, 1, 0); syncPhrase(100300,.016)');
       assert(run("comboBits[classicCombos.indexOf('.....')] === 1 && phraseRoom.peers.size === 1"));
       assert.equal(sockets.length, 4, "a discovery keeps the current Classic sky and peers");
       run('die("test");syncPhrase(100400,.016)');
@@ -1728,7 +1750,7 @@ const post = (port, body) =>
         if (comet) brush(n, cr, 20, 0);
         else land(n, directHit(n, cr), cr, 20, 0);
       }
-      selectBoard(false); press(); for (let i = 0; i < 5; i++) hit();
+      selectBoard(false); press(); for (let i = 0; i < 15; i++) hit();
       selectBoard(true); unlockStages(STAGES.length);
       JSON.stringify(comboBits);
     `);
