@@ -41,110 +41,16 @@
       #gl {
         cursor: default;
       }
-      #discoveries {
-        color-scheme: dark;
-        box-sizing: border-box;
-        width: min(470px, 96vw);
-        max-height: 94vh;
-        overflow-y: auto;
-        overscroll-behavior: contain;
-        touch-action: pan-y;
-        padding: 0 18px 18px;
-        border: 1px solid #dfc38d44;
-        border-radius: 8px;
-        font: 500 14px/1.45 system-ui, sans-serif;
-        color: #f1e8d5;
-        background: radial-gradient(ellipse at top center, #231d3c, #0c0a1d 520px);
-      }
-      #discoveries::backdrop { background: #03020ccb; }
-      #discoveries button {
-        border: 0;
-        background: transparent;
-        color: inherit;
-        font: inherit;
-        cursor: pointer;
-        touch-action: manipulation;
-      }
-      #discoveries button:focus-visible { outline: 2px solid #ffd56d; }
-      #discoveries header {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        background: #110f22f5;
-        margin: 0 -18px;
-        padding-left: 18px;
-        position: sticky;
-        top: 0;
-        z-index: 1;
-      }
-      #discoveries h2 {
-        font-size: 15px;
-        color: #ffd56d;
-        letter-spacing: .12em;
-        text-transform: uppercase;
-        margin: 0;
-      }
-      #discoveries header button { width: 48px; height: 48px; font-size: 25px; }
-      #signal-wheel {
-        width: min(100%, 340px);
-        aspect-ratio: 1;
-        position: relative;
-        margin: 8px auto;
-        display: grid;
-        place-items: center;
-        font-variant-numeric: tabular-nums;
-      }
-      #signal-wheel::before {
-        content: "";
-        position: absolute;
-        inset: 11%;
-        border-radius: 50%;
-        border: 1px solid #dfc38d2a;
-      }
-      #signal-wheel button {
-        position: absolute;
-        transform: translate(-50%, -50%);
-        width: 20%;
-        aspect-ratio: 1;
-        background: #18152b;
-        border-radius: 50%;
-        font-size: 18px;
-        color: #b9b6bc;
-      }
-      #signal-wheel button[aria-pressed="true"] {
-        color: #ffd56d;
-        box-shadow: inset 0 0 12px #ffb02e40, 0 0 0 1px #ffcf68;
-      }
-      #signal-wheel i {
-        position: absolute;
-        width: 10%;
-        aspect-ratio: 1;
-        border-radius: 50%;
-        transform: translate(-50%, -50%);
-        box-shadow: inset 0 0 0 1px #726c8e;
-      }
-      #signal-wheel i.lit { background: var(--ink); box-shadow: 0 0 6px var(--ink); }
-      #signal-wheel output { width: 48%; line-height: 1.3; text-align: center; color: #b9b6bc; font-size: 13px; }
-      #signal-wheel strong { display: block; font-size: 30px; color: #f1e8d5; }
-      #signal-wheel b { display: block; font-size: clamp(16px, 5vw, 21px); color: #ffd56d; }
-      #discoveries p { color: #d0cbdd; text-align: center; margin: 12px 0; }
-      #discoveries #signal-inks { color: #f1e8d5; font-size: 13px; }
-      #discoveries details { border-top: 1px solid #f1e8d524; }
-      #discoveries summary { padding: 13px 0; cursor: pointer; }
-      #discoveries time { color: #b9b6bc; float: right; font-size: 12px; margin: 2px 0 0 8px; }
-      #discoveries details p { text-align: left; margin: 0 0 15px; }
     </style>
   </head>
   <body>
     <canvas id="gl" aria-hidden="true"></canvas>
     <canvas
       id="c"
-      aria-keyshortcuts="D"
       tabindex="0"
       role="img"
       aria-label="Moth. Press space or tap to leap to the next light."
     ></canvas>
-    <dialog id="discoveries" aria-labelledby="find-title"></dialog>
     <script>
       // RATi palette tokens, shared with CosyWorld and Signal (see the RATi palette and style guide).
       // UI chrome, text and state colors use these. Zone skies, ghosts, TIERS and particle bursts keep their own colors.
@@ -350,7 +256,7 @@
         "The black hole took you": "El agujero negro te atrapó",
         "ON THIS DEVICE": "EN ESTE DISPOSITIVO",
         "GLOBAL HIGH  {score}": "RÉCORD GLOBAL  {score}",
-        WORLDS: "MUNDOS",
+        CLASSIC: "CLÁSICO", WORLDS: "MUNDOS",
         "THE LAMP AND THE MOON": "LA LÁMPARA Y LA LUNA",
         "OVERTURE": "OBERTURA", "THE FEAST": "EL FESTÍN", "THE WIND": "EL VIENTO", "THE DESERT": "EL DESIERTO", "THE LANTERN": "EL FANAL", "THE LIGHT": "LA LUZ", "THE FIRE": "EL FUEGO", "THE MOTH ANSWERS": "LA POLILLA RESPONDE",
         "World changed": "El mundo cambió",
@@ -426,7 +332,7 @@
       };
       const ZH = {
         "Moth. Press space or tap to leap to the next light.": "飞蛾。按空格或轻触屏幕，跃向下一点光。",
-        "TAP TO LEAP": "轻触起飞", WORLDS: "诗境", "THE LAMP AND THE MOON": "灯与月",
+        "TAP TO LEAP": "轻触起飞", CLASSIC: "经典", WORLDS: "诗境", "THE LAMP AND THE MOON": "灯与月",
         "OVERTURE": "序曲", "THE FEAST": "盛宴", "THE WIND": "风", "THE DESERT": "荒漠", "THE LANTERN": "灯笼", "THE LIGHT": "光", "THE FIRE": "火", "THE MOTH ANSWERS": "飞蛾作答",
         "ZONE {n}": "第 {n} 区", EMBER: "余烬", DRIFT: "漂流", TWINS: "双星", PULSAR: "脉冲星",
         HORIZON: "地平线", "DEEP SKY": "深空", COMET: "彗星", "SLOW TIME": "时光放缓",
@@ -442,7 +348,7 @@
       };
       const RU = {
         "Moth. Press space or tap to leap to the next light.": "Мотылёк. Коснитесь экрана или нажмите пробел для прыжка к свету.",
-        "TAP TO LEAP": "КОСНИСЬ И ЛЕТИ", WORLDS: "МИРЫ", "THE LAMP AND THE MOON": "ЛАМПА И ЛУНА",
+        "TAP TO LEAP": "КОСНИСЬ И ЛЕТИ", CLASSIC: "КЛАССИКА", WORLDS: "МИРЫ", "THE LAMP AND THE MOON": "ЛАМПА И ЛУНА",
         "OVERTURE": "УВЕРТЮРА", "THE FEAST": "ПИР", "THE WIND": "ВЕТЕР", "THE DESERT": "ПУСТЫНЯ", "THE LANTERN": "ФОНАРЬ", "THE LIGHT": "СВЕТ", "THE FIRE": "ОГОНЬ", "THE MOTH ANSWERS": "МОТЫЛЁК ОТВЕЧАЕТ",
         "ZONE {n}": "ЗОНА {n}", EMBER: "ИСКРА", DRIFT: "ДРЕЙФ", TWINS: "БЛИЗНЕЦЫ", PULSAR: "ПУЛЬСАР",
         HORIZON: "ГОРИЗОНТ", "DEEP SKY": "ГЛУБЬ НЕБА", COMET: "КОМЕТА", "SLOW TIME": "ЗАМЕДЛЕНИЕ",
@@ -710,6 +616,21 @@
         if (best.some(Boolean)) store(key + ".best", best.join(""));
         if (kept) store(key, kept);
       }
+      function morseRow(codes) {
+        const needs = [], ends = [];
+        for (const code of codes) {
+          for (const mark of code) needs.push(mark === "-" ? 2 : 1);
+          ends.push(needs.length);
+        }
+        const marks = needs.map(n => n === 2 ? 2.4 : 1);
+        let start = 0;
+        const widths = ends.map(end => {
+          let width = -1;
+          while (start < end) width += marks[start++] + 1;
+          return width;
+        });
+        return { needs, ends, marks, widths, slots: needs.map(() => "any"), lit: needs.map(() => "") };
+      }
       function signalFor(i) {
         if (signals[i]) return signals[i];
         const stage = STAGES[i], word = levelText(stage), id = recordId(stage);
@@ -719,21 +640,10 @@
         const beats = lang === "en" ? skyBeats(stage) : rhythm(units);
         let position = 0;
         const rows = letters.map(letter => {
+          const row = morseRow(letterCodes(letter));
           const offset = position;
-          const codes = letterCodes(letter), needs = [], ends = [];
-          for (const code of codes) {
-            for (const mark of code) needs.push(mark === "-" ? 2 : 1);
-            ends.push(needs.length);
-          }
-          const marks = needs.map(n => n === 2 ? 2.4 : 1);
-          let start = 0;
-          const widths = ends.map(end => {
-            let width = -1;
-            while (start < end) width += marks[start++] + 1;
-            return width;
-          });
-          position += needs.length;
-          return { letter, offset, needs, ends, marks, widths, slots: needs.map(() => "any"), lit: needs.map(() => "") };
+          position += row.needs.length;
+          return { letter, offset, ...row };
         });
         const key = worldsKey + "groups." + id + "." + word;
         if (stage.work) carryPage(stage, key, letters);
@@ -942,88 +852,46 @@
       }
       // Only fresh stars in a local Classic flight transmit. Stored separately from daily scores.
       const classicDigits = Array.from({ length: 10 }, (_, i) => MORSE[i]);
-      const journal = { digits: Array(10).fill(0), awards: Object.create(null) };
-      const classicBook = () => journal;
-      const journalKey = "moth.classic.v1";
+      const classicCombos = [1, 2, 3, 4, 5].flatMap(length =>
+        [...new Set(classicDigits.map(code => code.slice(0, length)))]);
+      const comboBits = classicCombos.map(() => 0);
+      const comboKey = "moth.classic.combos.v1";
       const isClassic = () => soloFlight() && !soloCampaign && w.stage < 0;
       let classicRun;
-      function readJournal() {
+      function readCombos() {
+        const mask = n => Number.isInteger(n) && n >= 0 && n <= 63 ? n : 0;
         try {
-          const saved = JSON.parse(store(journalKey));
-          if (!saved) return;
-          journal.digits.forEach((_, i) => {
-            const bits = saved.digits?.[i];
-            if (Number.isInteger(bits) && bits >= 0 && bits <= 63) journal.digits[i] |= bits;
+          const saved = JSON.parse(store(comboKey));
+          if (saved) classicCombos.forEach((code, i) => comboBits[i] |= mask(saved[code]));
+        } catch {}
+        try {
+          const digits = JSON.parse(store("moth.classic.v1"))?.digits;
+          if (digits) classicDigits.forEach((word, digit) => {
+            const bits = mask(digits[digit]);
+            if (bits) classicCombos.forEach((code, i) => {
+              if (word.includes(code)) comboBits[i] |= bits;
+            });
           });
-          for (const [id, at] of Object.entries(saved.awards || {}))
-            if (Object.hasOwn(classicNames, id) && typeof at === "string" && Number.isFinite(Date.parse(at)))
-              journal.awards[id] ??= at;
         } catch {}
       }
-      function award(id, quiet = false) {
-        if (journal.awards[id] || !isClassic()) return;
-        readJournal();
-        if (journal.awards[id]) return;
-        journal.awards[id] = new Date().toISOString();
-        store(journalKey, JSON.stringify(journal));
-        if (!quiet) classicNotice(id);
-      }
       function transmit(kind, mark) {
-        const r = classicRun;
+        const r = classicRun, bit = 1 << kind;
         r.code = ((kind === r.kind ? r.code : "") + mark).slice(-5);
         r.kind = kind;
-        r.at = scrT;
-        r.options = signalOptions(r.code);
-        const i = classicDigits.indexOf(r.code), bits = 1 << kind, d = journal.digits;
-        if (i < 0 || d[i] & bits) return;
-        readJournal();
-        if (d[i] & bits) return;
-        d[i] |= bits;
-        store(journalKey, JSON.stringify(journal));
-        classicNotice("digit", i, kind);
-        award("first");
-        if (i === 5) award("five");
-        if (i === 0) award("zero");
-        if (d.every(Boolean)) award("telegraphist");
-        if (d[i] === 63) award("spectrum");
-        if (d.every(mask => mask & bits)) award("monochrome");
-        if (d.every(mask => mask === 63)) award("universal");
+        const fresh = (code, i) => !(comboBits[i] & bit) && r.code.endsWith(code);
+        if (!classicCombos.some(fresh)) return;
+        readCombos();
+        const earned = classicCombos.filter(fresh);
+        if (!earned.length) return;
+        clearCombos();
+        for (const code of earned) {
+          comboBits[classicCombos.indexOf(code)] |= bit;
+          showCombo(code, kind);
+        }
+        store(comboKey, JSON.stringify(Object.fromEntries(classicCombos.map((code, i) => [code, comboBits[i]]))));
       }
-      function classicLanding(n, perfect, bounced, cr, skip = 0) {
-        if (!isClassic()) return;
-        const r = classicRun, p = w.p, dir = cr >= 0 ? 1 : -1;
-        if (perfect) {
-          transmit(kindRank[starKind(n)] - 1, bounced ? "-" : ".");
-          r.silent = false;
-        }
-        r.grazes = perfect ? 0 : r.grazes + 1;
-        if (r.grazes === 10) award("thread");
-        r.skips = bounced ? r.skips + 1 : 0;
-        if (r.skips === 1) award("skip");
-        if (r.skips === 3) award("three");
-        if (r.skips === 10) award("stone");
-        if (!bounced) {
-          r.turns = r.dir === -dir ? r.turns + 1 : 0;
-          r.dir = dir;
-          if (r.turns === 5) award("against");
-        }
-        r.rim = far(n.x, n.y) - w.hz < 60 ? r.rim + 1 : 0;
-        if (r.rim) award("horizon");
-        if (r.rim === 5) award("daredevil");
-        if (r.empty && p.pot.score > r.record) award("ashes");
-        if (n.con && !n.con.lost) {
-          const c = n.con;
-          if (skip && ++r.long >= 3) award("long");
-          if (perfect) r.clean.add(n);
-          if (c.done && c.pts?.every(star => r.clean.has(star))) award("perfect");
-        }
-        if (p.pot.zoneTop > r.zone) {
-          if (r.silent) award("quiet");
-          r.silent = true;
-          r.zone = p.pot.zoneTop;
-          if (r.zone >= 4 && !p.pot.bounceN) award("ascetic");
-          if (r.zone === ZONES.length - 1) award("wanderer");
-        }
+      function classicLanding(n, perfect, bounced) {
+        if (perfect && isClassic()) transmit(kindRank[starKind(n)] - 1, bounced ? "-" : ".");
       }
       function recordLight() {
         if (w.p.hops > quest.best) {
@@ -1037,22 +905,15 @@
         else quest.best = previous;
         quest.signs |= savedCount(questSigns, 4095);
         quest.added = 0;
-        readJournal();
-        classicClearNotices();
-        classicRun = { code: "", kind: -1, at: -1, skips: 0, turns: 0, dir: 0, grazes: 0, rim: 0,
-          zone: 0, silent: true, signs: 0, long: 0, clean: new WeakSet(), embers: new WeakSet(),
-          escaped: 0, empty: false, record: bestEver };
+        readCombos();
+        clearCombos();
+        classicRun = { code: "", kind: -1 };
       }
       function keepSign(z) {
         const index = ZODIAC.indexOf(z);
         if (index < 0) return;
         const bit = 1 << index;
         quest.signs |= savedCount(questSigns, 4095);
-        if (isClassic()) {
-          award("stargazer");
-          if ((classicRun.signs |= bit) === 4095) award("zodiac");
-          if ((quest.signs | bit) === 4095) award("astronomer");
-        }
         if (quest.signs & bit) return;
         quest.added |= bit;
         quest.signs |= bit;
@@ -2206,7 +2067,6 @@
       }
       // A zodiac sign drifts in ahead of the moth. It falls as one piece, so it keeps its shape.
       function addSign() {
-        if (isClassic()) classicRun.long = 0;
         const pd = far(w.p.x, w.p.y),
           th = datan2(w.p.y, w.p.x) + rr(-0.35, 0.35),
           R = pd + 620,
@@ -3116,10 +2976,6 @@
         } else {
           tangent(w.p, w.p, v);
         }
-        if (manual && isClassic() && w.p.node?.burn && !w.p.node.gone && !classicRun.embers.has(w.p.node)) {
-          classicRun.embers.add(w.p.node);
-          if (++classicRun.escaped === 3) award("fire");
-        }
         w.p.from = w.p.node;
         w.p.node = null;
         w.p.comet = w.p.charged ? 2 : 0;
@@ -3341,7 +3197,7 @@
           w.p.pot.score += gain;
           w.p.pot.peak = Math.max(w.p.pot.peak, w.p.pot.score);
           findZone();
-          if (!through && soloFlight() && !soloCampaign) classicLanding(n, perfect, bounced, cr, skip);
+          if (!through) classicLanding(n, perfect, bounced);
           w.freeze = deep ? 0.08 : perfect ? 0.04 : 0;
           if (n.gold && perfect && !w.gate) {
             w.push += 140;
@@ -3610,10 +3466,6 @@
         else if (paid) {
           w.p.pot.score -= toll();
           w.p.pot.bounceN++;
-          if (isClassic()) {
-            if (w.p.pot.bounceN >= 5) award("borrowed");
-            if (w.p.pot.score === 0) classicRun.empty = true;
-          }
           findZone();
         } else {
           w.p.pot.free--;
@@ -3827,7 +3679,7 @@
       addEventListener("blur", clearKeys);
       addEventListener("pagehide", clearKeys);
       addEventListener("keydown", (e) => {
-        if (e.repeat || discoveries.open) return;
+        if (e.repeat) return;
         if (tunnel && e.code !== "Space" && e.code !== "Enter") return;
         if (pad) {
           if (/^[0-9]$/.test(e.key)) padKey(e.key);
@@ -3843,7 +3695,6 @@
         }
         if (e.code === "Escape" && soloCampaign) return leaveSky();
         const title = !WORLD && !soloCampaign && (w.p.state === "dead" || w.p.state === "ready");
-        if (title && !results.worlds && e.code === "KeyD") return openCollection();
         if (title && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
           e.preventDefault();
           return selectBoard(e.code === "ArrowRight");
@@ -7870,236 +7721,31 @@ void main(){
           x += (questGroupSpan(need) + QUEST_SEP) * gap;
         });
       }
-      // The journal reveals the digit ring after the first discovery.
-      const discoveries = document.getElementById("discoveries");
-      const classicWords = {
-        classic: ["CLASSIC", "CLÁSICO", "经典", "КЛАССИКА"],
-        collection: ["Discoveries", "Descubrimientos", "发现", "Открытия"],
-        close: ["Close", "Cerrar", "关闭", "Закрыть"],
-        hold: ["Hold to bounce", "Mantén para rebotar", "长按反弹", "Удерживай для отскока"],
-        empty: ["New discoveries will appear here.", "Tus descubrimientos aparecerán aquí.", "新的发现将显示在这里。", "Здесь появятся твои открытия."],
-        tip: ["One colour, five direct hits. Catch for a dot, bounce for a dash. Grazes stay silent.",
-          "Cinco impactos de un color. Atrapa para un punto, rebota para una raya. Los roces no cuentan.",
-          "同色正中五次。停留为点，反弹为划，擦边无声。",
-          "Пять точных попаданий одного цвета. Захват — точка, отскок — тире. Касания не в счёт."],
-        plain: ["Plain", "Fija", "普通星", "Обычная"],
-        drift: ["Drift", "Errante", "漂移星", "Дрейф"],
-        twin: ["Twin", "Gemela", "双星", "Двойная"],
-        pulsar: ["Pulsar", "Púlsar", "脉冲星", "Пульсар"],
-        fade: ["Ember", "Brasa", "余烬星", "Искра"],
-        sign: ["Constellation", "Constelación", "星座", "Созвездие"],
-      };
-      const classicNames = {
-        first: ["First Signal", "Primera señal", "初次发讯", "Первый сигнал"],
-        five: ["Five Lights", "Cinco luces", "五盏灯", "Пять огней"],
-        zero: ["Skipping Stones", "Piedras que saltan", "打水漂", "Камешки на воде"],
-        telegraphist: ["The Telegraphist", "Telegrafista", "报务员", "Телеграфист"],
-        spectrum: ["Spectrum", "Espectro", "光谱", "Спектр"],
-        monochrome: ["Monochrome", "Monocromo", "单色", "Монохром"],
-        universal: ["The Universal Language", "La lengua universal", "宇宙通语", "Всеобщий язык"],
-        skip: ["First Skip", "Primer rebote", "初次反弹", "Первый отскок"],
-        three: ["Three Skips", "Tres rebotes", "三连跳", "Три отскока"],
-        stone: ["Stone on Water", "Piedra sobre el agua", "石掠水面", "Камень по воде"],
-        against: ["Against the Grain", "A contracorriente", "逆流而行", "Против течения"],
-        thread: ["Thread the Needle", "Enhebrar la aguja", "穿针引线", "Сквозь игольное ушко"],
-        quiet: ["The Quiet Flight", "El vuelo silencioso", "静夜飞行", "Тихий полёт"],
-        horizon: ["Event Horizon", "Horizonte de sucesos", "事件视界", "Горизонт событий"],
-        fire: ["Playing with Fire", "Jugar con fuego", "玩火", "Игра с огнём"],
-        daredevil: ["The Daredevil", "Temerario", "冒险家", "Сорвиголова"],
-        borrowed: ["Borrowed Time", "Tiempo prestado", "借来的时光", "Время взаймы"],
-        ascetic: ["The Ascetic", "Asceta", "苦行者", "Аскет"],
-        ashes: ["From the Ashes", "De las cenizas", "浴火重生", "Из пепла"],
-        stargazer: ["Stargazer", "Mirando las estrellas", "观星者", "Звездочёт"],
-        astronomer: ["The Astronomer", "Astrónomo", "天文学家", "Астроном"],
-        zodiac: ["The Zodiac", "El zodiaco", "黄道十二宫", "Зодиак"],
-        wanderer: ["Wanderer", "Caminante", "漫游者", "Странник"],
-        long: ["The Long Way Home", "El largo regreso", "漫漫归途", "Долгая дорога домой"],
-        perfect: ["A Perfect Night", "Una noche perfecta", "完美之夜", "Идеальная ночь"],
-      };
-      const classicLabel = id => (classicWords[id] || classicNames[id])[languages.indexOf(lang)];
-      const classicMarks = code => [...code].map(mark => mark === "." ? "•" : "–").join(" ");
-      const newFinds = [];
-      let noticeStart = 0, noticeIndex = 0;
-      function classicClearNotices() {
-        noticeIndex = newFinds.length = 0;
+      const comboFlashes = [];
+      function clearCombos() {
+        comboFlashes.length = 0;
       }
-      function classicNotice(id, digit = -1, kind = -1) {
-        if (noticeIndex === newFinds.length) noticeStart = scrT;
-        newFinds.push({ id, digit, kind });
-        if (id === "digit") beep(1046.5, .2, "sine", .065);
+      function showCombo(code, kind) {
+        comboFlashes.push({ code, kind, at: scrT, row: morseRow([code]) });
       }
-      const findLabel = f => f.id === "digit" ? f.digit + "   " + classicMarks(MORSE[f.digit]) : classicLabel(f.id);
       function drawClassicSignal(cx, u) {
-        if (scrT - noticeStart >= 2 && newFinds[noticeIndex]) {
-          noticeIndex++;
-          noticeStart = scrT;
-        }
-        const notice = newFinds[noticeIndex];
-        if (!notice) return;
-        const age = scrT - noticeStart;
+        if (!comboFlashes.length) return;
+        const age = scrT - comboFlashes[0].at;
+        if (age >= 1.35) return clearCombos();
+        const pulse = RM ? 0 : (1 - clamp01(age / .25)) ** 2;
+        const color = KINDS[comboFlashes[0].kind][1];
         g.save();
-        g.shadowColor = "#070518";
-        g.shadowBlur = 5;
-        if (!RM) g.globalAlpha = Math.min(1, age * 7, (2 - age) * 3);
-        const color = notice.id === "digit" ? KINDS[notice.kind][1] : RATI.flareLight;
-        text(findLabel(notice), cx, H - 24 * u, 14 * u, color, 700);
-        g.restore();
-      }
-      function drawCollectionLink(x, y, u, recap = false) {
-        const n = recap ? newFinds.length : 0;
-        const label = n ? findLabel(newFinds[n - 1]) + (n > 1 ? "   +" + (n - 1) : "") : classicLabel("collection");
-        const width = Math.min(W * .58, 246 * u), half = Math.min(21 * u, H * .054);
-        g.save();
-        g.font = "700 " + 14 * u + "px " + FONT;
-        const size = 14 * u * Math.min(1, width / Math.max(1, g.measureText(label).width + 40 * u));
-        text("✧   " + label + "   ›", x, y + size * .33, size, n ? RATI.flareLight : RATI.ink, 700);
-        g.restore();
-        menu.hits.push([x - width / 2, y - half, x + width / 2, y + half, openCollection, "Discoveries"]);
-      }
-      // Keep earned entries only. The ring itself is a surprise until the first digit.
-      function openCollection() {
-        if (w.p.state === "play" || results.worlds || WORLD || !discoveries.showModal) return;
-        const { digits, awards } = classicBook();
-        const add = (parent, tag, label = "") => {
-          const node = document.createElement(tag);
-          node.textContent = label;
-          parent.appendChild(node);
-          return node;
-        };
-        discoveries.replaceChildren();
-        const header = add(discoveries, "header");
-        add(header, "h2", classicLabel("collection")).id = "find-title";
-        const close = add(header, "button", "×");
-        close.setAttribute("aria-label", classicLabel("close"));
-        close.onclick = () => discoveries.close();
-        if (digits.some(Boolean)) {
-          const wheel = add(discoveries, "div");
-          wheel.id = "signal-wheel";
-          const info = add(wheel, "output");
-          const inks = add(discoveries, "p");
-          inks.id = "signal-inks";
-          const orbit = (node, angle, radius) => {
-            node.style.left = 50 + radius * Math.sin(angle) + "%";
-            node.style.top = 50 - radius * Math.cos(angle) + "%";
-          };
-          const buttons = digits.map((bits, digit) => {
-            const button = add(wheel, "button", digit);
-            orbit(button, TAU * digit / 10, 39);
-            const names = [];
-            KINDS.slice(0, 6).forEach(([name, ink], i) => {
-              const point = add(button, "i");
-              orbit(point, TAU * i / 6, 37.5);
-              if (bits & (1 << i)) {
-                point.className = "lit";
-                point.style.setProperty("--ink", ink);
-                names.push(classicLabel(name));
-              }
-            });
-            button.setAttribute("aria-label", digit + " · " + names.length + " / 6");
-            button.onclick = () => {
-              buttons.forEach(b => b.setAttribute("aria-pressed", String(b === button)));
-              info.replaceChildren();
-              add(info, "strong", digit);
-              add(info, "b", classicMarks(MORSE[digit]));
-              add(info, "span", names.length + " / 6");
-              inks.textContent = names.join(" · ");
-              inks.hidden = !names.length;
-            };
-            return button;
-          });
-          buttons[newFinds.slice().reverse().find(f => f.id === "digit")?.digit ?? digits.findIndex(Boolean)].click();
-          add(discoveries, "p", classicLabel("tip"));
+        g.shadowColor = color;
+        for (let i = comboFlashes.length - 1, line = 0; i >= 0; i--, line++) {
+          const unit = (line ? 5 : 7 + 2 * pulse) * u;
+          g.globalAlpha = (line ? .72 : 1) * (RM ? 1 : clamp01((1.35 - age) / .45));
+          g.shadowBlur = unit * 1.45;
+          drawGroup(comboFlashes[i].row, 0, cx, (26 + line * 15) * u, unit, color);
         }
-        const entries = Object.keys(awards).filter(id => Object.hasOwn(classicNames, id)).sort((a, b) => awards[b].localeCompare(awards[a]));
-        if (!entries.length) add(discoveries, "p", classicLabel("empty"));
-        for (const id of entries) {
-          const row = add(discoveries, "details");
-          const summary = add(row, "summary");
-          const date = new Date(awards[id]);
-          const stamp = add(summary, "time", date.toLocaleDateString(lang));
-          stamp.dateTime = awards[id];
-          add(summary, "span", classicLabel(id));
-          add(row, "p", classicFeats[id][languages.indexOf(lang)]);
-        }
-        discoveries.showModal();
-        discoveries.scrollTop = 0;
-      }
-      const classicFeats = {
-        first: ["Discover a digit.", "Descubre un dígito.", "发现一个数字。", "Открой цифру."],
-        five: ["Discover 5.", "Descubre el 5.", "发现数字 5。", "Открой 5."],
-        zero: ["Discover 0.", "Descubre el 0.", "发现数字 0。", "Открой 0."],
-        telegraphist: ["Discover all ten digits.", "Descubre los diez dígitos.", "发现全部十个数字。", "Открой все десять цифр."],
-        spectrum: ["One digit in all six colours.", "Un dígito en seis colores.", "同一数字，六种颜色。", "Одна цифра во всех шести цветах."],
-        monochrome: ["Ten digits in one colour.", "Diez dígitos de un color.", "同一颜色，十个数字。", "Десять цифр одного цвета."],
-        universal: ["All sixty signals.", "Las sesenta señales.", "集齐六十种信号。", "Все шестьдесят сигналов."],
-        skip: ["Bounce off a star.", "Rebota en una estrella.", "从星上弹开。", "Отскочи от звезды."],
-        three: ["Bounce off three stars in a row.", "Rebota en tres estrellas seguidas.", "连续从三颗星上弹开。", "Отскочи от трёх звёзд подряд."],
-        stone: ["Bounce off ten stars in a row.", "Rebota en diez estrellas seguidas.", "连续从十颗星上弹开。", "Отскочи от десяти звёзд подряд."],
-        against: ["Alternate orbit direction five times.", "Alterna cinco veces el sentido de la órbita.", "连续五次反向绕星。", "Смени направление орбиты пять раз подряд."],
-        thread: ["Graze ten new stars in a row.", "Roza diez estrellas nuevas seguidas.", "连续擦过十颗新星。", "Коснись краем десяти новых звёзд подряд."],
-        quiet: ["Cross a zone without transmitting.", "Cruza una zona sin transmitir.", "穿越一个区域，不发信号。", "Пройди зону без сигналов."],
-        horizon: ["Land for triple points.", "Aterriza por puntos triples.", "着陆获得三倍分。", "Получи тройные очки за посадку."],
-        fire: ["Leave three embers before they explode.", "Deja tres brasas antes de que exploten.", "赶在爆炸前离开三颗余烬星。", "Покинь три искры до взрыва."],
-        daredevil: ["Five triple scores in a row.", "Cinco puntuaciones triples seguidas.", "连续五次获得三倍分。", "Пять тройных наград подряд."],
-        borrowed: ["Pay for five rebounds in one flight.", "Paga cinco rebotes en un vuelo.", "一次飞行付费反弹五次。", "Оплати пять отскоков за полёт."],
-        ascetic: ["Reach zone V without paying for a rebound.", "Llega a la zona V sin pagar rebotes.", "不付费反弹，到达第五区。", "Доберись до зоны V без платных отскоков."],
-        ashes: ["Set a new best after falling to zero.", "Bate tu récord tras caer a cero.", "得分归零后刷新纪录。", "Поставь рекорд после падения до нуля."],
-        stargazer: ["Complete a zodiac sign.", "Completa un signo zodiacal.", "点亮一个星座。", "Собери знак зодиака."],
-        astronomer: ["Complete all twelve signs.", "Completa los doce signos.", "点亮全部十二星座。", "Собери все двенадцать знаков."],
-        zodiac: ["All twelve signs in one flight.", "Doce signos en un vuelo.", "一次飞行点亮十二星座。", "Все двенадцать знаков за полёт."],
-        wanderer: ["Visit every zone.", "Visita todas las zonas.", "到访所有区域。", "Побывай во всех зонах."],
-        long: ["Make three long leaps in one sign.", "Da tres saltos largos en un signo.", "在一个星座中完成三次远跳。", "Три дальних прыжка в одном созвездии."],
-        perfect: ["Complete a sign with only direct hits.", "Completa un signo solo con impactos directos.", "以全中点亮一个星座。", "Собери знак только точными попаданиями."],
-      };
-      // A failed or completed five-mark window may already start another digit.
-      // Retain the longest useful suffix. The centre shows it in the star colour.
-      function signalOptions(code) {
-        let prefix = code.slice(-4);
-        while (prefix && !classicDigits.some(word => word.startsWith(prefix))) prefix = prefix.slice(1);
-        const paths = [[], []];
-        classicDigits.forEach((word, digit) => {
-          if (word.startsWith(prefix)) paths[+(word[prefix.length] === "-")].push(digit);
-        });
-        return { prefix, paths };
-      }
-      function drawSignalOptions(cx, u) {
-        const r = classicRun;
-        if (!r?.options) return;
-        const { prefix, paths } = r.options, color = KINDS[r.kind][1];
-        const age = RM ? 1 : clamp01((scrT - r.at) / .26);
-        const travel = (1 - age) ** 2;
-        g.save();
-        g.shadowColor = "#070518";
-        g.shadowBlur = 5;
-        // Open slots stay fixed as the newest mark drops into place.
-        for (let i = 0; i < 5; i++) {
-          const active = i === prefix.length - 1;
-          const y = (22 - (active ? travel * 7 : 0)) * u;
-          const glyph = i >= prefix.length ? "·" : prefix[i] === "." ? "•" : "–";
-          text(glyph, cx + (i - 2) * 16 * u, y, (active ? 20 + travel * 6 : 18) * u,
-            i < prefix.length ? color : RATI.muted, 700);
-        }
-        const both = paths.every(a => a.length);
-        paths.forEach((digits, side) => {
-          if (!digits.length) return;
-          const x = cx + (both ? (side ? 1 : -1) * (48 - 7 * travel) : 0) * u;
-          const start = x - (digits.length * 7 + 3) * u;
-          const y = (44 + 4 * travel) * u;
-          g.globalAlpha = 1 - .4 * travel;
-          text(side ? "–" : "•", start, y, 17 * u, color, 800);
-          text("›", start + 11 * u, y, 13 * u, RATI.muted);
-          digits.forEach((digit, i) => {
-            const found = journal.digits[digit] & (1 << r.kind);
-            text(String(digit), start + (24 + i * 14) * u, y, 14 * u, found ? RATI.muted : RATI.flareLight, 700);
-          });
-        });
         g.restore();
       }
       function drawHud(cx, u) {
-        if (isClassic()) {
-          drawSignalOptions(cx, u);
-          drawClassicSignal(cx, u);
-        }
+        if (isClassic()) drawClassicSignal(cx, u);
         // Held power-ups, as symbols.
         const held = [];
         if (w.p.charged || w.p.comet) held.push("comet");
@@ -8112,7 +7758,7 @@ void main(){
           icon(
             k,
             cx + (i - (held.length - 1) / 2) * 34 * u,
-            (soloCampaign ? 46 + offset : !WORLD ? 68 : 40) * u,
+            (soloCampaign ? 46 + offset : !WORLD ? 40 + comboFlashes.length * 15 : 40) * u,
             0,
             1.2 * u,
             0,
@@ -8129,7 +7775,7 @@ void main(){
         modes.forEach((mode, i) => {
           const x = cx - width / 2 + i * cell, on = mode === active;
           const col = RATI.flare;
-          text(mode === "Moth" ? classicLabel("classic") : t(mode.toUpperCase()), x + cell / 2, y + 4 * u, 13 * u, on ? col : RATI.muted, 800);
+          text(t(mode === "Moth" ? "CLASSIC" : mode.toUpperCase()), x + cell / 2, y + 4 * u, 13 * u, on ? col : RATI.muted, 800);
           if (on) {
             g.fillStyle = col;
             g.fillRect(x + cell * 0.23, y + 11 * u, cell * 0.54, 2 * u);
@@ -8179,11 +7825,9 @@ void main(){
         const size = Math.min(stacked ? 44 : 58, top * (stacked ? 0.17 : 0.38) / u);
         g.shadowColor = "#ff9d40";
         g.shadowBlur = 4 * u;
-        fit(points, scoreX, top * (stacked ? 0.69 : flight ? 0.46 : 0.54), size, limit, ink);
+        fit(points, scoreX, top * (stacked ? 0.76 : flight ? 0.61 : 0.54), size, limit, ink);
         g.shadowBlur = 0;
-        if (flight) {
-          drawCollectionLink(scoreX, top * (stacked ? 0.85 : 0.74), Math.min(u, top / (stacked ? 160 : 116)), true);
-        } else {
+        if (!flight) {
           const high = local ? 0 : solo?.top[0]?.score || 0;
           const global = local && !high ? t("ON THIS DEVICE") : t("GLOBAL HIGH  {score}", { score: high ? roman(high) : "—" });
           fit(global, cx, top * 0.83, compact ? 11 : 12, width - edge, gold);
@@ -8699,7 +8343,6 @@ void main(){
           drawModes(cx, H * 0.25, Math.min(W - 24, 332 * full), Math.max(40, 44 * full), full);
         }
         if (results.worlds && !WORLD) drawStage(cx, full);
-        else if (!WORLD) drawCollectionLink(cx, H * .821, full);
         g.restore();
         drawLeap(cx, full);
       }
@@ -8710,8 +8353,6 @@ void main(){
         const y = H * 0.838 + Math.min(43 * full, H * 0.1);
         text(t("TAP TO LEAP"), cx, y, 13 * full, "#ffcf68", 700);
         spaced("0px");
-        if (!WORLD && !results.worlds)
-          text(classicLabel("hold"), cx, y + Math.min(21 * full, H * .045), Math.min(12 * full, H * .035), RATI.ink, 600);
         g.restore();
       }
       function drawResults(cx, u) {

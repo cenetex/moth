@@ -136,41 +136,30 @@ function titleOrbit() {
     "a leap after an idle loop still replays on the server");
 }
 
-function classicJournal(reduced) {
-  const ctx = game("", "", { matchMedia: () => ({ matches: reduced }) });
+function classicFlashes(mkCanvas, reduced) {
+  const ink = [], colors = [], { canvas } = mkCanvas(ink, colors);
+  const ctx = game("", "", {
+    document: { getElementById: () => canvas, querySelector: () => null },
+    matchMedia: () => ({ matches: reduced }),
+  });
   const run = src => vm.runInContext(src, ctx);
-  run(`
-    selectBoard(false);
-    const labels = [], noop = () => {};
-    Object.assign(g, {
-      save: noop, restore: noop, fillRect: noop,
-      createLinearGradient: () => ({ addColorStop: noop }), measureText: s => ({ width: s.length * 7 }),
-      fillText: s => labels.push(String(s)),
-    });
-    drawMoth = noop;
-    scrT = 2;
-    drawTitle(W / 2, 1);
-  `);
-  assert(run('labels.includes("CLASSIC") && labels.includes("TAP TO LEAP") && labels.includes("Hold to bounce")'));
-  assert(run('menu.hits.some(h => h[5] === "Discoveries")'), "Classic offers a journal before flight");
-  assert(run(`
-    Object.keys(classicNames).length === 25 &&
-    Object.keys(classicNames).every(id => languages.every((_, i) => classicNames[id][i] && classicFeats[id][i]))
-  `), "each achievement has a name and description in every language");
-  run(`
-    labels.length = 0;
-    classicNotice("digit", 7, 2);
-    classicNotice("first");
-    scrT = 3;
-    drawClassicSignal(W / 2, 1);
-  `);
-  assert(run('labels.join("") === "7   – – • • •"'), "a discovery announces its actual Morse transmission");
-  run('scrT = 4.5; drawClassicSignal(W / 2, 1)');
-  assert(run('labels.at(-1) === "First Signal"'), "simultaneous notices appear in sequence");
-  run('menu.hits = []; w.startStep = 0; drawRankings(W / 2)');
-  assert(run('menu.hits.some(h => h[5] === "Discoveries") && labels.at(-1) === "TAP TO LEAP"'));
-  assert(run('labels.some(s => s.includes("First Signal") && s.includes("+1"))'), "recap counts all new finds");
-  assert(run('classicClearNotices(); labels.length = 0; drawClassicSignal(W / 2, 1); !labels.length'));
+  run("selectBoard(false); scrT = 2; drawTitle(W / 2, 1)");
+  assert(ink.includes("CLASSIC") && ink.includes("TAP TO LEAP") && !ink.includes("Hold to bounce"));
+  assert(!run('menu.hits.some(h => h[5] === "Discoveries")'));
+  ink.length = colors.length = 0;
+  run('press(); transmit(2, "."); scrT += .2; drawHud(W / 2, 1)');
+  assert(run('comboFlashes.some(f => f.code === "." && f.kind === 2)'));
+  assert.deepStrictEqual(ink, [], "the first hit draws no text or hints");
+  assert.deepStrictEqual(colors, [run("KINDS[2][1]")]);
+  run('transmit(2, ".")');
+  assert(run('comboFlashes.length === 1 && comboFlashes[0].code === ".."'), "the new combo replaces the previous hit");
+  run('transmit(2, "-")');
+  assert.deepStrictEqual([...run("comboFlashes.map(f => f.code)")], ["-", ".-", "..-"]);
+  run("scrT += 2; drawHud(W / 2, 1)");
+  assert(run("!comboFlashes.length"), "the flash clears without leaving an overlay");
+  assert.deepStrictEqual(ink, []);
+  run("menu.hits = []; drawRankings(W / 2)");
+  assert(!run('menu.hits.some(h => h[5] === "Discoveries")'));
 }
 
 function foundSigns() {
@@ -589,57 +578,6 @@ function smallHoles() {
   assert.strictEqual(run("a.state"), "dead", "a spent hole can swallow a moth");
 }
 
-function classicFeatsCheck() {
-  const ctx = game(), run = src => vm.runInContext(src, ctx);
-  run(`
-    selectBoard(false);
-    const startFlight = () => { reset(); w.p.state = "play"; };
-    const catchFresh = (cr, bounce = false, gap = 350, type = "plain") =>
-      land(mkNode(0, -w.hz - gap, 20, { type }), directHit({r:20}, cr), cr, 1, 0, false, bounce);
-    startFlight();
-    for (let i = 0; i < 10; i++) catchFresh(10, true, 35);
-  `);
-  const earned = (...ids) => ids.forEach(id => assert(run("classicBook().awards." + id), id));
-  earned("skip", "three", "stone", "thread", "horizon", "daredevil");
-  assert(run("!classicRun.code && !classicBook().awards.quiet && !classicBook().awards.against"));
-  run(`
-    catchFresh(10);
-    for (let i = 0; i < 4; i++) catchFresh(i % 2 ? 10 : -10);
-  `);
-  earned("quiet");
-  assert(run("!classicBook().awards.against"), "five orbits only make four changes");
-  run('catchFresh(-10)');
-  earned("against");
-  run(`
-    startFlight();
-    for (let i = 0; i < 3; i++) {
-      catchFresh(0, false, 350, "fade");
-      launch(null, true);
-    }
-    for (let i = 0; i < 20; i++) catchFresh(0);
-  `);
-  earned("fire", "ascetic", "wanderer");
-  run(`
-    startFlight();
-    w.p.pot.score = 25;
-    for (let i = 0; i < 5; i++) bounceOff(0, -1, 100);
-    for (let i = 0; i < 8; i++) catchFresh(0);
-  `);
-  earned("borrowed", "ashes");
-  run(`
-    startFlight();
-    w.p.pot.score = 150;
-    for (let i = 0; i < 12; i++) {
-      addSign();
-      for (const k of w.sign.z.o) {
-        w.p.fly = .7;
-        land(w.sign.pts[k], true, 0, 1, 0);
-      }
-    }
-  `);
-  earned("stargazer", "astronomer", "zodiac", "perfect", "long");
-}
-
 function classicSignals() {
   const ctx = game(), run = src => vm.runInContext(src, ctx);
   run(`
@@ -649,6 +587,8 @@ function classicSignals() {
       if (comet) brush(n, cr, 20, 0);
       else land(n, directHit(n, cr), cr, 20, 0);
     };
+    const seen = [], flash = showCombo;
+    showCombo = (code, kind) => { seen.push(kind + code); flash(code, kind); };
     hit(7); hit(-7); hit(16, true);
   `);
   assert(run("!classicRun.code && quest.best === 3 && w.p.pot.score > 0"),
@@ -656,6 +596,7 @@ function classicSignals() {
   run('hit(6.99); hit(7, false, "drift"); hit(0, true); hit(-6.99)');
   assert(run('classicRun.code === ".." && classicRun.kind === 0'),
     "the direct-hit threshold applies, other-colour grazes and centred comet brushes stay silent");
+  assert.deepStrictEqual([...run("seen")], ["0.", "0.."]);
   run('hit(0, false, "fade")');
   assert(run('classicRun.code === "." && classicRun.kind === 4'),
     "the first direct hit of a different colour replaces the previous transmission");
@@ -664,61 +605,60 @@ function classicSignals() {
       for (const mark of code) {
         const n = mkNode(0, -600, 20, { type: KINDS[kind][0] });
         if (kind === 5) n.con = { z: ZODIAC[0], lit: 1, done: false };
-        classicLanding(n, true, mark === "-", 0);
+        classicLanding(n, true, mark === "-");
       }
     }
     send(0, ".--");
-    classicLanding(mkNode(0, -600, 20, { type: "drift" }), false, true, 9);
+    classicLanding(mkNode(0, -600, 20, { type: "drift" }), false, true);
     bounceOff(0, -1, 100);
     send(0, "..");
   `);
-  assert(run('classicRun.code === ".--.." && !classicBook().digits.some(Boolean)'),
+  assert(run('classicRun.code === ".--.." && !classicCombos.some((c, i) => c.length === 5 && comboBits[i])'),
     "neither a grazed star bounce nor a hole rebound transmits a mark");
+  assert.deepStrictEqual([...run("seen")], ["0.", "0..", "4.", "0-", "0.-", "0--", "0.--", "0-.", "0--.", "0-..", "0--.."],
+    "a skip and each valid suffix light once per colour, even inside a longer pattern");
   run('send(0, ".")');
-  assert(run('classicRun.code === "--..." && classicBook().digits[7] === 1 && classicBook().awards.first'),
+  assert(run('classicRun.code === "--..." && comboBits[classicCombos.indexOf("--...")] === 1'),
     "the five-mark window rolls through invalid patterns to seven");
-  const before = run("classicBook().awards.first");
-  assert.deepStrictEqual(JSON.parse(run('JSON.stringify(signalOptions("--"))')),
-    { prefix: "--", paths: [[7], [0, 8, 9]] });
-  assert.equal(run('signalOptions(".--..").prefix'), "--..");
-  assert.equal(run('signalOptions("--...").prefix'), "-...");
-  assert.equal(run('signalOptions(".....").paths.join("|")'), "5|4");
-  for (let length = 0; length <= 5; length++) {
-    const count = run(`Math.max(...classicDigits.map(d =>
-      classicDigits.filter(w => w.startsWith(d.slice(0, ${length}))).length))`);
-    assert.equal(count, [10, 5, 4, 3, 2, 1][length]);
-  }
   run('send(0, "--...")');
-  assert.strictEqual(run("classicBook().awards.first"), before, "repeat hits preserve the first discovery date");
+  assert(run('comboBits[classicCombos.indexOf("...--")] === 1'), "two sevens overlap to spell three");
   run('die("test"); reset()');
-  assert(run("!classicRun.code && classicBook().digits[7] === 1"),
-    "a retry drops the partial transmission but preserves the discovery");
+  assert(run("!classicRun.code && !comboFlashes.length"), "a retry drops the partial transmission and flashes");
   const again = game("", "", { localStorage: ctx.localStorage });
-  assert(vm.runInContext("!classicRun.code && classicBook().digits[7] === 1", again),
-    "permanent discoveries survive closing the page");
+  assert(vm.runInContext(`
+    selectBoard(false); press();
+    for (const mark of "--...") transmit(0, mark);
+    !comboFlashes.length && comboBits[classicCombos.indexOf("--...")] === 1
+  `, again), "replaying a saved combo gives no flash");
 
-  // Test every cell in isolation. Reordering the digits must not gate collection.
   const digits = ["-----", ".----", "..---", "...--", "....-", ".....", "-....", "--...", "---..", "----."];
-  const expected = Array(10).fill(0);
-  assert(run("classicBook().digits[3] === 1"), "two sevens overlap to spell 3");
-  expected[3] = 1;
-  for (const digit of [7, 2, 9, 5, 1, 3, 0, 8, 6, 4]) {
-    for (let kind = 0; kind < 6; kind++) {
+  const patterns = [...new Set(digits.flatMap(d => Array.from(d, (_, i) => d.slice(0, i + 1))))];
+  assert.deepStrictEqual([...run("classicCombos")].sort(), patterns.sort());
+  const all = [];
+  for (let kind = 0; kind < 6; kind++) {
+    for (const digit of [7, 2, 9, 5, 1, 3, 0, 8, 6, 4])
       run(`reset(); w.p.state = "play"; send(${kind}, "${digits[digit]}")`);
-      expected[digit] |= 1 << kind;
-      assert.deepStrictEqual([...run("classicBook().digits")], expected, `digit ${digit}, colour ${kind}`);
-      const earned = run("classicBook().awards");
-      assert.equal(!!earned.telegraphist, expected.every(Boolean));
-      assert.equal(!!earned.spectrum, expected.includes(63));
-      assert.equal(!!earned.monochrome, expected.every(bits => bits & 1));
-      assert.equal(!!earned.universal, expected.every(bits => bits === 63));
-    }
+    all.push(...patterns.map(code => kind + code));
   }
-  const awards = run("classicBook().awards");
-  for (const id of ["first", "five", "zero", "telegraphist", "spectrum", "monochrome", "universal"])
-    assert(Number.isFinite(Date.parse(awards[id])), id);
+  assert.deepStrictEqual([...run("seen")].sort(), all.sort(), "all 180 combos flash exactly once");
   run('DAY = "2030-01-01"; loadBest(); reset()');
-  assert(run("classicBook().digits.every(bits => bits === 63)"), "the collection survives the daily reset");
+  assert(run("comboBits.every(bits => bits === 63)"), "the collection survives the daily reset");
+
+  const legacy = game().localStorage;
+  const old = JSON.stringify({ digits: [0, 0, 0, 0, 0, 0, 0, 33], awards: { skip: new Date().toISOString() } });
+  legacy.setItem("moth.classic.v1", old);
+  const migrated = game("", "", { localStorage: legacy });
+  assert(vm.runInContext(`
+    selectBoard(false); press();
+    for (const mark of "--...") transmit(5, mark);
+    !comboFlashes.length && classicCombos.every((code, i) => comboBits[i] === ("--...".includes(code) ? 33 : 0))
+  `, migrated), "saved digits carry only their own colours and contained patterns");
+  const stale = game("", "", { localStorage: legacy });
+  vm.runInContext('selectBoard(false); press()', stale);
+  vm.runInContext('land(mkNode(0, -600, 20, { type: "drift" }), true, 0, 20, 0, false, true)', migrated);
+  assert(vm.runInContext('classicRun.code === "-" && comboFlashes.length === 1', migrated));
+  assert(vm.runInContext('transmit(1, "-"); !comboFlashes.length', stale), "a second tab never replays the first skip");
+  assert.strictEqual(legacy.getItem("moth.classic.v1"), old);
 }
 
 function starQuests() {
@@ -739,7 +679,7 @@ function starQuests() {
     return run;
   };
   const ctx = game(), run = start(ctx);
-  assert(run("!classicRun.code && !classicBook().digits.some(Boolean)"));
+  assert(run("!classicRun.code && !comboBits.some(Boolean)"));
   assert(run("!quest.best && !quest.signs && !w.p.hops"), "the starting star is free");
   run("[0,0,2,1,0].forEach(touch)");
   assert(run("w.sign.lit === 3 && w.p.hops === 3 && quest.best === 3 && !quest.signs && classicRun.code === '...' && classicRun.kind === 5"),
@@ -747,10 +687,10 @@ function starQuests() {
   run("plains(2); reset(); beginSigns()");
   assert(run("!w.p.hops && !classicRun.code"), "an unfinished transmission resets on the next flight");
   run("best = 9999; plains(1); finishSign()");
-  assert(run("quest.best === 5 && quest.signs === 1 && quest.added === 1 && classicBook().awards.stargazer"));
+  assert(run("quest.best === 5 && quest.signs === 1 && quest.added === 1"));
   const reload = () => start(game("", "", { localStorage: ctx.localStorage }));
-  assert(reload()("classicBook().awards.stargazer && quest.signs === 1 && !quest.added"),
-    "the first sign and its achievement survive closing the page before death");
+  assert(reload()("quest.signs === 1 && !quest.added"),
+    "the first sign survives closing the page before death");
   run(`
     bounceOff(0, -1, 100);
     for (let i = 0; i < 4; i++) brush(mkNode(0, -600, 20), 0, 1, 0);
@@ -764,7 +704,7 @@ function starQuests() {
     "a new sky keeps the light record and repeating Aries grants nothing new");
   again("for (let i = 1; i < 12; i++) { addSign(); finishSign(); }");
   assert(again("quest.signs === 4095 && quest.added === 4094"), "each of the other eleven signs lights once");
-  assert(reload()("quest.signs === 4095 && !quest.added && classicBook().awards.astronomer"));
+  assert(reload()("quest.signs === 4095 && !quest.added"));
 
   for (const mode of [
     "ghosting = true",
@@ -774,14 +714,14 @@ function starQuests() {
     const other = game(), sim = start(other);
     sim(mode + "; finishSign(); plains(4)");
     assert(sim("w.sign.done && !quest.best && !quest.signs && !quest.added"), mode);
-    assert(sim("!classicRun.code && !Object.keys(classicBook().awards).length"), mode);
+    assert(sim("!classicRun.code && !comboBits.some(Boolean) && !comboFlashes.length"), mode);
     assert(!other.localStorage.getItem("moth.quest.level"), mode);
     assert(!other.localStorage.getItem("moth.quest.signs") && !other.localStorage.getItem("moth.quest.best"), mode);
   }
   const denied = () => { throw Error("storage blocked"); };
   const offline = start(game("", "", { localStorage: { getItem: denied, setItem: denied } }));
   offline("finishSign(); plains(5); reset()");
-  assert(offline("quest.signs === 1 && classicBook().digits[5] === 1 && !classicRun.code"), "storage denial keeps session progress");
+  assert(offline("quest.signs === 1 && comboBits[classicCombos.indexOf('.....')] === 1 && !classicRun.code"), "storage denial keeps session progress");
   const legacy = game().localStorage;
   legacy.setItem("moth.bestHops", "6");
   legacy.setItem("moth.open.dailyHops.2020-01-01.v119", "20");
@@ -791,13 +731,13 @@ function starQuests() {
   legacy.setItem("moth.quest.kinds", '{"sign":2}');
   legacy.setItem("moth.quest.level", '{"done":3,"slots":["any","plain","sign"],"lit":["","","plain"]}');
   const migrated = start(game("", "", { localStorage: legacy }));
-  assert(migrated("quest.best === 20 && !quest.signs && !classicBook().digits.some(Boolean)"),
+  assert(migrated("quest.best === 20 && !quest.signs && !comboBits.some(Boolean)"),
     "legacy light records do not grant discoveries");
   const old = '{"done":3,"slots":["any","any","sign"],"lit":["drift","",""]}';
   legacy.setItem("moth.quest.level", old);
   const carry = start(game("", "", { localStorage: legacy }));
   carry("plains(5); touch(0)");
-  assert(carry("classicBook().digits[5] === 1"));
+  assert(carry("comboBits[classicCombos.indexOf('.....')] === 1"));
   assert.strictEqual(legacy.getItem("moth.quest.level"), old, "old levels stay intact but no longer govern play");
 }
 
@@ -1030,8 +970,6 @@ const post = (port, body) =>
 
   dailySaves();
   titleOrbit();
-  classicJournal(false);
-  classicJournal(true);
   foundSigns();
   assert.strictEqual(JSON.stringify(ember()), "[true,true]", "a lit ember burns down and blows after the moth jumps off");
   assert.strictEqual(emberChain(false), emberChain(true), "a replay produces the same chain reaction");
@@ -1039,7 +977,6 @@ const post = (port, body) =>
   signBoosts();
   starQuests();
   classicSignals();
-  classicFeatsCheck();
   spacing();
   spiralAndDensity();
   mothlight();
@@ -1471,6 +1408,8 @@ const post = (port, body) =>
       };
     };
 
+    classicFlashes(mkCanvas, false);
+    classicFlashes(mkCanvas, true);
     assert.strictEqual(vm.runInContext("lang", game()), "en", "headless default language is English");
 
     const { canvas } = mkCanvas([]);
@@ -1554,7 +1493,7 @@ const post = (port, body) =>
       sockets[3].msg("phrase", [one]);
       assert(run("phraseRoom.peers.size === 1 && w.moths.length === 1"));
       run('for (let i = 0; i < 5; i++) land(mkNode(0, -600, 20), true, 0, 1, 0); syncPhrase(100300,.016)');
-      assert(run("classicBook().digits[5] === 1 && phraseRoom.peers.size === 1"));
+      assert(run("comboBits[classicCombos.indexOf('.....')] === 1 && phraseRoom.peers.size === 1"));
       assert.equal(sockets.length, 4, "a discovery keeps the current Classic sky and peers");
       run('die("test");syncPhrase(100400,.016)');
       assert.equal(sockets[3].readyState, 3);
@@ -1715,9 +1654,9 @@ const post = (port, body) =>
       }
       selectBoard(false); press(); for (let i = 0; i < 5; i++) hit();
       selectBoard(true); unlockStages(STAGES.length);
-      JSON.stringify(classicBook());
+      JSON.stringify(comboBits);
     `);
-    assert.strictEqual(JSON.parse(savedClassic).digits[5], 1);
+    assert.strictEqual(JSON.parse(savedClassic)[fly("classicCombos.indexOf('.....')")], 1);
     function revealed(prefix) {
       fly("drawJourney(1); w.runT += 0.5; scrT += .5");
       labels.length = 0;
@@ -1757,7 +1696,7 @@ const post = (port, body) =>
         }
       }
       fly("leaveSky()");
-      assert.equal(fly("JSON.stringify(classicBook())"), savedClassic, "Worlds leaves Classic achievements intact");
+      assert.equal(fly("JSON.stringify(comboBits)"), savedClassic, "Worlds leaves Classic achievements intact");
     }
     assert.equal(fly("typeof drawDestination"), "undefined");
     const badges = vm.runInContext(`(() => {
