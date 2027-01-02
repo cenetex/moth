@@ -8,7 +8,7 @@ const vm = require("vm");
 process.env.MOTH_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "moth-"));
 process.env.MOTH_COUNT_MS = "300";
 const { server, replay, nameOf, rooms, worldReplay, levelOf, statsOf } = require("./server.js");
-const { SIM } = require("./replay");
+const { SIM, TAP_UNIT, HOLD_STEPS } = require("./replay");
 const { packedPage } = require("./blazium/build");
 
 const day = new Date().toISOString().slice(0, 10);
@@ -627,6 +627,16 @@ function classicSignals() {
   assert(run('classicRun.code === "--..." && classicBook().digits[7] === 1 && classicBook().awards.first'),
     "the five-mark window rolls through invalid patterns to seven");
   const before = run("classicBook().awards.first");
+  assert.deepStrictEqual(JSON.parse(run('JSON.stringify(signalOptions("--"))')),
+    { prefix: "--", paths: [[7], [0, 8, 9]] });
+  assert.equal(run('signalOptions(".--..").prefix'), "--..");
+  assert.equal(run('signalOptions("--...").prefix'), "-...");
+  assert.equal(run('signalOptions(".....").paths.join("|")'), "5|4");
+  for (let length = 0; length <= 5; length++) {
+    const count = run(`Math.max(...classicDigits.map(d =>
+      classicDigits.filter(w => w.startsWith(d.slice(0, ${length}))).length))`);
+    assert.equal(count, [10, 5, 4, 3, 2, 1][length]);
+  }
   run('send(0, "--...")');
   assert.strictEqual(run("classicBook().awards.first"), before, "repeat hits preserve the first discovery date");
   run('die("test"); reset()');
@@ -639,6 +649,8 @@ function classicSignals() {
   // Test every cell in isolation. Reordering the digits must not gate collection.
   const digits = ["-----", ".----", "..---", "...--", "....-", ".....", "-....", "--...", "---..", "----."];
   const expected = Array(10).fill(0);
+  assert(run("classicBook().digits[3] === 1"), "two sevens overlap to spell 3");
+  expected[3] = 1;
   for (const digit of [7, 2, 9, 5, 1, 3, 0, 8, 6, 4]) {
     for (let kind = 0; kind < 6; kind++) {
       run(`reset(); w.p.state = "play"; send(${kind}, "${digits[digit]}")`);
@@ -662,6 +674,7 @@ function starQuests() {
   const start = (ctx) => {
     const run = (src) => vm.runInContext(src, ctx);
     run(`
+      selectBoard(false);
       function beginSigns() {
         w.p.state = "play";
         w.signAt0 = 0;
@@ -2440,6 +2453,8 @@ const post = (port, body) =>
     { day, id: idA, taps: [5, 2] },
     { day, id: idA, taps: [] },
     { day, id: idA, taps: [1.5] },
+    { day, id: idA, taps: [TAP_UNIT * (HOLD_STEPS + 1)] },
+    { day, id: idA, taps: [TAP_UNIT * HOLD_STEPS, HOLD_STEPS - 1] },
   ]) {
     assert.strictEqual((await post(port, bad)).status, 400);
   }

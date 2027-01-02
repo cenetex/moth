@@ -512,8 +512,9 @@ function submit(req, res, route) {
     // Check chronological steps after decoding, never the packed hold value.
     let earliest = 0;
     for (const code of taps) {
+      if (!Number.isSafeInteger(code) || code < 0) return send(res, 400, { error: "bad taps" });
       const step = code % TAP_UNIT, ticks = Math.floor(code / TAP_UNIT);
-      if (!Number.isSafeInteger(code) || ticks < 0 || ticks > (forSeat ? 0 : HOLD_STEPS) ||
+      if (ticks > (forSeat ? 0 : HOLD_STEPS) ||
           step < earliest || step > MAX_STEPS)
         return send(res, 400, { error: "bad taps" });
       earliest = step + ticks;

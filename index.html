@@ -124,10 +124,11 @@
         box-shadow: inset 0 0 0 1px #726c8e;
       }
       #signal-wheel i.lit { background: var(--ink); box-shadow: 0 0 6px var(--ink); }
-      #signal-wheel output { width: 48%; text-align: center; color: #b9b6bc; font-size: 13px; }
+      #signal-wheel output { width: 48%; line-height: 1.3; text-align: center; color: #b9b6bc; font-size: 13px; }
       #signal-wheel strong { display: block; font-size: 30px; color: #f1e8d5; }
       #signal-wheel b { display: block; font-size: clamp(16px, 5vw, 21px); color: #ffd56d; }
       #discoveries p { color: #d0cbdd; text-align: center; margin: 12px 0; }
+      #discoveries #signal-inks { color: #f1e8d5; font-size: 13px; }
       #discoveries details { border-top: 1px solid #f1e8d524; }
       #discoveries summary { padding: 13px 0; cursor: pointer; }
       #discoveries time { color: #b9b6bc; float: right; font-size: 12px; margin: 2px 0 0 8px; }
@@ -972,6 +973,7 @@
         r.code = ((kind === r.kind ? r.code : "") + mark).slice(-5);
         r.kind = kind;
         r.at = scrT;
+        r.options = signalOptions(r.code);
         const i = classicDigits.indexOf(r.code), bits = 1 << kind, d = journal.digits;
         if (i < 0 || d[i] & bits) return;
         readJournal();
@@ -1001,7 +1003,7 @@
         if (r.skips === 3) award("three");
         if (r.skips === 10) award("stone");
         if (!bounced) {
-          r.turns = r.dir === -dir ? r.turns + 1 : 1;
+          r.turns = r.dir === -dir ? r.turns + 1 : 0;
           r.dir = dir;
           if (r.turns === 5) award("against");
         }
@@ -1019,7 +1021,7 @@
           if (r.silent) award("quiet");
           r.silent = true;
           r.zone = p.pot.zoneTop;
-          if (r.zone >= 5 && !p.pot.bounceN) award("ascetic");
+          if (r.zone >= 4 && !p.pot.bounceN) award("ascetic");
           if (r.zone === ZONES.length - 1) award("wanderer");
         }
       }
@@ -7974,6 +7976,8 @@ void main(){
           const wheel = add(discoveries, "div");
           wheel.id = "signal-wheel";
           const info = add(wheel, "output");
+          const inks = add(discoveries, "p");
+          inks.id = "signal-inks";
           const orbit = (node, angle, radius) => {
             node.style.left = 50 + radius * Math.sin(angle) + "%";
             node.style.top = 50 - radius * Math.cos(angle) + "%";
@@ -7997,11 +8001,13 @@ void main(){
               info.replaceChildren();
               add(info, "strong", digit);
               add(info, "b", classicMarks(MORSE[digit]));
-              add(info, "span", names.join(" · ") || "0 / 6");
+              add(info, "span", names.length + " / 6");
+              inks.textContent = names.join(" · ");
+              inks.hidden = !names.length;
             };
             return button;
           });
-          buttons[newFinds.findLast(f => f.id === "digit")?.digit ?? digits.findIndex(Boolean)].click();
+          buttons[newFinds.slice().reverse().find(f => f.id === "digit")?.digit ?? digits.findIndex(Boolean)].click();
           add(discoveries, "p", classicLabel("tip"));
         }
         const entries = Object.keys(awards).filter(id => Object.hasOwn(classicNames, id)).sort((a, b) => awards[b].localeCompare(awards[a]));
@@ -8045,8 +8051,55 @@ void main(){
         long: ["Make three long leaps in one sign.", "Da tres saltos largos en un signo.", "在一个星座中完成三次远跳。", "Три дальних прыжка в одном созвездии."],
         perfect: ["Complete a sign with only direct hits.", "Completa un signo solo con impactos directos.", "以全中点亮一个星座。", "Собери знак только точными попаданиями."],
       };
+      // A failed or completed five-mark window may already start another digit.
+      // Retain the longest useful suffix. The centre shows it in the star colour.
+      function signalOptions(code) {
+        let prefix = code.slice(-4);
+        while (prefix && !classicDigits.some(word => word.startsWith(prefix))) prefix = prefix.slice(1);
+        const paths = [[], []];
+        classicDigits.forEach((word, digit) => {
+          if (word.startsWith(prefix)) paths[+(word[prefix.length] === "-")].push(digit);
+        });
+        return { prefix, paths };
+      }
+      function drawSignalOptions(cx, u) {
+        const r = classicRun;
+        if (!r?.options) return;
+        const { prefix, paths } = r.options, color = KINDS[r.kind][1];
+        const age = RM ? 1 : clamp01((scrT - r.at) / .26);
+        const travel = (1 - age) ** 2;
+        g.save();
+        g.shadowColor = "#070518";
+        g.shadowBlur = 5;
+        // Open slots stay fixed as the newest mark drops into place.
+        for (let i = 0; i < 5; i++) {
+          const active = i === prefix.length - 1;
+          const y = (22 - (active ? travel * 7 : 0)) * u;
+          const glyph = i >= prefix.length ? "·" : prefix[i] === "." ? "•" : "–";
+          text(glyph, cx + (i - 2) * 16 * u, y, (active ? 20 + travel * 6 : 18) * u,
+            i < prefix.length ? color : RATI.muted, 700);
+        }
+        const both = paths.every(a => a.length);
+        paths.forEach((digits, side) => {
+          if (!digits.length) return;
+          const x = cx + (both ? (side ? 1 : -1) * (48 - 7 * travel) : 0) * u;
+          const start = x - (digits.length * 7 + 3) * u;
+          const y = (44 + 4 * travel) * u;
+          g.globalAlpha = 1 - .4 * travel;
+          text(side ? "–" : "•", start, y, 17 * u, color, 800);
+          text("›", start + 11 * u, y, 13 * u, RATI.muted);
+          digits.forEach((digit, i) => {
+            const found = journal.digits[digit] & (1 << r.kind);
+            text(String(digit), start + (24 + i * 14) * u, y, 14 * u, found ? RATI.muted : RATI.flareLight, 700);
+          });
+        });
+        g.restore();
+      }
       function drawHud(cx, u) {
-        if (soloFlight()) drawClassicSignal(cx, u);
+        if (isClassic()) {
+          drawSignalOptions(cx, u);
+          drawClassicSignal(cx, u);
+        }
         // Held power-ups, as symbols.
         const held = [];
         if (w.p.charged || w.p.comet) held.push("comet");
