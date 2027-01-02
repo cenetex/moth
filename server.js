@@ -7,7 +7,7 @@ const vm = require("vm");
 const crypto = require("crypto");
 const { gzipSync } = require("node:zlib");
 const { Worker } = require("node:worker_threads");
-const { HTML, SIM, WORLD_SIM, SEATS, MAX_STEPS, gameContext, replay, worldReplay } = require("./replay");
+const { HTML, SIM, WORLD_SIM, SEATS, MAX_STEPS, TAP_UNIT, HOLD_STEPS, gameContext, replay, worldReplay } = require("./replay");
 
 const PORT = +process.env.PORT || 8080;
 const DATA = process.env.MOTH_DATA || path.join(__dirname, "data");
@@ -509,14 +509,15 @@ function submit(req, res, route) {
     }
     if (!Array.isArray(taps) || (!forSeat && !taps.length) || taps.length > MAX_TAPS)
       return send(res, 400, { error: "bad taps" });
-    for (let i = 0; i < taps.length; i++) {
-      if (
-        !Number.isInteger(taps[i]) ||
-        taps[i] < 0 ||
-        taps[i] > MAX_STEPS ||
-        (i && taps[i] < taps[i - 1])
-      )
+    // Check chronological steps after decoding, never the packed hold value.
+    let earliest = 0;
+    for (const code of taps) {
+      if (!Number.isSafeInteger(code) || code < 0) return send(res, 400, { error: "bad taps" });
+      const step = code % TAP_UNIT, ticks = Math.floor(code / TAP_UNIT);
+      if (ticks > (forSeat ? 0 : HOLD_STEPS) ||
+          step < earliest || step > MAX_STEPS)
         return send(res, 400, { error: "bad taps" });
+      earliest = step + ticks;
     }
     if (asks.size >= 8) return send(res, 503, { error: "busy" });
     // Hosted games can only enter the board through a verified solo replay.

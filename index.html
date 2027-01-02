@@ -41,16 +41,110 @@
       #gl {
         cursor: default;
       }
+      #discoveries {
+        color-scheme: dark;
+        box-sizing: border-box;
+        width: min(470px, 96vw);
+        max-height: 94vh;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        touch-action: pan-y;
+        padding: 0 18px 18px;
+        border: 1px solid #dfc38d44;
+        border-radius: 8px;
+        font: 500 14px/1.45 system-ui, sans-serif;
+        color: #f1e8d5;
+        background: radial-gradient(ellipse at top center, #231d3c, #0c0a1d 520px);
+      }
+      #discoveries::backdrop { background: #03020ccb; }
+      #discoveries button {
+        border: 0;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        cursor: pointer;
+        touch-action: manipulation;
+      }
+      #discoveries button:focus-visible { outline: 2px solid #ffd56d; }
+      #discoveries header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        background: #110f22f5;
+        margin: 0 -18px;
+        padding-left: 18px;
+        position: sticky;
+        top: 0;
+        z-index: 1;
+      }
+      #discoveries h2 {
+        font-size: 15px;
+        color: #ffd56d;
+        letter-spacing: .12em;
+        text-transform: uppercase;
+        margin: 0;
+      }
+      #discoveries header button { width: 48px; height: 48px; font-size: 25px; }
+      #signal-wheel {
+        width: min(100%, 340px);
+        aspect-ratio: 1;
+        position: relative;
+        margin: 8px auto;
+        display: grid;
+        place-items: center;
+        font-variant-numeric: tabular-nums;
+      }
+      #signal-wheel::before {
+        content: "";
+        position: absolute;
+        inset: 11%;
+        border-radius: 50%;
+        border: 1px solid #dfc38d2a;
+      }
+      #signal-wheel button {
+        position: absolute;
+        transform: translate(-50%, -50%);
+        width: 20%;
+        aspect-ratio: 1;
+        background: #18152b;
+        border-radius: 50%;
+        font-size: 18px;
+        color: #b9b6bc;
+      }
+      #signal-wheel button[aria-pressed="true"] {
+        color: #ffd56d;
+        box-shadow: inset 0 0 12px #ffb02e40, 0 0 0 1px #ffcf68;
+      }
+      #signal-wheel i {
+        position: absolute;
+        width: 10%;
+        aspect-ratio: 1;
+        border-radius: 50%;
+        transform: translate(-50%, -50%);
+        box-shadow: inset 0 0 0 1px #726c8e;
+      }
+      #signal-wheel i.lit { background: var(--ink); box-shadow: 0 0 6px var(--ink); }
+      #signal-wheel output { width: 48%; line-height: 1.3; text-align: center; color: #b9b6bc; font-size: 13px; }
+      #signal-wheel strong { display: block; font-size: 30px; color: #f1e8d5; }
+      #signal-wheel b { display: block; font-size: clamp(16px, 5vw, 21px); color: #ffd56d; }
+      #discoveries p { color: #d0cbdd; text-align: center; margin: 12px 0; }
+      #discoveries #signal-inks { color: #f1e8d5; font-size: 13px; }
+      #discoveries details { border-top: 1px solid #f1e8d524; }
+      #discoveries summary { padding: 13px 0; cursor: pointer; }
+      #discoveries time { color: #b9b6bc; float: right; font-size: 12px; margin: 2px 0 0 8px; }
+      #discoveries details p { text-align: left; margin: 0 0 15px; }
     </style>
   </head>
   <body>
     <canvas id="gl" aria-hidden="true"></canvas>
     <canvas
       id="c"
+      aria-keyshortcuts="D"
       tabindex="0"
       role="img"
       aria-label="Moth. Press space or tap to leap to the next light."
     ></canvas>
+    <dialog id="discoveries" aria-labelledby="find-title"></dialog>
     <script>
       // RATi palette tokens, shared with CosyWorld and Signal (see the RATi palette and style guide).
       // UI chrome, text and state colors use these. Zone skies, ghosts, TIERS and particle bursts keep their own colors.
@@ -418,7 +512,7 @@
       }
       // A new simulation gets a fresh daily best as well as fresh ghosts.
       // Bump SIM whenever the rules change. Old taps no longer fit.
-      const SIM = 120;
+      const SIM = 121;
       const WORLD_SIM = 2;
       const MORSE = {
         0: "-----", 1: ".----", 2: "..---", 3: "...--", 4: "....-", 5: ".....", 6: "-....", 7: "--...", 8: "---..", 9: "----.",
@@ -587,22 +681,7 @@
         daily
           ? ["moth.open.daily." + DAY + ".v" + SIM, "moth.open.dailyHops." + DAY + ".v" + SIM]
           : ["moth.best", "moth.bestHops"];
-      const specialKinds = ["sign", "fade", "drift", "twin", "pulsar"];
       const starKind = n => n.con ? "sign" : n.type;
-      const kindBest = Object.fromEntries(specialKinds.map(k => [k, 0]));
-      const questKinds = "moth.quest.kinds", questLevel = "moth.quest.level";
-      function levelPattern(level) {
-        let n = level, s = "";
-        while (n > 0) {
-          s = (n % 2 ? "." : "-") + s;
-          n = Math.floor((n - 1) / 2);
-        }
-        return s;
-      }
-      function patternNeeds(pattern) {
-        return pattern.match(/\.|-+/g).map(g => g === "." ? 1 : 2 ** g.length);
-      }
-      const levelNeeds = level => patternNeeds(levelPattern(level));
       const worldsKey = "moth.worlds.lamp.v2.";
       const trailKey = () => worldsKey + "cleared" + (lang === "en" ? "" : "." + lang);
       let campaignKey = trailKey();
@@ -662,87 +741,12 @@
           pattern: morsePattern(units), answers: [], points: 0,
           pairs: new Set(), best: rows.map(() => 0), global: rows.map(() => 0) };
       }
-      const quest = { best: 0, signs: 0, added: 0, done: 0, earned: 0, last: null,
-        slots: ["plain"], needs: [1], lit: [""], streak: 0, streakKind: "" };
-      let levelSave;
+      const quest = { best: 0, signs: 0, added: 0 };
       const questBest = "moth.quest.best", questSigns = "moth.quest.signs";
       const soloFlight = () => daily && !WORLD && !inPublicWorld && !ghosting;
       function savedCount(key, max = Number.MAX_SAFE_INTEGER - 1) {
         const n = +store(key);
         return Number.isSafeInteger(n) && n > 0 && n <= max ? n : 0;
-      }
-      function loadKinds() {
-        try {
-          const saved = JSON.parse(store(questKinds));
-          for (const k of specialKinds) {
-            const n = saved?.[k];
-            if (Number.isSafeInteger(n) && n > kindBest[k]) kindBest[k] = Math.min(2, n);
-          }
-        } catch (e) {}
-      }
-      function loadQuest() {
-        const raw = store(questLevel);
-        if (!raw || raw === levelSave) return;
-        levelSave = raw;
-        try {
-          const { done, slots, needs, lit } = JSON.parse(raw);
-          if (!Number.isSafeInteger(done) || done < quest.done || done >= Number.MAX_SAFE_INTEGER) return;
-          const colors = ["plain", ...specialKinds];
-          if (Array.isArray(needs)) {
-            const expected = levelNeeds(done + 1);
-            if (needs.length !== expected.length || needs.some((n, i) => n !== expected[i]) ||
-                !Array.isArray(slots) || slots.length !== expected.length ||
-                !Array.isArray(lit) || lit.length !== expected.length || !lit.includes("")) return;
-            if (!done && slots[0] !== "plain") return;
-            if (slots.some((k, i) => !colors.includes(k) || (lit[i] !== "" && lit[i] !== k))) return;
-            if (done === quest.done && lit.filter(Boolean).length < quest.lit.filter(Boolean).length) return;
-            if (done > quest.done) {
-              quest.streak = 0;
-              quest.streakKind = "";
-            }
-            Object.assign(quest, { done, slots, needs, lit });
-            return;
-          }
-          if (!Array.isArray(slots) || slots.length < 3 || slots.length > 7 ||
-              !Array.isArray(lit) || lit.length !== slots.length || !lit.includes("")) return;
-          if (!done && (slots.length !== 4 || slots.some((k, i) => k !== "any" && k !== "plain" && k !== lit[i]))) return;
-          if (slots.some((k, i) => (k !== "any" && !colors.includes(k)) ||
-              (lit[i] !== "" && (!colors.includes(lit[i]) || (k !== "any" && k !== lit[i]))))) return;
-          if (done > quest.done) {
-            const next = nextSlots(done + 1, []);
-            Object.assign(quest, {
-              done,
-              slots: next.slots,
-              needs: next.needs,
-              lit: Array(next.slots.length).fill(""),
-              streak: 0,
-              streakKind: "",
-            });
-            levelSave = JSON.stringify({ done: quest.done, slots: quest.slots, needs: quest.needs, lit: quest.lit });
-            store(questLevel, levelSave);
-          }
-        } catch (e) {}
-      }
-      function nextSlots(level = quest.done + 1, prevSlots = quest.slots) {
-        const needs = levelNeeds(level);
-        const slots = Array(needs.length).fill("plain");
-        if (level <= 1 || needs.length <= 1) return { slots, needs };
-        const pick = a => a[Math.floor(Math.random() * a.length)];
-        const seen = specialKinds.filter(k => kindBest[k]);
-        if (!seen.length) return { slots, needs };
-        const fresh = seen.filter(k => !prevSlots.includes(k));
-        const special = pick(fresh.length ? fresh : seen);
-        const allowDash = level > 4 && kindBest[special] >= 2;
-        const eligible = needs.map((n, i) => (n === 1 || (n === 2 && allowDash)) ? i : -1).filter(i => i >= 0);
-        if (!eligible.length) return { slots, needs };
-        const want = level > 4 && kindBest[special] >= 2 && Math.random() < 0.4 ? 2 : 1;
-        const count = Math.min(want, eligible.length, needs.length - 1);
-        const pool = eligible.slice();
-        for (let c = 0; c < count; c++) {
-          const idx = Math.floor(Math.random() * pool.length);
-          slots[pool.splice(idx, 1)[0]] = special;
-        }
-        return { slots, needs };
       }
       const directHit = (n, cr) => Math.abs(cr) < n.r * 0.35;
       function nextGroup(row, kind) {
@@ -753,21 +757,6 @@
           if (index < 0 || row.needs[i] < row.needs[index]) index = i;
         }
         return index;
-      }
-      function hitGroup(row, kind, direct) {
-        if (!direct) {
-          row.streak = 0;
-          row.streakKind = "";
-          return false;
-        }
-        row.streak = row.streakKind === kind ? row.streak + 1 : 1;
-        row.streakKind = kind;
-        const i = nextGroup(row, kind);
-        if (i < 0 || row.streak < row.needs[i]) return false;
-        row.lit[i] = kind;
-        row.streak = 0;
-        row.streakKind = "";
-        return true;
       }
       function mergeLetters(into, ranks) {
         if (ranks?.length !== into.length) return;
@@ -951,52 +940,119 @@
         }
         saveSignal(signal, row);
       }
-      function recordLight(n, cr) {
-        const k = starKind(n);
-        if (k !== "plain" && kindBest[k] < 2) {
-          loadKinds();
-          if (kindBest[k] < 2) {
-            kindBest[k]++;
-            store(questKinds, JSON.stringify(kindBest));
-          }
+      // Only fresh stars in a local Classic flight transmit. Stored separately from daily scores.
+      const classicDigits = Array.from({ length: 10 }, (_, i) => MORSE[i]);
+      const journal = { digits: Array(10).fill(0), awards: Object.create(null) };
+      const classicBook = () => journal;
+      const journalKey = "moth.classic.v1";
+      const isClassic = () => soloFlight() && !soloCampaign && w.stage < 0;
+      let classicRun;
+      function readJournal() {
+        try {
+          const saved = JSON.parse(store(journalKey));
+          if (!saved) return;
+          journal.digits.forEach((_, i) => {
+            const bits = saved.digits?.[i];
+            if (Number.isInteger(bits) && bits >= 0 && bits <= 63) journal.digits[i] |= bits;
+          });
+          for (const [id, at] of Object.entries(saved.awards || {}))
+            if (Object.hasOwn(classicNames, id) && typeof at === "string" && Number.isFinite(Date.parse(at)))
+              journal.awards[id] ??= at;
+        } catch {}
+      }
+      function award(id, quiet = false) {
+        if (journal.awards[id] || !isClassic()) return;
+        readJournal();
+        if (journal.awards[id]) return;
+        journal.awards[id] = new Date().toISOString();
+        store(journalKey, JSON.stringify(journal));
+        if (!quiet) classicNotice(id);
+      }
+      function transmit(kind, mark) {
+        const r = classicRun;
+        r.code = ((kind === r.kind ? r.code : "") + mark).slice(-5);
+        r.kind = kind;
+        r.at = scrT;
+        r.options = signalOptions(r.code);
+        const i = classicDigits.indexOf(r.code), bits = 1 << kind, d = journal.digits;
+        if (i < 0 || d[i] & bits) return;
+        readJournal();
+        if (d[i] & bits) return;
+        d[i] |= bits;
+        store(journalKey, JSON.stringify(journal));
+        classicNotice("digit", i, kind);
+        award("first");
+        if (i === 5) award("five");
+        if (i === 0) award("zero");
+        if (d.every(Boolean)) award("telegraphist");
+        if (d[i] === 63) award("spectrum");
+        if (d.every(mask => mask & bits)) award("monochrome");
+        if (d.every(mask => mask === 63)) award("universal");
+      }
+      function classicLanding(n, perfect, bounced, cr, skip = 0) {
+        if (!isClassic()) return;
+        const r = classicRun, p = w.p, dir = cr >= 0 ? 1 : -1;
+        if (perfect) {
+          transmit(kindRank[starKind(n)] - 1, bounced ? "-" : ".");
+          r.silent = false;
         }
+        r.grazes = perfect ? 0 : r.grazes + 1;
+        if (r.grazes === 10) award("thread");
+        r.skips = bounced ? r.skips + 1 : 0;
+        if (r.skips === 1) award("skip");
+        if (r.skips === 3) award("three");
+        if (r.skips === 10) award("stone");
+        if (!bounced) {
+          r.turns = r.dir === -dir ? r.turns + 1 : 0;
+          r.dir = dir;
+          if (r.turns === 5) award("against");
+        }
+        r.rim = far(n.x, n.y) - w.hz < 60 ? r.rim + 1 : 0;
+        if (r.rim) award("horizon");
+        if (r.rim === 5) award("daredevil");
+        if (r.empty && p.pot.score > r.record) award("ashes");
+        if (n.con && !n.con.lost) {
+          const c = n.con;
+          if (skip && ++r.long >= 3) award("long");
+          if (perfect) r.clean.add(n);
+          if (c.done && c.pts?.every(star => r.clean.has(star))) award("perfect");
+        }
+        if (p.pot.zoneTop > r.zone) {
+          if (r.silent) award("quiet");
+          r.silent = true;
+          r.zone = p.pot.zoneTop;
+          if (r.zone >= 4 && !p.pot.bounceN) award("ascetic");
+          if (r.zone === ZONES.length - 1) award("wanderer");
+        }
+      }
+      function recordLight() {
         if (w.p.hops > quest.best) {
           quest.best = Math.max(w.p.hops, savedCount(questBest));
           store(questBest, quest.best);
         }
-        const direct = directHit(n, cr);
-        if (direct) loadQuest();
-        if (!hitGroup(quest, k, direct)) return;
-        if (!quest.lit.includes("")) {
-          quest.last = { slots: quest.slots, needs: quest.needs, lit: quest.lit, time: scrT };
-          quest.earned++;
-          quest.done++;
-          const next = nextSlots();
-          quest.slots = next.slots;
-          quest.needs = next.needs;
-          quest.lit = Array(next.slots.length).fill("");
-        }
-        levelSave = JSON.stringify({ done: quest.done, slots: quest.slots, needs: quest.needs, lit: quest.lit });
-        store(questLevel, levelSave);
       }
       function beginQuest() {
         const previous = savedCount(questBest);
         if (quest.best > previous) store(questBest, quest.best);
         else quest.best = previous;
         quest.signs |= savedCount(questSigns, 4095);
-        loadKinds();
-        loadQuest();
-        quest.last = null;
-        quest.earned = 0;
         quest.added = 0;
-        quest.streak = 0;
-        quest.streakKind = "";
+        readJournal();
+        classicClearNotices();
+        classicRun = { code: "", kind: -1, at: -1, skips: 0, turns: 0, dir: 0, grazes: 0, rim: 0,
+          zone: 0, silent: true, signs: 0, long: 0, clean: new WeakSet(), embers: new WeakSet(),
+          escaped: 0, empty: false, record: bestEver };
       }
       function keepSign(z) {
         const index = ZODIAC.indexOf(z);
         if (index < 0) return;
         const bit = 1 << index;
         quest.signs |= savedCount(questSigns, 4095);
+        if (isClassic()) {
+          award("stargazer");
+          if ((classicRun.signs |= bit) === 4095) award("zodiac");
+          if ((quest.signs | bit) === 4095) award("astronomer");
+        }
         if (quest.signs & bit) return;
         quest.added |= bit;
         quest.signs |= bit;
@@ -2150,6 +2206,7 @@
       }
       // A zodiac sign drifts in ahead of the moth. It falls as one piece, so it keeps its shape.
       function addSign() {
+        if (isClassic()) classicRun.long = 0;
         const pd = far(w.p.x, w.p.y),
           th = datan2(w.p.y, w.p.x) + rr(-0.35, 0.35),
           R = pd + 620,
@@ -2570,8 +2627,8 @@
             sc = [];
           let i = 0;
           for (let s = 0; s < 7200 && w.p.state !== "dead"; s++) {
-            while (i < r.taps.length && r.taps[i] === s) {
-              act();
+            while (i < r.taps.length && tapStep(r.taps[i]) === s) {
+              replayTap(r.taps[i]);
               i++;
             }
             update(STEP);
@@ -2856,9 +2913,31 @@
         beep(620, 0.13, "triangle", 0.08);
       }
       const DASH_MS = 240, RETRY = 0;
+      // Classic replays encode a capped hold above the 17-bit step. A plain
+      // tap is still just a step. No input can request a target or a score.
+      const TAP_UNIT = 131072, HOLD_STEPS = Math.ceil(DASH_MS / (STEP * 1000));
+      const tapStep = code => code % TAP_UNIT;
+      const armed = m => m.hold?.ticks === HOLD_STEPS && w.stepN >= m.hold.start + HOLD_STEPS;
+      let classicKey = null;
+      function setHold(m, start, ticks) {
+        m.hold = ticks ? { start, ticks } : null;
+        m.taps[m.taps.length - 1] = start + ticks * TAP_UNIT;
+      }
+      function replayTap(code) {
+        act();
+        setHold(w.p, w.stepN, Math.floor(code / TAP_UNIT));
+      }
+      function releaseClassic() {
+        const held = classicKey;
+        classicKey = null;
+        if (!held || held.m !== w.p || held.m.hold?.start !== held.start) return;
+        const ticks = w.stepN - held.start;
+        if (ticks < HOLD_STEPS) setHold(held.m, held.start, ticks);
+      }
       const keyQueue = [];
       let keyPress = null;
       function clearKeys() {
+        releaseClassic();
         if (w.p) w.p.starFlow = null;
         keyQueue.length = 0;
         releaseKey();
@@ -2920,7 +2999,15 @@
         return target || fallback;
       }
       function keyDown(id, at) {
-        if (keyPress) return;
+        if (keyPress || classicKey) return;
+        if (soloFlight() && !soloCampaign && !results.worlds && w.p.state !== "dead") {
+          press();
+          if (w.p.state === "play" && w.p.taps.at(-1) === w.stepN) {
+            classicKey = { id, m: w.p, start: w.stepN };
+            setHold(w.p, w.stepN, HOLD_STEPS);
+          }
+          return;
+        }
         const mark = inputMark();
         if (!mark) {
           if (!w.p.keyFlight) press();
@@ -2949,6 +3036,7 @@
         return held;
       }
       function keyUp(id, at) {
+        if (classicKey?.id === id) return releaseClassic();
         if (!keyPress || keyPress.id !== id) return;
         const held = releaseKey();
         if (inputMark() !== held.mark) return;
@@ -3027,6 +3115,10 @@
           }
         } else {
           tangent(w.p, w.p, v);
+        }
+        if (manual && isClassic() && w.p.node?.burn && !w.p.node.gone && !classicRun.embers.has(w.p.node)) {
+          classicRun.embers.add(w.p.node);
+          if (++classicRun.escaped === 3) award("fire");
         }
         w.p.from = w.p.node;
         w.p.node = null;
@@ -3132,7 +3224,47 @@
         pops = pops.filter((q) => q.was === undefined);
         pops.push({ was, n: w.p.pot.bounceN, text: w.p.pot.score, t: 0, life: 1.4, ...at });
       }
-      function land(n, perfect, cr, dx, dy, through = false) {
+      // On a short hop, stop at contact only while the button is still down.
+      // Key-up settles the catch. A full hold reflects the incoming velocity
+      // across the surface normal, without spending a black-hole bounce.
+      function resolveStarContact(n, cr, dx, dy, dt) {
+        const m = w.p;
+        if (m.hold && w.stepN < m.hold.start + m.hold.ticks) {
+          m.contact = { n, cr, dx, dy, dt };
+          return;
+        }
+        const bounced = armed(m);
+        m.hold = null;
+        land(n, directHit(n, cr), cr, dx, dy, false, bounced);
+        // A centre reflection can retrace the incoming line. Fly through
+        // the launch star on this leg so the next hit can be a fresh one.
+        m.skipOrigin = bounced ? m.from : null;
+        if (!bounced) return;
+        const d2 = dx * dx + dy * dy;
+        const k = d2 ? (m.vx * dx + m.vy * dy) / d2 : 0;
+        if (k < 0) {
+          m.vx -= 2 * k * dx;
+          m.vy -= 2 * k * dy;
+        } else if (!d2) {
+          m.vx = -m.vx;
+          m.vy = -m.vy;
+        }
+        m.from = n;
+        m.node = null;
+        m.left = m.signReady = false;
+        m.fly = m.buf = 0;
+        beep(880, .08, "triangle", .06);
+      }
+      function settleContact() {
+        const m = w.p;
+        if (m.hold && w.stepN < m.hold.start + m.hold.ticks) return;
+        const { n, cr, dx, dy, dt } = m.contact;
+        m.contact = null;
+        resolveStarContact(n, cr, dx, dy, dt);
+        finishFlight(dt, STEP, true);
+        finishSky(dt);
+      }
+      function land(n, perfect, cr, dx, dy, through = false, bounced = false) {
         const was = w.p.pot.score;
         w.p.node = n;
         if (inPublicWorld) resetLift(w.p);
@@ -3190,7 +3322,7 @@
             }
             if (!w.p.keyStar || !w.p.needsPerch || c) recordSignal(n, cr);
             if (w.p.keyStar) w.p.needsPerch = false;
-          } else if (soloFlight()) recordLight(n, cr);
+          } else if (soloFlight()) recordLight();
           if (w.slow > 0) w.slow--;
           if (!perfect && w.p.combo >= 3) beep(150, 0.22, "triangle", 0.08);
           w.p.combo = perfect ? w.p.combo + 1 : 0;
@@ -3209,6 +3341,7 @@
           w.p.pot.score += gain;
           w.p.pot.peak = Math.max(w.p.pot.peak, w.p.pot.score);
           findZone();
+          if (!through && soloFlight() && !soloCampaign) classicLanding(n, perfect, bounced, cr, skip);
           w.freeze = deep ? 0.08 : perfect ? 0.04 : 0;
           if (n.gold && perfect && !w.gate) {
             w.push += 140;
@@ -3467,6 +3600,7 @@
 
       // Each paid bounce costs more than the last: 1, 3, 5, 7 and so on.
       function bounceOff(ux, uy, v, hole) {
+        w.p.skipOrigin = null;
         if (inPublicWorld) resetLift(w.p);
         w.p.boostTo = null;
         const was = w.p.pot.score,
@@ -3476,6 +3610,10 @@
         else if (paid) {
           w.p.pot.score -= toll();
           w.p.pot.bounceN++;
+          if (isClassic()) {
+            if (w.p.pot.bounceN >= 5) award("borrowed");
+            if (w.p.pot.score === 0) classicRun.empty = true;
+          }
           findZone();
         } else {
           w.p.pot.free--;
@@ -3525,6 +3663,7 @@
           clearKeys();
           w.p.keyFlight = false;
         }
+        if (classicKey?.m === w.p) classicKey = null;
         w.p.state = "dead";
         w.p.deadT = 0;
         if (!WORLD || w.p === mine()) {
@@ -3606,6 +3745,8 @@
       }
       // One tap as the simulation sees it. Replays call this directly.
       function act() {
+        if (w.p.contact) settleContact();
+        if (w.p.state === "dead" || w.p.contact) return;
         if (inPublicWorld) w.p.active = true;
         if (!inPublicWorld) w.p.taps.push(w.stepN);
         if (w.p.state === "ready") {
@@ -3673,17 +3814,20 @@
           return setLang(languages.at(-1 - i));
         }
         keyDown(e.pointerId, e.timeStamp);
-        if (keyPress?.id === e.pointerId) {
+        if (keyPress?.id === e.pointerId || classicKey?.id === e.pointerId) {
           try { cv.setPointerCapture(e.pointerId); } catch {}
         }
       });
       addEventListener("pointerup", e => keyUp(e.pointerId, e.timeStamp));
       addEventListener("keyup", e => keyUp(e.code, e.timeStamp));
-      addEventListener("pointercancel", e => { if (keyPress?.id === e.pointerId) releaseKey(); });
+      addEventListener("pointercancel", e => {
+        if (keyPress?.id === e.pointerId) releaseKey();
+        if (classicKey?.id === e.pointerId) releaseClassic();
+      });
       addEventListener("blur", clearKeys);
       addEventListener("pagehide", clearKeys);
       addEventListener("keydown", (e) => {
-        if (e.repeat) return;
+        if (e.repeat || discoveries.open) return;
         if (tunnel && e.code !== "Space" && e.code !== "Enter") return;
         if (pad) {
           if (/^[0-9]$/.test(e.key)) padKey(e.key);
@@ -3699,6 +3843,7 @@
         }
         if (e.code === "Escape" && soloCampaign) return leaveSky();
         const title = !WORLD && !soloCampaign && (w.p.state === "dead" || w.p.state === "ready");
+        if (title && !results.worlds && e.code === "KeyD") return openCollection();
         if (title && (e.code === "ArrowLeft" || e.code === "ArrowRight")) {
           e.preventDefault();
           return selectBoard(e.code === "ArrowRight");
@@ -4061,7 +4206,7 @@
       }
       function syncPhrase(now, dt) {
         const id = !WORLD && !tunnel && !w.gate && !document.hidden && w.p.state === "play" &&
-          (soloCampaign ? STAGES[w.stage]?.id : soloFlight() && "level:" + (quest.done + 1));
+          (soloCampaign ? STAGES[w.stage]?.id : soloFlight() && "level:1");
         if (phraseRoom && phraseRoom.id !== id) leavePhrase();
         if (!id || !API || typeof WebSocket === "undefined") return;
         const room = phraseRoom ??= { id, peers: new Map(), wait: 1000, retry: 0, next: 0 };
@@ -4905,7 +5050,7 @@
           const v = Math.sqrt(w.p.vx * w.p.vx + w.p.vy * w.p.vy);
           for (const n of w.nodes) {
             // A boost can cross the lit stretch without catching an intervening star.
-            if (n.gone || (w.p.boostTo && n !== w.p.boostTo)) continue;
+            if (n.gone || n === w.p.skipOrigin || (w.p.boostTo && n !== w.p.boostTo)) continue;
             if (sinking(n)) continue;
             const dx = w.p.x - n.x,
               dy = w.p.y - n.y,
@@ -4922,16 +5067,19 @@
                 if (n.seen || (n.con && !need(n.con).includes(n.k))) continue;
                 w.p.comet--;
                 brush(n, cr, dx, dy);
-              } else land(n, directHit(n, cr), cr, dx, dy);
+              } else resolveStarContact(n, cr, dx, dy, dt);
               break;
             }
           }
         }
+        if (!w.p.contact) finishFlight(dt, real, lead);
+      }
+      function finishFlight(dt, real, lead) {
         if (!ghosting && lead) {
           trailT += dt;
           if (trailT >= 1 / 60) {
             trailT = 0;
-            trail.push({ x: w.p.x, y: w.p.y, boost: !!w.p.boostTo });
+            trail.push({ x: w.p.x, y: w.p.y, boost: !!w.p.boostTo || armed(w.p) });
             if (trail.length > 22) trail.shift();
           }
         }
@@ -5019,6 +5167,7 @@
       }
 
       function update(dt) {
+        if (w.p.contact) return settleContact();
         const real = dt;
         // One moth leads: the sky falls, and new stars and signs come, by where it is.
         w.p = lead();
@@ -5120,6 +5269,9 @@
               }
           }
         w.p = lead();
+        if (!w.p.contact) finishSky(dt);
+      }
+      function finishSky(dt) {
         if (w.p.state !== "play") return;
         // The hole eats what reaches it. Each star adds the same small area, so it grows very slowly.
         w.eatT -= dt;
@@ -6641,9 +6793,7 @@ void main(){
         keyLight = destination && (mark ? keyFeedback(mark, keyPress ? performance.now() - keyPress.at : null)
           : { color: RATI.flareLight, power: 1 });
         const signal = soloCampaign && signals[w.stage];
-        const wanted = signal ? [signal.rows[signal.index]?.streakKind] :
-          !WORLD && w.stage < 0 && (w.p.state === "play" || w.p.state === "ready")
-            ? quest.slots.filter((_, i) => !quest.lit[i]) : null;
+        const wanted = signal ? [signal.rows[signal.index]?.streakKind] : null;
         for (const n of w.nodes) {
           if (tunnel && within(n.x, n.y, w.hz)) continue;
           if (!onScreen(n.x, n.y, glOn ? 120 : Math.max(120, 3.4 * n.r))) continue;
@@ -7148,7 +7298,7 @@ void main(){
         const margin = catchMargin(), target = m.boostTo;
         if (target) return Math.max(fold, foldAt(m, target.x - m.x, target.y - m.y, catchReach(target, target.r, margin)));
         for (const n of w.nodes) {
-          if (n.gone || (n === m.from && !m.left) || sinking(n)) continue;
+          if (n.gone || n === m.skipOrigin || (n === m.from && !m.left) || sinking(n)) continue;
           fold = Math.max(fold, foldAt(m, n.x - m.x, n.y - m.y, catchReach(n, n.r, margin)));
         }
         return fold;
@@ -7166,7 +7316,7 @@ void main(){
 
       // Pose around the hit point. Never ease the heading or delay a tap.
       function mothPose(m, gather = 0) {
-        if (inPublicWorld && m.canLift && canRecover(m)) return { ...wingBeat(0), fore: 1.22, hind: 1.14 };
+        if (armed(m) || m.contact || (inPublicWorld && m.canLift && canRecover(m))) return { ...wingBeat(0), fore: 1.22, hind: 1.14 };
         if (RM) return wingBeat(0);
         const age = Math.max(0, w.stepN - Math.max(m.landAt, m.bounceAt) - 1) * STEP;
         if (m.node) {
@@ -7277,7 +7427,7 @@ void main(){
           tier = tierAt(m.pot.score, m.pot.bounceN),
           local = m === mine(),
           col = local ? TIERS[tier] : mothCol(w.moths.indexOf(m)),
-          glow = local && canRecover(m) ? RATI.mint : local ? HALOS[tier] : col;
+          glow = local && (armed(m) || m.contact || canRecover(m)) ? RATI.mint : local ? HALOS[tier] : col;
         drawMoth(m.x, m.y, head, mothPose(m, gather), col, 1.25, glow, (m === w.p ? 7 + 1.5 * tier : 8) * S);
       }
 
@@ -7720,17 +7870,236 @@ void main(){
           x += (questGroupSpan(need) + QUEST_SEP) * gap;
         });
       }
-      function drawQuest(u, title = false) {
-        const age = !title && quest.last ? scrT - quest.last.time : -1;
-        const row = age >= 0 && age < .7 ? quest.last : quest;
-        const span = questSpan(row), y = title ? H * .838 : 30 * u;
-        const size = title ? Math.min(34 * u, H * .068) : 23 * u;
-        const gap = Math.min(size, (W - 40 * u) / span);
-        shadeQuest(W / 2, y, gap * span / 2 + size, size * 1.4);
-        drawQuestStars(row, W / 2, y, gap, age, !title && row === quest);
+      // The journal reveals the digit ring after the first discovery.
+      const discoveries = document.getElementById("discoveries");
+      const classicWords = {
+        classic: ["CLASSIC", "CLÁSICO", "经典", "КЛАССИКА"],
+        collection: ["Discoveries", "Descubrimientos", "发现", "Открытия"],
+        close: ["Close", "Cerrar", "关闭", "Закрыть"],
+        hold: ["Hold to bounce", "Mantén para rebotar", "长按反弹", "Удерживай для отскока"],
+        empty: ["New discoveries will appear here.", "Tus descubrimientos aparecerán aquí.", "新的发现将显示在这里。", "Здесь появятся твои открытия."],
+        tip: ["One colour, five direct hits. Catch for a dot, bounce for a dash. Grazes stay silent.",
+          "Cinco impactos de un color. Atrapa para un punto, rebota para una raya. Los roces no cuentan.",
+          "同色正中五次。停留为点，反弹为划，擦边无声。",
+          "Пять точных попаданий одного цвета. Захват — точка, отскок — тире. Касания не в счёт."],
+        plain: ["Plain", "Fija", "普通星", "Обычная"],
+        drift: ["Drift", "Errante", "漂移星", "Дрейф"],
+        twin: ["Twin", "Gemela", "双星", "Двойная"],
+        pulsar: ["Pulsar", "Púlsar", "脉冲星", "Пульсар"],
+        fade: ["Ember", "Brasa", "余烬星", "Искра"],
+        sign: ["Constellation", "Constelación", "星座", "Созвездие"],
+      };
+      const classicNames = {
+        first: ["First Signal", "Primera señal", "初次发讯", "Первый сигнал"],
+        five: ["Five Lights", "Cinco luces", "五盏灯", "Пять огней"],
+        zero: ["Skipping Stones", "Piedras que saltan", "打水漂", "Камешки на воде"],
+        telegraphist: ["The Telegraphist", "Telegrafista", "报务员", "Телеграфист"],
+        spectrum: ["Spectrum", "Espectro", "光谱", "Спектр"],
+        monochrome: ["Monochrome", "Monocromo", "单色", "Монохром"],
+        universal: ["The Universal Language", "La lengua universal", "宇宙通语", "Всеобщий язык"],
+        skip: ["First Skip", "Primer rebote", "初次反弹", "Первый отскок"],
+        three: ["Three Skips", "Tres rebotes", "三连跳", "Три отскока"],
+        stone: ["Stone on Water", "Piedra sobre el agua", "石掠水面", "Камень по воде"],
+        against: ["Against the Grain", "A contracorriente", "逆流而行", "Против течения"],
+        thread: ["Thread the Needle", "Enhebrar la aguja", "穿针引线", "Сквозь игольное ушко"],
+        quiet: ["The Quiet Flight", "El vuelo silencioso", "静夜飞行", "Тихий полёт"],
+        horizon: ["Event Horizon", "Horizonte de sucesos", "事件视界", "Горизонт событий"],
+        fire: ["Playing with Fire", "Jugar con fuego", "玩火", "Игра с огнём"],
+        daredevil: ["The Daredevil", "Temerario", "冒险家", "Сорвиголова"],
+        borrowed: ["Borrowed Time", "Tiempo prestado", "借来的时光", "Время взаймы"],
+        ascetic: ["The Ascetic", "Asceta", "苦行者", "Аскет"],
+        ashes: ["From the Ashes", "De las cenizas", "浴火重生", "Из пепла"],
+        stargazer: ["Stargazer", "Mirando las estrellas", "观星者", "Звездочёт"],
+        astronomer: ["The Astronomer", "Astrónomo", "天文学家", "Астроном"],
+        zodiac: ["The Zodiac", "El zodiaco", "黄道十二宫", "Зодиак"],
+        wanderer: ["Wanderer", "Caminante", "漫游者", "Странник"],
+        long: ["The Long Way Home", "El largo regreso", "漫漫归途", "Долгая дорога домой"],
+        perfect: ["A Perfect Night", "Una noche perfecta", "完美之夜", "Идеальная ночь"],
+      };
+      const classicLabel = id => (classicWords[id] || classicNames[id])[languages.indexOf(lang)];
+      const classicMarks = code => [...code].map(mark => mark === "." ? "•" : "–").join(" ");
+      const newFinds = [];
+      let noticeStart = 0, noticeIndex = 0;
+      function classicClearNotices() {
+        noticeIndex = newFinds.length = 0;
+      }
+      function classicNotice(id, digit = -1, kind = -1) {
+        if (noticeIndex === newFinds.length) noticeStart = scrT;
+        newFinds.push({ id, digit, kind });
+        if (id === "digit") beep(1046.5, .2, "sine", .065);
+      }
+      const findLabel = f => f.id === "digit" ? f.digit + "   " + classicMarks(MORSE[f.digit]) : classicLabel(f.id);
+      function drawClassicSignal(cx, u) {
+        if (scrT - noticeStart >= 2 && newFinds[noticeIndex]) {
+          noticeIndex++;
+          noticeStart = scrT;
+        }
+        const notice = newFinds[noticeIndex];
+        if (!notice) return;
+        const age = scrT - noticeStart;
+        g.save();
+        g.shadowColor = "#070518";
+        g.shadowBlur = 5;
+        if (!RM) g.globalAlpha = Math.min(1, age * 7, (2 - age) * 3);
+        const color = notice.id === "digit" ? KINDS[notice.kind][1] : RATI.flareLight;
+        text(findLabel(notice), cx, H - 24 * u, 14 * u, color, 700);
+        g.restore();
+      }
+      function drawCollectionLink(x, y, u, recap = false) {
+        const n = recap ? newFinds.length : 0;
+        const label = n ? findLabel(newFinds[n - 1]) + (n > 1 ? "   +" + (n - 1) : "") : classicLabel("collection");
+        const width = Math.min(W * .58, 246 * u), half = Math.min(21 * u, H * .054);
+        g.save();
+        g.font = "700 " + 14 * u + "px " + FONT;
+        const size = 14 * u * Math.min(1, width / Math.max(1, g.measureText(label).width + 40 * u));
+        text("✧   " + label + "   ›", x, y + size * .33, size, n ? RATI.flareLight : RATI.ink, 700);
+        g.restore();
+        menu.hits.push([x - width / 2, y - half, x + width / 2, y + half, openCollection, "Discoveries"]);
+      }
+      // Keep earned entries only. The ring itself is a surprise until the first digit.
+      function openCollection() {
+        if (w.p.state === "play" || results.worlds || WORLD || !discoveries.showModal) return;
+        const { digits, awards } = classicBook();
+        const add = (parent, tag, label = "") => {
+          const node = document.createElement(tag);
+          node.textContent = label;
+          parent.appendChild(node);
+          return node;
+        };
+        discoveries.replaceChildren();
+        const header = add(discoveries, "header");
+        add(header, "h2", classicLabel("collection")).id = "find-title";
+        const close = add(header, "button", "×");
+        close.setAttribute("aria-label", classicLabel("close"));
+        close.onclick = () => discoveries.close();
+        if (digits.some(Boolean)) {
+          const wheel = add(discoveries, "div");
+          wheel.id = "signal-wheel";
+          const info = add(wheel, "output");
+          const inks = add(discoveries, "p");
+          inks.id = "signal-inks";
+          const orbit = (node, angle, radius) => {
+            node.style.left = 50 + radius * Math.sin(angle) + "%";
+            node.style.top = 50 - radius * Math.cos(angle) + "%";
+          };
+          const buttons = digits.map((bits, digit) => {
+            const button = add(wheel, "button", digit);
+            orbit(button, TAU * digit / 10, 39);
+            const names = [];
+            KINDS.slice(0, 6).forEach(([name, ink], i) => {
+              const point = add(button, "i");
+              orbit(point, TAU * i / 6, 37.5);
+              if (bits & (1 << i)) {
+                point.className = "lit";
+                point.style.setProperty("--ink", ink);
+                names.push(classicLabel(name));
+              }
+            });
+            button.setAttribute("aria-label", digit + " · " + names.length + " / 6");
+            button.onclick = () => {
+              buttons.forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+              info.replaceChildren();
+              add(info, "strong", digit);
+              add(info, "b", classicMarks(MORSE[digit]));
+              add(info, "span", names.length + " / 6");
+              inks.textContent = names.join(" · ");
+              inks.hidden = !names.length;
+            };
+            return button;
+          });
+          buttons[newFinds.slice().reverse().find(f => f.id === "digit")?.digit ?? digits.findIndex(Boolean)].click();
+          add(discoveries, "p", classicLabel("tip"));
+        }
+        const entries = Object.keys(awards).filter(id => Object.hasOwn(classicNames, id)).sort((a, b) => awards[b].localeCompare(awards[a]));
+        if (!entries.length) add(discoveries, "p", classicLabel("empty"));
+        for (const id of entries) {
+          const row = add(discoveries, "details");
+          const summary = add(row, "summary");
+          const date = new Date(awards[id]);
+          const stamp = add(summary, "time", date.toLocaleDateString(lang));
+          stamp.dateTime = awards[id];
+          add(summary, "span", classicLabel(id));
+          add(row, "p", classicFeats[id][languages.indexOf(lang)]);
+        }
+        discoveries.showModal();
+        discoveries.scrollTop = 0;
+      }
+      const classicFeats = {
+        first: ["Discover a digit.", "Descubre un dígito.", "发现一个数字。", "Открой цифру."],
+        five: ["Discover 5.", "Descubre el 5.", "发现数字 5。", "Открой 5."],
+        zero: ["Discover 0.", "Descubre el 0.", "发现数字 0。", "Открой 0."],
+        telegraphist: ["Discover all ten digits.", "Descubre los diez dígitos.", "发现全部十个数字。", "Открой все десять цифр."],
+        spectrum: ["One digit in all six colours.", "Un dígito en seis colores.", "同一数字，六种颜色。", "Одна цифра во всех шести цветах."],
+        monochrome: ["Ten digits in one colour.", "Diez dígitos de un color.", "同一颜色，十个数字。", "Десять цифр одного цвета."],
+        universal: ["All sixty signals.", "Las sesenta señales.", "集齐六十种信号。", "Все шестьдесят сигналов."],
+        skip: ["Bounce off a star.", "Rebota en una estrella.", "从星上弹开。", "Отскочи от звезды."],
+        three: ["Bounce off three stars in a row.", "Rebota en tres estrellas seguidas.", "连续从三颗星上弹开。", "Отскочи от трёх звёзд подряд."],
+        stone: ["Bounce off ten stars in a row.", "Rebota en diez estrellas seguidas.", "连续从十颗星上弹开。", "Отскочи от десяти звёзд подряд."],
+        against: ["Alternate orbit direction five times.", "Alterna cinco veces el sentido de la órbita.", "连续五次反向绕星。", "Смени направление орбиты пять раз подряд."],
+        thread: ["Graze ten new stars in a row.", "Roza diez estrellas nuevas seguidas.", "连续擦过十颗新星。", "Коснись краем десяти новых звёзд подряд."],
+        quiet: ["Cross a zone without transmitting.", "Cruza una zona sin transmitir.", "穿越一个区域，不发信号。", "Пройди зону без сигналов."],
+        horizon: ["Land for triple points.", "Aterriza por puntos triples.", "着陆获得三倍分。", "Получи тройные очки за посадку."],
+        fire: ["Leave three embers before they explode.", "Deja tres brasas antes de que exploten.", "赶在爆炸前离开三颗余烬星。", "Покинь три искры до взрыва."],
+        daredevil: ["Five triple scores in a row.", "Cinco puntuaciones triples seguidas.", "连续五次获得三倍分。", "Пять тройных наград подряд."],
+        borrowed: ["Pay for five rebounds in one flight.", "Paga cinco rebotes en un vuelo.", "一次飞行付费反弹五次。", "Оплати пять отскоков за полёт."],
+        ascetic: ["Reach zone V without paying for a rebound.", "Llega a la zona V sin pagar rebotes.", "不付费反弹，到达第五区。", "Доберись до зоны V без платных отскоков."],
+        ashes: ["Set a new best after falling to zero.", "Bate tu récord tras caer a cero.", "得分归零后刷新纪录。", "Поставь рекорд после падения до нуля."],
+        stargazer: ["Complete a zodiac sign.", "Completa un signo zodiacal.", "点亮一个星座。", "Собери знак зодиака."],
+        astronomer: ["Complete all twelve signs.", "Completa los doce signos.", "点亮全部十二星座。", "Собери все двенадцать знаков."],
+        zodiac: ["All twelve signs in one flight.", "Doce signos en un vuelo.", "一次飞行点亮十二星座。", "Все двенадцать знаков за полёт."],
+        wanderer: ["Visit every zone.", "Visita todas las zonas.", "到访所有区域。", "Побывай во всех зонах."],
+        long: ["Make three long leaps in one sign.", "Da tres saltos largos en un signo.", "在一个星座中完成三次远跳。", "Три дальних прыжка в одном созвездии."],
+        perfect: ["Complete a sign with only direct hits.", "Completa un signo solo con impactos directos.", "以全中点亮一个星座。", "Собери знак только точными попаданиями."],
+      };
+      // A failed or completed five-mark window may already start another digit.
+      // Retain the longest useful suffix. The centre shows it in the star colour.
+      function signalOptions(code) {
+        let prefix = code.slice(-4);
+        while (prefix && !classicDigits.some(word => word.startsWith(prefix))) prefix = prefix.slice(1);
+        const paths = [[], []];
+        classicDigits.forEach((word, digit) => {
+          if (word.startsWith(prefix)) paths[+(word[prefix.length] === "-")].push(digit);
+        });
+        return { prefix, paths };
+      }
+      function drawSignalOptions(cx, u) {
+        const r = classicRun;
+        if (!r?.options) return;
+        const { prefix, paths } = r.options, color = KINDS[r.kind][1];
+        const age = RM ? 1 : clamp01((scrT - r.at) / .26);
+        const travel = (1 - age) ** 2;
+        g.save();
+        g.shadowColor = "#070518";
+        g.shadowBlur = 5;
+        // Open slots stay fixed as the newest mark drops into place.
+        for (let i = 0; i < 5; i++) {
+          const active = i === prefix.length - 1;
+          const y = (22 - (active ? travel * 7 : 0)) * u;
+          const glyph = i >= prefix.length ? "·" : prefix[i] === "." ? "•" : "–";
+          text(glyph, cx + (i - 2) * 16 * u, y, (active ? 20 + travel * 6 : 18) * u,
+            i < prefix.length ? color : RATI.muted, 700);
+        }
+        const both = paths.every(a => a.length);
+        paths.forEach((digits, side) => {
+          if (!digits.length) return;
+          const x = cx + (both ? (side ? 1 : -1) * (48 - 7 * travel) : 0) * u;
+          const start = x - (digits.length * 7 + 3) * u;
+          const y = (44 + 4 * travel) * u;
+          g.globalAlpha = 1 - .4 * travel;
+          text(side ? "–" : "•", start, y, 17 * u, color, 800);
+          text("›", start + 11 * u, y, 13 * u, RATI.muted);
+          digits.forEach((digit, i) => {
+            const found = journal.digits[digit] & (1 << r.kind);
+            text(String(digit), start + (24 + i * 14) * u, y, 14 * u, found ? RATI.muted : RATI.flareLight, 700);
+          });
+        });
+        g.restore();
       }
       function drawHud(cx, u) {
-        if (soloFlight()) drawQuest(u);
+        if (isClassic()) {
+          drawSignalOptions(cx, u);
+          drawClassicSignal(cx, u);
+        }
         // Held power-ups, as symbols.
         const held = [];
         if (w.p.charged || w.p.comet) held.push("comet");
@@ -7760,7 +8129,7 @@ void main(){
         modes.forEach((mode, i) => {
           const x = cx - width / 2 + i * cell, on = mode === active;
           const col = RATI.flare;
-          text(t(mode.toUpperCase()), x + cell / 2, y + 4 * u, 13 * u, on ? col : RATI.muted, 800);
+          text(mode === "Moth" ? classicLabel("classic") : t(mode.toUpperCase()), x + cell / 2, y + 4 * u, 13 * u, on ? col : RATI.muted, 800);
           if (on) {
             g.fillStyle = col;
             g.fillRect(x + cell * 0.23, y + 11 * u, cell * 0.54, 2 * u);
@@ -7813,14 +8182,7 @@ void main(){
         fit(points, scoreX, top * (stacked ? 0.69 : flight ? 0.46 : 0.54), size, limit, ink);
         g.shadowBlur = 0;
         if (flight) {
-          const span = questSpan(quest);
-          const gap = Math.min(24 * u, limit / (span + 1.5), top * (stacked ? 0.115 : 0.18));
-          const y = top * (stacked ? 0.85 : 0.74);
-          const badge = gap * 1.5;
-          const x = scoreX - (gap * span + badge) / 2;
-          const flap = !RM && quest.earned ? wingBeat(time * 4, 0.85, 0.14) : wingBeat(0, 0.85, 0);
-          drawMoth(x + gap * 0.5, y, -HPI, flap, quest.earned ? gold : "#fff3cf", gap / 28, "#ffb02e");
-          drawQuestStars(quest, scoreX + badge / 2, y, gap);
+          drawCollectionLink(scoreX, top * (stacked ? 0.85 : 0.74), Math.min(u, top / (stacked ? 160 : 116)), true);
         } else {
           const high = local ? 0 : solo?.top[0]?.score || 0;
           const global = local && !high ? t("ON THIS DEVICE") : t("GLOBAL HIGH  {score}", { score: high ? roman(high) : "—" });
@@ -8337,7 +8699,7 @@ void main(){
           drawModes(cx, H * 0.25, Math.min(W - 24, 332 * full), Math.max(40, 44 * full), full);
         }
         if (results.worlds && !WORLD) drawStage(cx, full);
-        else if (!WORLD) drawQuest(full, true);
+        else if (!WORLD) drawCollectionLink(cx, H * .821, full);
         g.restore();
         drawLeap(cx, full);
       }
@@ -8345,8 +8707,11 @@ void main(){
         g.save();
         g.globalAlpha = eOut(seg(scrT, 0.35, 0.3)) * (RM ? 1 : 0.89 + 0.11 * Math.sin(time * 3));
         spaced("0.16em");
-        text(t("TAP TO LEAP"), cx, H * 0.838 + Math.min(43 * full, H * 0.1), 13 * full, "#ffcf68", 700);
+        const y = H * 0.838 + Math.min(43 * full, H * 0.1);
+        text(t("TAP TO LEAP"), cx, y, 13 * full, "#ffcf68", 700);
         spaced("0px");
+        if (!WORLD && !results.worlds)
+          text(classicLabel("hold"), cx, y + Math.min(21 * full, H * .045), Math.min(12 * full, H * .035), RATI.ink, 600);
         g.restore();
       }
       function drawResults(cx, u) {

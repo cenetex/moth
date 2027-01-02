@@ -18,21 +18,31 @@ Tap, click, or press **Space** or **Enter** to launch. Your moth circles the sta
 - Each small black hole offers you one free bounce. Its mint ring goes dark when used.
 - Watch an ember’s fuse. When it runs out or the big hole swallows the ember, the blast throws off riders and can ignite nearby embers.
 - Music starts in zone 2 or on arrival in Jungle. New songs queue behind the current track, even across wormholes and retries. Press **M** to toggle it.
-- Tap **EN · ES · 中 · RU** in the top right before a flight. The browser language sets your first choice. Each translation has its own Worlds trail, unfinished marks and letter records. Numbered Moth progress stays the same when you change languages.
+- Tap **EN · ES · 中 · RU** in the top right before a flight. The browser language sets your first choice. Each translation has its own Worlds trail, unfinished marks and letter records. Classic discoveries carry across languages.
 - Players share the same sky on each level across languages. Spanish keeps its accents on screen and gives Ñ and Ü their own signals. Russian uses Cyrillic Morse with Е/Ё and Ь/Ъ sharing signals. Chinese uses four short Morse numbers per character from [Unicode’s mainland telegraph table](https://www.unicode.org/reports/tr38/#kMainlandTelegraph). For 抔, the game uses the Taiwan code 2120. Six characters without a code use equivalents in the playable text (咦→呀, 嚓→哒, 捡→拾, 攥→握, 咝→嘶, 蹿→窜). Each illustrated page opens in your chosen language with the original wording of the translation.
 
 ![A flight in Moth](docs/play.jpg)
 
 ## Choose a flight
 
-**Worlds** opens first. Tap to continue the poetry campaign, or select **Moth** for numbered levels. The left and right arrow keys switch modes.
+**Worlds** opens first. Tap to continue the poetry campaign, or select **Classic** for an open-ended flight. The left and right arrow keys switch modes.
 
 In both modes, moths on the same level appear automatically when you play online. Each arrives in a spiralling cocoon. You keep your own stars, score and progress. If the room is full or you lose connection, keep flying. The game retries in the background.
 
 | Mode | Goal | Progress |
 | --- | --- | --- |
-| Moth | Complete the numbered star pattern with direct hits. | Everyone flies the same daily sky. Ghosts reset daily. The global board keeps your best verified flight across days under the same rules. |
+| Classic | Chase a high score, light the zodiac, discover signals in any order. | Everyone flies the same daily sky. Ghosts reset daily. The global board keeps your best verified flight across days under the same rules. |
 | Worlds | Reveal the poem in Morse to open the wormhole. | Tap a completed star to read an unlocked page or stanza. |
+
+### Classic
+
+Press to leap. Tap to settle into orbit. Hold for a quarter second to bounce. On short hops your moth waits at the rim until you release or the bounce fires. Press again in flight to arm another bounce.
+
+A direct catch sends a dot. A direct bounce sends a dash. Graze any colour to travel in silence. Only fresh stars transmit. A direct hit of a new colour starts a new signal. The last five marks of the same colour can spell a Morse digit. Two dashes followed by three dots make 7.
+
+The lights at the top keep the longest signal that can still become a digit. The dot and dash show the possible next moves. Gold digits are new for this colour. Dim digits are already in your collection. A finished signal can start another.
+
+Find the ten digits in any order. Each of six star colours keeps its own discoveries. Unfinished signals end with the flight. Discoveries and achievements stay in this browser across daily skies when storage is available. Older numbered saves stay untouched.
 
 ### Worlds
 
