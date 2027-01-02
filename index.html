@@ -989,7 +989,7 @@
         if (d.every(mask => mask & bits)) award("monochrome");
         if (d.every(mask => mask === 63)) award("universal");
       }
-      function classicLanding(n, perfect, bounced, cr) {
+      function classicLanding(n, perfect, bounced, cr, skip = 0) {
         if (!isClassic()) return;
         const r = classicRun, p = w.p, dir = cr >= 0 ? 1 : -1;
         if (perfect) {
@@ -1013,7 +1013,7 @@
         if (r.empty && p.pot.score > r.record) award("ashes");
         if (n.con && !n.con.lost) {
           const c = n.con;
-          if (p.fly <= FLY && p.fly * speed() * 2.5 > 330 && ++r.long >= 3) award("long");
+          if (skip && ++r.long >= 3) award("long");
           if (perfect) r.clean.add(n);
           if (c.done && c.pts?.every(star => r.clean.has(star))) award("perfect");
         }
@@ -3227,7 +3227,7 @@
       // On a short hop, stop at contact only while the button is still down.
       // Key-up settles the catch. A full hold reflects the incoming velocity
       // across the surface normal, without spending a black-hole bounce.
-      function contact(n, cr, dx, dy, dt) {
+      function resolveStarContact(n, cr, dx, dy, dt) {
         const m = w.p;
         if (m.hold && w.stepN < m.hold.start + m.hold.ticks) {
           m.contact = { n, cr, dx, dy, dt };
@@ -3260,7 +3260,7 @@
         if (m.hold && w.stepN < m.hold.start + m.hold.ticks) return;
         const { n, cr, dx, dy, dt } = m.contact;
         m.contact = null;
-        contact(n, cr, dx, dy, dt);
+        resolveStarContact(n, cr, dx, dy, dt);
         finishFlight(dt, STEP, true);
         finishSky(dt);
       }
@@ -3341,7 +3341,7 @@
           w.p.pot.score += gain;
           w.p.pot.peak = Math.max(w.p.pot.peak, w.p.pot.score);
           findZone();
-          if (!through && soloFlight() && !soloCampaign) classicLanding(n, perfect, bounced, cr);
+          if (!through && soloFlight() && !soloCampaign) classicLanding(n, perfect, bounced, cr, skip);
           w.freeze = deep ? 0.08 : perfect ? 0.04 : 0;
           if (n.gold && perfect && !w.gate) {
             w.push += 140;
@@ -5067,7 +5067,7 @@
                 if (n.seen || (n.con && !need(n.con).includes(n.k))) continue;
                 w.p.comet--;
                 brush(n, cr, dx, dy);
-              } else contact(n, cr, dx, dy, dt);
+              } else resolveStarContact(n, cr, dx, dy, dt);
               break;
             }
           }
@@ -7870,7 +7870,7 @@ void main(){
           x += (questGroupSpan(need) + QUEST_SEP) * gap;
         });
       }
-      // Classic keeps the sky clear until a pilot has discovered a signal.
+      // The journal reveals the digit ring after the first discovery.
       const discoveries = document.getElementById("discoveries");
       const classicWords = {
         classic: ["CLASSIC", "CLÁSICO", "经典", "КЛАССИКА"],

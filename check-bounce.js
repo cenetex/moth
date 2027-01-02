@@ -67,7 +67,7 @@ vm.runInContext(`(() => {
   m.hold = { start: -HOLD_STEPS, ticks: HOLD_STEPS };
   let hit;
   classicLanding = (_, perfect, bounced) => { hit = [perfect, bounced]; };
-  contact(n, 12, 20, 0, STEP);
+  resolveStarContact(n, 12, 20, 0, STEP);
   assert.equal(hit.join(), "false,true", "a graze can reflect without a direct hit");
   assert.equal(m.vx, 300);
   assert.equal(m.vy, 120);

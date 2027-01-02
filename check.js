@@ -589,6 +589,57 @@ function smallHoles() {
   assert.strictEqual(run("a.state"), "dead", "a spent hole can swallow a moth");
 }
 
+function classicFeatsCheck() {
+  const ctx = game(), run = src => vm.runInContext(src, ctx);
+  run(`
+    selectBoard(false);
+    const startFlight = () => { reset(); w.p.state = "play"; };
+    const catchFresh = (cr, bounce = false, gap = 350, type = "plain") =>
+      land(mkNode(0, -w.hz - gap, 20, { type }), directHit({r:20}, cr), cr, 1, 0, false, bounce);
+    startFlight();
+    for (let i = 0; i < 10; i++) catchFresh(10, true, 35);
+  `);
+  const earned = (...ids) => ids.forEach(id => assert(run("classicBook().awards." + id), id));
+  earned("skip", "three", "stone", "thread", "horizon", "daredevil");
+  assert(run("!classicRun.code && !classicBook().awards.quiet && !classicBook().awards.against"));
+  run(`
+    catchFresh(10);
+    for (let i = 0; i < 4; i++) catchFresh(i % 2 ? 10 : -10);
+  `);
+  earned("quiet");
+  assert(run("!classicBook().awards.against"), "five orbits only make four changes");
+  run('catchFresh(-10)');
+  earned("against");
+  run(`
+    startFlight();
+    for (let i = 0; i < 3; i++) {
+      catchFresh(0, false, 350, "fade");
+      launch(null, true);
+    }
+    for (let i = 0; i < 20; i++) catchFresh(0);
+  `);
+  earned("fire", "ascetic", "wanderer");
+  run(`
+    startFlight();
+    w.p.pot.score = 25;
+    for (let i = 0; i < 5; i++) bounceOff(0, -1, 100);
+    for (let i = 0; i < 8; i++) catchFresh(0);
+  `);
+  earned("borrowed", "ashes");
+  run(`
+    startFlight();
+    w.p.pot.score = 150;
+    for (let i = 0; i < 12; i++) {
+      addSign();
+      for (const k of w.sign.z.o) {
+        w.p.fly = .7;
+        land(w.sign.pts[k], true, 0, 1, 0);
+      }
+    }
+  `);
+  earned("stargazer", "astronomer", "zodiac", "perfect", "long");
+}
+
 function classicSignals() {
   const ctx = game(), run = src => vm.runInContext(src, ctx);
   run(`
@@ -988,6 +1039,7 @@ const post = (port, body) =>
   signBoosts();
   starQuests();
   classicSignals();
+  classicFeatsCheck();
   spacing();
   spiralAndDensity();
   mothlight();
