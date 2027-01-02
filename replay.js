@@ -34,14 +34,14 @@ function gameContext() {
 }
 
 // Read the rule versions and room size from the game without playing a trial flight.
-const { SIM, WORLD_SIM, SEATS } = vm.runInContext("({ SIM, WORLD_SIM, SEATS })", gameContext());
+const { SIM, WORLD_SIM, SEATS, TAP_UNIT, HOLD_STEPS } = vm.runInContext("({ SIM, WORLD_SIM, SEATS, TAP_UNIT, HOLD_STEPS })", gameContext());
 
 // Score the same fixed steps as a ghost. Skip sound, drawing effects and flight recording.
 const SOLO_RUN = `(function (day, list) {
   DAY = day; daily = true; ghosting = true; reset();
   let i = 0;
   for (let s = 0; s < ${MAX_STEPS} && w.p.state !== 'dead'; s++) {
-    while (i < list.length && list[i] === s) { act(); i++; }
+    while (i < list.length && tapStep(list[i]) === s) { replayTap(list[i]); i++; }
     update(STEP);
     w.stepN++;
   }
@@ -127,4 +127,4 @@ if (require.main === module && parentPort) {
   });
 }
 
-module.exports = { HTML, SIM, WORLD_SIM, SEATS, MAX_STEPS, gameContext, replay, worldReplay };
+module.exports = { HTML, SIM, WORLD_SIM, SEATS, TAP_UNIT, HOLD_STEPS, MAX_STEPS, gameContext, replay, worldReplay };

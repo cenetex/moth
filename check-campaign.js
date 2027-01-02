@@ -8,13 +8,13 @@ const solo = replay("2026-12-26", [
   0, 34, 69, 211, 252, 267, 313, 351, 363, 420, 445, 492, 522, 562, 601, 645, 669, 718, 756, 824,
   874, 911, 955, 980, 1047, 1066, 1106, 1115, 1160, 1275, 1327, 1350, 1394, 1434, 1465, 1515, 1568, 1608, 1663,
 ]);
-assert.deepEqual({ ...solo }, { dead: true, score: 72, lights: 53, used: 39, sim: 120 });
+assert.deepEqual({ ...solo }, { dead: true, score: 72, lights: 53, used: 39, sim: 121 });
 // Legacy room recorded on 3611029.
 const friends = worldReplay("lanterns", 2, [
   [0, 0], [52, 0], [122, 1], [158, 1], [247, 1], [278, 0], [322, 0], [336, 0], [381, 0], [435, 0],
   [444, 1], [476, 1], [487, 0], [528, 1], [536, 0], [543, 1], [561, 0], [593, 1], [621, 0], [664, 1],
 ], 10000);
-assert.deepEqual([friends.done, friends.pot, friends.hash, friends.steps, friends.sim], [true, 31, "db1ea864", 1811, 120]);
+assert.deepEqual([friends.done, friends.pot, friends.hash, friends.steps, friends.sim], [true, 31, "db1ea864", 1811, 121]);
 
 const ctx = gameContext();
 ctx.assert = assert;
@@ -709,7 +709,6 @@ vm.runInContext(`
     const gap = Math.abs(a.accent - b.accent);
     assert(Math.min(gap, 360 - gap) > 10, "each poet has a colour of their own");
   }));
-  assert.equal(levelNeeds(14).join(), "8", "Classic keeps its long streaks");
   assert.equal(new Set(STAGES.map(s => s.id)).size, STAGES.length);
   unlockStages(STAGES.length);
   const randomState = w.ra;

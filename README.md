@@ -36,7 +36,7 @@ In both modes, moths on the same level appear automatically when you play online
 
 ### Classic
 
-Press to leap. Tap to settle into orbit. Hold to arm a bounce before impact. Each bounce needs a new press. A short flight may reach a star before your wings open.
+Press to leap. Tap to settle into orbit. Hold for a quarter second to bounce. On short hops your moth waits at the rim until you release or the bounce fires. Press again in flight to arm another bounce.
 
 A direct catch sends a dot. A direct bounce sends a dash. Graze any colour to travel in silence. Only fresh stars transmit. A direct hit of a new colour starts a new signal. The last five marks of the same colour can spell a Morse digit. Two dashes followed by three dots make 7.
 
