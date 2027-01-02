@@ -40,9 +40,11 @@ Press to leap. Tap to settle into orbit. Hold for a quarter second to bounce. On
 
 A direct catch sends a dot. A direct bounce sends a dash. Graze any colour to travel in silence. Only fresh stars transmit. A direct hit of a new colour starts a new signal. The last five marks of the same colour can spell a Morse digit. Two dashes followed by three dots make 7.
 
-The lights at the top keep the longest signal that can still become a digit. The dot and dash show the possible next moves. Gold digits are new for this colour. Dim digits are already in your collection. A finished signal can start another.
+Each colour has 26 Morse letters and ten digits. Your first direct catch spells E. Your first direct skip spells T. A catch followed by a skip also spells A. Each new combination flashes once in the star’s colour. A single star means a dot. A linked pair means a dash.
 
-Find the ten digits in any order. Each of six star colours keeps its own discoveries. Unfinished signals end with the flight. Discoveries and achievements stay in this browser across daily skies when storage is available. Older numbered saves stay untouched.
+On the Classic title, tap a coloured star to see its alphabet and digits. Each question mark hides a letter or digit until you discover it in that colour.
+
+A new flight clears your current signal. Earned combos stay in this browser across days and languages when storage is available. Previously discovered digits count along with the combos they contain.
 
 ### Worlds
 
